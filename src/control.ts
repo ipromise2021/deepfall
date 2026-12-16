@@ -77,10 +77,10 @@ const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringi
 const open = new Set(['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash', 'web_search', 'web_fetch',
   'skill', 'load_workspace_dependencies', 'document_render', 'document_convert', 'document_recalculate'])
 const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
-// A diff read with no inserted, updated or moved row and no removed ids.
-// Full-tree rows ("- [id] ...") never count as unchanged.
-const unchanged = (diff: string) => !diff.split('\n')
-  .some(line => /^\s*(?:- )?(?:[~+>]\S|\[)/u.test(line) || /^\s*\d[\d\s,.\-–]*$/u.test(line))
+// dsh-cua-macos AXTreeDifference: an unchanged diff read is exactly this
+// sentence (plus an optional focus summary); any insert, update, move or
+// "Removed element IDs" line comes under a different header instead.
+const unchanged = (diff: string) => diff.startsWith('There has been no change in the accessibility tree')
 const refreshLimit = 6000
 function refresh(selector: string, appHandle: string, windowId?: string) {
   return String.raw`
@@ -89,7 +89,7 @@ await (async ({ selector, appHandle, windowId, limit }) => {
   if (app.appHandle !== appHandle) return
   const target = windowId ? await app.getWindow(windowId) : app
   const tree = await target.getAccessibilityTree({ showDiff: true })
-  inspect(!tree.trim() ? "（界面无变化）" : tree.length > limit ? tree.slice(0, limit) + "\n…（已截断，需要时请重读）" : tree)
+  inspect(tree.length > limit ? tree.slice(0, limit) + "\n…（已截断，需要时请重读）" : tree)
 })(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit })})
 `
 }
@@ -200,6 +200,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (action === 'start') {
       if (current) throw new Error('请先关闭已开启的电脑控制。')
       checkReady(agent)
+      // restrict() rejects run_code and any allow name not yet inherited
+      // (office tools load later), so hide the rest by name instead.
+      const deny = ctx.tools.getAll(agent).map(t => t.name)
+        .filter(name => ![program, 'cua', 'run_code', ...open, ...documentNames].includes(name))
       const native = ctx.tools.get(program, agent)!
       const disposers: (() => void)[] = []
       const unmask = () => { for (const dispose of disposers) dispose() }
@@ -207,7 +211,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const userText = () => current?.agent === agent ? current.userText : undefined
         const planned = () => current?.agent === agent ? current.step?.local : undefined
         for (const name of documentNames) disposers.push(agent.ctx.tools.register(controlled(documentTool(name, native, userText, planned))))
-        disposers.push(agent.ctx.tools.restrict({ allow: [program, 'cua', 'run_code', ...open] }))
+        if (deny.length) disposers.push(agent.ctx.tools.restrict({ deny }))
       } catch (error) { unmask(); throw error }
       current = { agent, unmask, revision: 0, focus: new Map(), selectors: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
       notify(agent, current.view)
