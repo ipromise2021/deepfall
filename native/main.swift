@@ -704,7 +704,7 @@ func scan(_ path: String) -> Int32 {
             }
         }
     }
-    let picture: CGImage? = blank.isEmpty ? nil : strip.withUnsafeMutableBytes { raw in
+    let picture: CGImage? = !inked.contains(true) ? nil : strip.withUnsafeMutableBytes { raw in
         guard let c = CGContext(data: raw.baseAddress, width: stripW, height: stripH, bitsPerComponent: 8, bytesPerRow: stripW,
                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
         let font = CTFontCreateWithName("Menlo-Regular" as CFString, 34, nil)
