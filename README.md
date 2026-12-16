@@ -100,7 +100,7 @@ dsh plugin --profile web remove dsh-flash-control
 
 ## 它怎么做决定
 
-明确的计算、启动应用和部分文本编辑操作可以走[本机快捷路径](src/instant.ts)。遇到陌生任务，[控制器](src/control.ts)会在查找应用或读取窗口时，让 Flash 并行拆解较长的请求。草案只作参考，来不及返回时不会让主流程等它。符合条件的请求会多一次模型调用。
+明确的计算和启动应用可以走[本机快捷路径](src/instant.ts)。遇到陌生任务，[控制器](src/control.ts)会在查找应用或读取窗口时，让 Flash 并行拆解较长的请求。草案只作参考，来不及返回时不会让主流程等它。符合条件的请求会多一次模型调用。
 
 Flash 可以在一段 [DSH 原生电脑操作程序](https://api-docs.deepseek.com/zh-cn/guides/computer_use/)中串行执行多个动作。插件会检查窗口焦点，并在反复回到相同控件状态时提醒模型核对进度。当前还不能保证每次都能合批，也没有自动联网搜索攻略。
 

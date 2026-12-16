@@ -7,8 +7,7 @@ import type { StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type {} from '@deepseek-ai/dsh-cua'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
-import type { ToolDefinition, ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
-import { documentNames, documentTool } from './append.ts'
+import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
 import { discover, program } from './desktop.ts'
 import { instant, type Instant } from './instant.ts'
 import { refusal, type Blocklist } from './blocklist.ts'
@@ -25,13 +24,11 @@ type Step = {
   signal: AbortSignal
   parents: Map<ToolExecutionToken, string>
   local?: Instant
-  waitMs?: number
   localId?: string
   attempted?: boolean
   started?: number
   generating?: boolean
   retried?: boolean
-  single?: string
 }
 // One root cua_run_code call: its last dispatched input and whether the
 // program itself read the same target afterwards.
@@ -48,8 +45,6 @@ type Control = {
     input?: { appHandle: string, windowId?: string, digest: string }
   }
   userText?: string
-  recent?: { title: string; text: string; at: number; pending?: string[] }
-  pending?: { call: Instant; delay: number }
   outcome?: string
   reply?: string
   failure?: string
@@ -59,7 +54,6 @@ type Control = {
   selectors: Map<string, string>
 }
 
-const isProgram = (name: string) => name === program || documentNames.some(tool => name === tool)
 const keyboard = new Set<CuaOperation['method']>(['pressKey', 'sendKeyEvent', 'typeText', 'paste'])
 // DSH also injects non-waking notices (e.g. a changed approval setting).
 // They are not a user instruction and have no "remove from queue" button.
@@ -132,7 +126,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (s.cleanup) return s.cleanup
     const interrupted = Boolean(s.step?.parents.size)
     delete s.step
-    delete s.pending
     s.focus.clear()
     delete s.userText
     delete s.reply
@@ -174,28 +167,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
   }
 
-  // Finish only a verified, standalone action. A planned wait, a query or a
-  // batch still needs the rest of its turn. DSH checks final tool success.
-  function controlled(tool: ToolDefinition): ToolDefinition {
-    return {
-      ...tool,
-      parameters: {
-        ...tool.parameters,
-        properties: { ...tool.parameters.properties as Record<string, unknown>, finalAction: { type: 'boolean',
-          description: '仅用户要求的最后一个独立操作、无需回答或继续执行时为 true。查询、等待或多步中途不要传。' } },
-      },
-      async execute(args, exec) {
-        const { finalAction, ...input } = args as Record<string, unknown>
-        const value = await tool.execute(input, exec)
-        const step = current?.step
-        if (step && step.tools === exec.toolStep && !exec.signal.aborted &&
-            (step.localId === exec.callId ? !step.local?.after :
-              finalAction === true && step.single === exec.callId)) exec.concludeTurn()
-        return value
-      },
-    }
-  }
-
   async function command(agent: Agent, action: string, text?: string): Promise<Status> {
     if (action === 'start') {
       if (current) throw new Error('请先关闭已开启的电脑控制。')
@@ -203,16 +174,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       // restrict() rejects run_code and any allow name not yet inherited
       // (office tools load later), so hide the rest by name instead.
       const deny = ctx.tools.getAll(agent).map(t => t.name)
-        .filter(name => ![program, 'cua', 'run_code', ...open, ...documentNames].includes(name))
-      const native = ctx.tools.get(program, agent)!
-      const disposers: (() => void)[] = []
-      const unmask = () => { for (const dispose of disposers) dispose() }
-      try {
-        const userText = () => current?.agent === agent ? current.userText : undefined
-        const planned = () => current?.agent === agent ? current.step?.local : undefined
-        for (const name of documentNames) disposers.push(agent.ctx.tools.register(controlled(documentTool(name, native, userText, planned))))
-        if (deny.length) disposers.push(agent.ctx.tools.restrict({ deny }))
-      } catch (error) { unmask(); throw error }
+        .filter(name => ![program, 'cua', 'run_code', ...open].includes(name))
+      const unmask = deny.length ? agent.ctx.tools.restrict({ deny }) : () => {}
       current = { agent, unmask, revision: 0, focus: new Map(), selectors: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
       notify(agent, current.view)
       return status(agent)
@@ -290,7 +253,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (fresh) {
       s.progress = { seen: new Set(), repeats: 0 }
       s.focus.clear()
-      delete s.pending
       delete s.failure
       delete s.deadline
       delete s.outcome
@@ -299,22 +261,16 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       // redirect wrapper, injected instructions, tools or earlier messages.
       const blocks = fresh.id === s.redirectId ? fresh.content.slice(1) : fresh.content
       s.userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text : undefined
-      const recent = s.recent && Date.now() - s.recent.at < 120000 ? s.recent : undefined
       if (s.userText && messages.filter(m => m.source.kind === 'user').length === 1) {
         const apps = names()
-        s.step.local = instant(s.userText, name => apps.get(name), recent)
+        s.step.local = instant(s.userText, name => apps.get(name))
         const text = s.userText.trim()
         if (step === 1 && (!s.step.local || s.step.local.observeOnly) &&
             (text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
           s.step.local ??= { name: program, observeOnly: true, args: { code: discover(text, apps), description: '查找指令提及的运行中应用' } }
         }
       }
-      delete s.recent
       if (fresh.id === s.redirectId) delete s.redirectId
-    } else if (s.pending) {
-      s.step.local = s.pending.call
-      s.step.waitMs = s.pending.delay
-      delete s.pending
     }
     show(s, 'active', !s.step.local ? 'Flash 正在处理当前指令。' : s.step.local.summary ? '本机正在处理明确指令。' : '正在读取目标窗口。')
     const decision = await next()
@@ -352,11 +308,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     const call = step.local
     if (call) {
-      if (step.waitMs) {
-        show(s, 'active', '上一段已核对，按要求等待。现在可以停止或改口。')
-        await wait(step.waitMs, undefined, { signal: step.signal })
-      }
-      step.signal.throwIfAborted()
       if (s.step !== step || step.localId || !step.tools.declarations.some(t => t.name === call.name))
         throw Error('操作已过期，未重复执行。')
       const id = brandString<ToolCallId>('deepfall_' + randomUUID().replaceAll('-', ''))
@@ -452,7 +403,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/pre-execute', (exec, next) => {
     const s = current
     if (s && s.agent === exec.agent && s.step && s.step.tools === exec.toolStep &&
-        isProgram(exec.name) && !exec.parent) {
+        exec.name === program && !exec.parent) {
       s.step.parents.set(exec.token, exec.name)
     }
     return next()
@@ -501,7 +452,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     if (!s) return
     if (s.agent !== exec.agent) {
-      if (isProgram(exec.name) || exec.name === 'cua') return '另一会话已占用电脑操作。'
+      if (exec.name === program || exec.name === 'cua') return '另一会话已占用电脑操作。'
       return
     }
     const step = s.step
@@ -510,7 +461,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       return '任务已暂停、已更换或模型已切换。请勿重试旧操作。'
     }
     if (s.failure) return s.failure
-    if (isProgram(exec.name) && !exec.parent && step.parents.has(exec.token)) return
+    if (exec.name === program && !exec.parent && step.parents.has(exec.token)) return
     if (!exec.parent && open.has(exec.name)) {
       const args = exec.arguments as Record<string, unknown> | undefined
       if (exec.name === 'skill' && args?.name !== 'office') return '电脑操作技能已在提示中提供，本会话只可加载 office 技能。'
@@ -536,13 +487,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     // Mac keys are sent to the focused window of the app. Keep DSH's
     // native control and snapshot checks, and reject a known focus conflict
-    // even across program calls. Named document edits require positive proof.
+    // even across program calls. A local plan requires positive proof.
     if (keyboard.has(op.method) && 'appHandle' in op.params) {
       const target = s.focus.get(op.params.appHandle)
       if (target?.windowId && target.focusedWindowId && target.windowId !== target.focusedWindowId)
         return '键盘焦点在另一个窗口，请重新核对目标。'
-      if ((step.parents.get(exec.parent.token) !== program || (step.local && !step.local.summary)) &&
-          (!target?.windowId || !target.focusedWindowId))
+      if (step.local && !step.local.summary && (!target?.windowId || !target.focusedWindowId))
         return '无法确认目标窗口的键盘焦点，已停止写入。'
     }
     if (isInput(op)) {
@@ -554,45 +504,22 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/result', (exec, result) => {
     const s = current
     if (!s || exec.agent !== s.agent || !s.step || s.step.tools !== exec.toolStep) return
-    if (isProgram(exec.name)) {
+    if (exec.name === program) {
       s.step.parents.delete(exec.token)
       const local = s.step.local
-      if (exec.name === program) {
-        delete s.recent
-        // A read-only observation still belongs to Flash. Once the local
-        // program dispatched input, never let a failed check replay it.
-        if (local && !local.summary && s.step.localId === exec.callId && s.step.attempted) {
-          const receipt = !result.isError && result.content.flatMap(c => c.type === 'text' ? [c.text] : [])
-            .join('\n').match(/已核对：([^\n'"]{1,120}。)/u)
-          if (receipt) s.outcome = receipt[1]
-          else s.failure ??= result.isError && result.error.message.includes('滑块读数未变化，未确认端点。')
-            ? '滑块读数未变化，未确认端点。' : '已尝试操作，结果未确认，已停止。请检查目标窗口。'
-          return
-        }
-        if (local?.summary && s.step.localId === exec.callId && !result.isError) {
-          const text = result.content.find(c => c.type === 'text')?.text
-          s.outcome = text?.match(/计算器显示[^\n'"]{1,80}/u)?.[0] ?? local.summary
-        }
+      // A read-only observation still belongs to Flash. Once the local
+      // program dispatched input, never let a failed check replay it.
+      if (local && !local.summary && s.step.localId === exec.callId && s.step.attempted) {
+        const receipt = !result.isError && result.content.flatMap(c => c.type === 'text' ? [c.text] : [])
+          .join('\n').match(/已核对：([^\n'"]{1,120}。)/u)
+        if (receipt) s.outcome = receipt[1]
+        else s.failure ??= result.isError && result.error.message.includes('滑块读数未变化，未确认端点。')
+          ? '滑块读数未变化，未确认端点。' : '已尝试操作，结果未确认，已停止。请检查目标窗口。'
         return
       }
-      if (result.isError) {
-        // A partially written document must never be replayed.
-        const note = result.error.message.split('\n')[0]?.replace(/^.*?Error: /, '').trim()
-        s.failure ??= note && /^[\p{Script=Han}]/u.test(note) ? note.slice(0,180) : '文稿操作未确认，已停止。请先检查目标窗口。'
-        delete s.pending
-        delete s.recent
-      } else {
-        const a = exec.arguments as Record<string, unknown>
-        const text = typeof a.newText === 'string' ? a.newText : Array.isArray(a.lines) && a.lines.length === 1 ? a.lines[0] : undefined
-        delete s.recent
-        if (typeof a.title === 'string' && typeof text === 'string' && text) {
-          const pending = local?.after?.args.lines
-          s.recent = { title: a.title, text, at: Date.now(), pending: Array.isArray(pending) ? pending : undefined }
-        }
-        if (local?.after && local.waitMs) s.pending = { call: local.after, delay: local.waitMs }
-        if (local || result.concludesTurn) {
-          s.outcome = (local ? '本机操作 · ' + local.summary : '已执行指定操作，请查看结果。')
-        }
+      if (local?.summary && s.step.localId === exec.callId && !result.isError) {
+        const text = result.content.find(c => c.type === 'text')?.text
+        s.outcome = text?.match(/计算器显示[^\n'"]{1,80}/u)?.[0] ?? local.summary
       }
       return
     }
@@ -682,9 +609,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     if (!s || session !== s.agent.session) return
     if (event.type === 'assistant/message' && s.step) {
-      const calls = event.data.message.content.filter(block => block.type === 'tool-call')
-      s.step.single = calls.length === 1 ? calls[0]?.id : undefined
-      if (!calls.length) {
+      if (!event.data.message.content.some(block => block.type === 'tool-call')) {
         const text = event.data.message.content.flatMap(b => b.type === 'text' ? [b.text] : []).join('').trim()
         if (text) s.reply = text
       }
@@ -692,7 +617,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (event.type !== 'turn/end') return
     delete s.progress
     if (event.data.reason.kind === 'error') s.failure ??= '本轮未完成，请核对已执行的操作后再继续。'
-    delete s.pending
     delete s.step
     s.focus.clear()
     delete s.userText

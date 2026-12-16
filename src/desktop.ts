@@ -12,9 +12,12 @@ await (async (head, aliases) => {
   const caps = await cua.getCapabilities()
   inspect(caps)
   if (caps.sessionLocked !== false || !caps.permissions.accessibility) return
-  const apps = await cua.listApps()
-  inspect({candidates:apps.filter(a => a.isRunning && (aliases.some(([,id])=>id===a.id) ||
-    a.displayName.length > 1 && head.includes(a.displayName.toLowerCase()))).map(({id,pid,displayName})=>({id,pid,displayName}))})
+  // Name matching is only a hint; list every running app as well, so a
+  // differently named target never costs Flash another listApps round.
+  const apps = (await cua.listApps()).filter(a => a.isRunning)
+  inspect({candidates:apps.filter(a => aliases.some(([,id])=>id===a.id) ||
+    a.displayName.length > 1 && head.includes(a.displayName.toLowerCase())).map(({id,pid,displayName})=>({id,pid,displayName})),
+    running:apps.map(({id,pid,displayName})=>displayName + " | " + id + (pid ? " | " + pid : ""))})
 })(${JSON.stringify(head)},${JSON.stringify(aliases)})
 `
 }

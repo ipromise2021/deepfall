@@ -100,7 +100,7 @@ dsh plugin --profile web remove dsh-flash-control
 
 ## Under the hood
 
-Some calculator, app-launch and TextEdit requests have [local shortcuts](src/instant.ts). For longer unfamiliar tasks, the [controller](src/control.ts) can ask Flash for a draft plan while DSH discovers apps or reads a window. The draft costs one additional model request. Execution never waits for it.
+Some calculator and app-launch requests have [local shortcuts](src/instant.ts). For longer unfamiliar tasks, the [controller](src/control.ts) can ask Flash for a draft plan while DSH discovers apps or reads a window. The draft costs one additional model request. Execution never waits for it.
 
 Flash can group actions in a short [native DSH Computer Use program](https://api-docs.deepseek.com/guides/computer_use/). The plugin checks window focus and can flag revisited control states. Batching is opportunistic. Deepfall does not automatically search the web for instructions.
 
