@@ -48,7 +48,9 @@
     "typescript": "7.0.2",
     "@types/react": "19.3.4",
     "@types/node": "26.6.12",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.3"
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.3",
+    "zod": "4.6.6"
   },
   "scripts": {
     "build": "npm run panel --silent && cp node_modules/@deepseek-ai/dsh-cua/assets/computer-use.md lib/ && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js && esbuild src/client.tsx --bundle --platform=browser --jsx=automatic --format=cjs --packages=external --outfile=lib/client.js --banner:js=\"window.__ModuleLoader__.load({id:'dsh-flash-control',factory:(require)=>{var module={exports:{}};var exports=module.exports;\" --footer:js=\"return module.exports;}});\"",

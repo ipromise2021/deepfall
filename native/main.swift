@@ -46,12 +46,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let blue = NSColor(srgbRed: 0.28, green: 0.87, blue: 1, alpha: 1)
     let title = NSButton(), gear = NSButton(), hide = NSButton(), stop = NSButton(), change = NSButton()
-    let send = NSButton(), copy = NSButton(), dismiss = NSButton(), allow = NSButton(), deny = NSButton()
+    let send = NSButton(), copy = NSButton(), dismiss = NSButton()
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
     var phase = "ready", detail = "", reply = "", shortcut = ""
-    var prompt: (id: String, text: String, firstUse: Bool)?
-    var permissive = false, hidden = false, showReply = false, error = false
+    var blocked = [[String: String]]()
+    var hidden = false, showReply = false, error = false
     var timer: Timer?
     var previous: NSRunningApplication?
     var hotkey: EventHotKeyRef?
@@ -124,8 +124,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         send.symbolConfiguration = .init(pointSize: 21, weight: .medium)
         button(copy, "doc.on.doc", "复制回复", #selector(copyReply))
         button(dismiss, "xmark", "关闭回复", #selector(closeReply))
-        button(allow, nil, "允许", #selector(approve), blue)
-        button(deny, nil, "拒绝", #selector(reject))
         for (scroll, text) in [(box, input as NSTextView), (transcript, caption)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -171,24 +169,40 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
             var names = [String: String]()
+            var catalog = [String: (name: String, aliases: Set<String>)]()
             for dir in fm.urls(for: .applicationDirectory, in: [.systemDomainMask, .localDomainMask, .userDomainMask]) {
                 guard let entries = fm.enumerator(at: dir, includingPropertiesForKeys: nil,
                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
                 for case let url as URL in entries where url.pathExtension.lowercased() == "app" {
                     entries.skipDescendants()
                     guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { continue }
+                    var aliases: Set<String> = [url.deletingPathExtension().lastPathComponent]
+                    for key in ["CFBundleDisplayName", "CFBundleName"] {
+                        if let plain = bundle.object(forInfoDictionaryKey: key) as? String, !plain.isEmpty { aliases.insert(plain) }
+                    }
+                    var local = FileManager.default.displayName(atPath: url.path)
+                    if local.lowercased().hasSuffix(".app") { local = String(local.dropLast(4)) }
+                    aliases.insert(local)
                     for key in ["CFBundleDisplayName", "CFBundleName"] {
                         let name = bundle.localizedString(forKey:key, value:nil, table:"InfoPlist",
                             localizations:[Locale.Language(identifier:"zh-Hans")])
                         guard name != key, name.range(of:"[一-龥]", options:.regularExpression) != nil else { continue }
                         names[name] = (names[name] ?? id) == id ? id : ""
+                        aliases.insert(name)
+                        local = name
                     }
+                    if catalog[id] == nil { catalog[id] = (local, aliases) }
                 }
             }
+            let apps = catalog.map { ["id": $0.key, "name": $0.value.name, "aliases": Array($0.value.aliases)] as [String: Any] }
+                .sorted { ($0["name"] as! String).localizedStandardCompare($1["name"] as! String) == .orderedAscending }
             let aliases = names.filter { !$0.value.isEmpty }
             DispatchQueue.main.async {
                 if let data = try? JSONSerialization.data(withJSONObject: aliases) {
                     self.emit("names", text:String(decoding:data, as:UTF8.self))
+                }
+                if let data = try? JSONSerialization.data(withJSONObject: apps) {
+                    self.emit("apps", text:String(decoding:data, as:UTF8.self))
                 }
             }
         }
@@ -265,18 +279,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     @objc func stopNow() { emit("stop") }
-    @objc func approve() { answer("approve") }
-    @objc func reject() { answer("deny") }
-    func answer(_ action: String) {
-        guard let ask = prompt else { return }
-        prompt = nil
-        render()
-        emit(action, id: ask.id)
-    }
     @objc func collapse() {
         if panel.editing { finishEditing() }
         else if showReply { showReply = false }
-        else if prompt == nil { hidden = true }
+        else { hidden = true }
         render()
     }
     @objc func copyReply() {
@@ -297,11 +303,68 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if phase == "paused" { _ = item("继续会话", "resume") }
         if phase == "active" { _ = item("停止当前任务", "stop") }
         menu.addItem(.separator())
-        item("本次对话宽松模式", permissive ? "askApps" : "allowApps").state = permissive ? .on : .off
-        if prompt == nil { _ = item("隐藏悬浮窗", "hide") }
+        menu.addItem(blockMenu())
+        _ = item("隐藏悬浮窗", "hide")
         menu.addItem(.separator())
         _ = item("结束对话", "disable")
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 5 : -5), in: sender)
+    }
+
+    // The user's own block list. Empty means every application may be operated.
+    func blockMenu() -> NSMenuItem {
+        let root = NSMenuItem(title: blocked.isEmpty ? "禁止名单" : "禁止名单（\(blocked.count)）", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        func row(_ title: String, _ selector: Selector?, _ value: Any? = nil) -> NSMenuItem {
+            let item = sub.addItem(withTitle: title, action: selector, keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            return item
+        }
+        if blocked.isEmpty { row("当前为空，默认允许所有应用", nil).isEnabled = false }
+        else {
+            row("点按即可移除", nil).isEnabled = false
+            for app in blocked { _ = row("✕ " + (app["name"] ?? ""), #selector(unblock(_:)), app) }
+        }
+        sub.addItem(.separator())
+        let running = NSMenuItem(title: "添加正在运行的应用", action: nil, keyEquivalent: "")
+        let list = NSMenu()
+        let own = ProcessInfo.processInfo.processIdentifier
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != own && $0.bundleIdentifier != nil }
+            .sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
+        for app in apps where !blocked.contains(where: { $0["id"] == app.bundleIdentifier }) {
+            let item = list.addItem(withTitle: app.localizedName ?? app.bundleIdentifier!, action: #selector(block(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = ["name": app.localizedName ?? app.bundleIdentifier!, "id": app.bundleIdentifier!]
+        }
+        running.submenu = list
+        running.isEnabled = !list.items.isEmpty
+        sub.addItem(running)
+        _ = row("从应用程序文件夹选择…", #selector(pickApp))
+        root.submenu = sub
+        return root
+    }
+    @objc func block(_ sender: NSMenuItem) { send(sender.representedObject, as: "block") }
+    @objc func unblock(_ sender: NSMenuItem) { send(sender.representedObject, as: "unblock") }
+    func send(_ value: Any?, as action: String) {
+        guard let value, let data = try? JSONSerialization.data(withJSONObject: value) else { return }
+        emit(action, text: String(decoding: data, as: UTF8.self))
+    }
+    @objc func pickApp() {
+        let picker = NSOpenPanel()
+        picker.title = "选择要禁止 Deepfall 操作的应用"
+        picker.prompt = "加入禁止名单"
+        picker.allowedContentTypes = [.application]
+        picker.allowsMultipleSelection = true
+        picker.canChooseDirectories = false
+        picker.directoryURL = URL(fileURLWithPath: "/Applications")
+        NSApp.activate()
+        guard picker.runModal() == .OK else { return }
+        for url in picker.urls {
+            guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { continue }
+            var name = FileManager.default.displayName(atPath: url.path)
+            if name.lowercased().hasSuffix(".app") { name = String(name.dropLast(4)) }
+            send(["name": name, "id": id], as: "block")
+        }
     }
 
     @objc func choose(_ sender: NSMenuItem) {
@@ -323,7 +386,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "status":
             phase = data["phase"] as? String ?? phase
             detail = data["detail"] as? String ?? ""
-            permissive = data["allowApps"] as? Bool ?? false
         case "show": edit(); return
         case "reply", "error":
             timer?.invalidate()
@@ -336,11 +398,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                     self?.closeReply()
                 }
             }
-        case "ask", "firstUse":
-            guard let id = data["id"] as? String, !text.isEmpty else { return }
-            prompt = (id, text, type == "firstUse")
-            hidden = false
-        case "dismiss": prompt = nil
+        case "blocklist":
+            blocked = (data["apps"] as? [[String: Any]] ?? []).map { app in
+                var row = ["name": app["name"] as? String ?? ""]
+                row["id"] = app["id"] as? String
+                return row
+            }
+            return
         case "quit": NSApp.terminate(nil); return
         default: return
         }
@@ -349,26 +413,24 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     func render() {
         guard !hidden, let screen = panel.screen ?? NSScreen.main else { panel.orderOut(nil); return }
-        let asking = prompt != nil
-        let firstUse = prompt?.firstUse == true
         let editing = panel.editing
         let running = phase == "active" || phase == "stopping" || phase == "blocked"
-        let showText = asking || showReply
-        let text = prompt?.text ?? reply
+        let showText = showReply
+        let text = reply
         let width: CGFloat = editing || showText ? 486 : (running ? 352 : 274)
-        let maxHeight: CGFloat = asking ? 190 : 154
-        let textWidth = width - (asking ? 44 : 74)
+        let maxHeight: CGFloat = 154
+        let textWidth = width - 74
         let changed = showText && caption.string != text
         var contentHeight: CGFloat = 0
         if showText, let layout = caption.layoutManager, let container = caption.textContainer {
             caption.setFrameSize(NSSize(width: textWidth + 20, height: caption.frame.height))
             if changed { caption.string = text }
-            caption.textColor = !asking && error ? .systemOrange : .white
+            caption.textColor = error ? .systemOrange : .white
             layout.ensureLayout(for: container)
             contentHeight = ceil(layout.usedRect(for: container).height) + 16
         }
         let captionHeight = showText ? max(44, min(maxHeight, contentHeight)) : 0
-        let footer: CGFloat = asking ? 42 : 6
+        let footer: CGFloat = 6
         let extra: CGFloat = showText ? captionHeight + footer : 0
         let inputHeight: CGFloat = editing ? 65 : 0
         let height = 44 + inputHeight + extra
@@ -378,21 +440,21 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         glass.layer?.cornerRadius = height > 44 ? 19 : 22
         let status = ["ready": shortcut.isEmpty ? "输入指令" : shortcut, "active": "执行中", "stopping": "正在停止",
                       "blocked": "请检查", "paused": "已暂停", "off": shortcut.isEmpty ? "输入指令" : shortcut]
-        let label = asking ? (firstUse ? "首次使用" : "应用授权") : editing ? "输入指令" : (status[phase] ?? "已就绪")
-        let tint: NSColor = asking || phase == "blocked" ? .systemOrange : blue
-        let symbol = asking ? "lock.shield.fill" : (["active": "waveform", "paused": "pause.circle.fill",
+        let label = editing ? "输入指令" : (status[phase] ?? "已就绪")
+        let tint: NSColor = phase == "blocked" ? .systemOrange : blue
+        let symbol = (["active": "waveform", "paused": "pause.circle.fill",
             "stopping": "hourglass", "blocked": "exclamationmark.circle.fill"][phase] ?? "water.waves")
         title.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         title.contentTintColor = tint
         let heading = NSMutableAttributedString(string: "  Deepfall", attributes: [
             .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.white])
         heading.append(NSAttributedString(string: "   " + label, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: running || asking ? tint : NSColor.white.withAlphaComponent(0.83)]))
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: running ? tint : NSColor.white.withAlphaComponent(0.83)]))
         title.attributedTitle = heading
-        title.setAccessibilityLabel(asking ? label : "输入指令")
-        title.toolTip = asking ? label : (detail.isEmpty ? "输入指令  " + shortcut : detail)
-        gear.contentTintColor = permissive ? blue : NSColor.white.withAlphaComponent(0.88)
-        gear.toolTip = permissive ? "本次对话已开启宽松模式" : "设置"
+        title.setAccessibilityLabel("输入指令")
+        title.toolTip = detail.isEmpty ? "输入指令  " + shortcut : detail
+        gear.contentTintColor = NSColor.white.withAlphaComponent(0.88)
+        gear.toolTip = blocked.isEmpty ? "设置" : "设置 · 禁止名单 \(blocked.count) 个应用"
         let y = height - 36
         title.frame = NSRect(x: 15, y: y, width: width - (running ? 196 : 88), height: 28)
         gear.frame = NSRect(x: width - 64, y: y, width: 28, height: 28)
@@ -410,24 +472,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             send.frame = NSRect(x: width - 46, y: extra + 19, width: 36, height: 35)
         }
         transcript.isHidden = !showText
-        copy.isHidden = !showText || asking
+        copy.isHidden = !showText
         dismiss.isHidden = copy.isHidden
-        allow.isHidden = !asking
-        allow.title = firstUse ? "知道了" : "允许"
-        allow.toolTip = allow.title
-        allow.setAccessibilityLabel(allow.title)
-        deny.isHidden = !asking || firstUse
         if showText {
             transcript.frame = NSRect(x: 10, y: footer, width: textWidth + 20, height: captionHeight)
             caption.minSize = transcript.contentSize
             caption.setFrameSize(NSSize(width: transcript.contentSize.width, height: max(contentHeight, captionHeight)))
             if changed {
-                caption.scroll(NSPoint(x: 0, y: asking ? 0 : max(0, contentHeight - captionHeight)))
+                caption.scroll(NSPoint(x: 0, y: max(0, contentHeight - captionHeight)))
             }
             dismiss.frame = NSRect(x: width - 37, y: extra - 23, width: 23, height: 22)
             copy.frame = NSRect(x: width - 37, y: extra - 46, width: 23, height: 22)
-            allow.frame = NSRect(x: width - 88, y: 10, width: 74, height: 28)
-            deny.frame = NSRect(x: width - 170, y: 10, width: 74, height: 28)
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }

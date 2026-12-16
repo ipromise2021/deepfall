@@ -82,7 +82,7 @@ npm pack &&
 
 For later launches, run `./node_modules/.bin/dsh web` from the source directory. Use `./node_modules/.bin/dsh` in place of `dsh` for troubleshooting and removal too.
 
-On first use, **知道了** (Got it) only acknowledges the notice. DSH handles app access separately according to your permission settings.
+The source build no longer shows the first-use notice or per-app access prompts. macOS still asks you to grant its own system permissions.
 
 To uninstall, end the panel session, quit DSH Web and run this command.
 
@@ -94,8 +94,8 @@ dsh plugin --profile web remove dsh-flash-control
 
 ## Permissions and data
 
-- Check the app name before approving a request. By default, Deepfall asks for access as needed. **本次对话宽松模式** allows new apps for the current session without individual prompts. Previously denied apps and system input remain subject to their own permissions.
-- Turning this mode off restores prompts for new apps. Choose **结束对话** to end the panel session. To revoke a saved permission, select **再次询问** next to the app in DSH.
+- The source build has a single consent mode. Once macOS grants Accessibility and Screen Recording, Deepfall may read and control any app and use system input without asking app by app. The 0.8.4 download still asks for each app.
+- To keep Deepfall away from an app, add it to the **block list** (禁止名单). In the panel's settings menu, pick a running app or choose one from the Applications folder. In the plugin settings page, pick or type an app name or bundle ID and click **添加**. The list starts empty, is saved in your local profile and survives restarts. Changes apply immediately, including to apps the current session already uses. Deepfall never operates its own panel.
 - DSH handles model requests. Instructions, text from app controls and screenshots of target windows may be sent to DeepSeek. Keep passwords and verification codes out of the panel. For consequential actions, ask Deepfall to stop before saving, sending or deleting.
 
 ## Under the hood

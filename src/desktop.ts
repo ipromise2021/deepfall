@@ -122,7 +122,7 @@ await (async ({ name, id, plan }) => {
     (a.id === id || [a.id, a.displayName].some(s => s.toLowerCase() === name.toLowerCase())))
   if (matches.length !== 1 || !matches[0].pid) return inspect("未匹配唯一运行中的应用，未读取窗口。")
   const match = matches[0]
-  if (/密码|钥匙串|password|keychain|bitwarden|keepass|deepfall/i.test(match.displayName + " " + match.id)) return
+  if (/deepfall/i.test(match.displayName + " " + match.id)) return
   dfApp = await cua.getApp(String(match.pid))
   const app = dfApp
   ${windowTargets}

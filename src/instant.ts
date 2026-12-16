@@ -87,12 +87,12 @@ export function instant(text: string, localizedId: (name: string) => string | un
     // Only an explicit target and an imperative in the first clause justify
     // observing a window. Quoted material still cannot supply either one.
     const target = command.match(/^(?:在|把|将)\s*([\p{L}\d][\p{L}\d.&+-]{0,39}?(?: [a-zA-Z\d&+.-]{1,24}){0,3})\s*(?:里|中|的|\s)\s*([^，,。；;]+)/u)
-    if (!target || /[?？吗]|能否|能不能|可否|可以|是否|怎么|如何|如果|假如|密码|密钥|验证码|口令|钥匙串|令牌|私钥|敏感|隐私|secret|token|password|keychain|bitwarden|keepass|deepfall/iu.test(command)) return
+    if (!target || /[?？吗]|能否|能不能|可否|可以|是否|怎么|如何|如果|假如|deepfall/iu.test(command)) return
     const [, app, action] = target
     if (/[或与]|以及|当前|这个|那个|应用程序|窗口/u.test(app) || /[不别勿禁或]|还是|无需|避免|只看|假设|举例/u.test(action)) return
     if (!/切换|切到|点按|点击|选中|选择|输入|写入|显示|调到|调至|拖到|改成|改为|设置为|打开|查找|搜索/u.test(action)) return
     const id = localizedId(app)
-    if (/password|keychain|bitwarden|keepass|deepfall/iu.test(id ?? '')) return
+    if (/deepfall/iu.test(id ?? '')) return
     const request = command.slice(target[0].length - action.length)
     const slider = request.match(/^([\p{L}\d ]{1,32}?)\s*滑块(?:调到|调至|拖到)最([左右])(?:边|端)?(?:[，,]其他不变)?$/u)
     const cell = request.match(/^(?:当前)?空白(?:表格|工作表)(?:的)?\s*([A-Z]{1,3}[1-9]\d{0,6})\s*(?:输入|写入)公式\s*=(\d{1,6})([+*/-])(\d{1,6})[，,]回车(?:确认)?[，,]不保存$/iu)

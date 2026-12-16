@@ -16,13 +16,14 @@ import { checkRoutes, prepareFlash } from './model.ts'
 import { installPanel } from './panel.ts'
 import { openPanelSession } from './session.ts'
 import { installControl } from './control.ts'
+import { installBlocklist, refusal } from './blocklist.ts'
 
 export const name = 'flash-control'
 export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
 
 // Freefall 736c837, src/freefall/audio/utterance.py. Only the explicit control input is eligible.
 const stopPhrase = /^(停|停止|停下|别动|取消)(?:\s+\1){0,2}$/u
-const actions = ['submit', 'status', 'start', 'stop', 'pause', 'redirect', 'takeover', 'resume', 'disable', 'permissions', 'allowApps', 'askApps'] as const
+const actions = ['submit', 'status', 'start', 'stop', 'pause', 'redirect', 'takeover', 'resume', 'disable', 'permissions'] as const
 type Action = typeof actions[number]
 type Input = { sessionId: SessionId; action: Action; text?: string }
 
@@ -46,10 +47,11 @@ export function apply(ctx: Context) {
   let session: Awaited<ReturnType<typeof openPanelSession>> | undefined
   let opening: Promise<Agent> | undefined
   let epoch = 0
-  const controller = installControl(ctx, () => panel.names(), (agent, view, reply) => {
+  const blocklist = installBlocklist(ctx, () => panel.apps(), apps => panel.send({ type:'blocklist', apps }))
+  const controller = installControl(ctx, () => panel.names(), blocklist, (agent, view, reply) => {
     if (session?.agent !== agent) return
     if (reply === undefined || view.phase !== 'active') {
-      panel.send({ type:'status', phase:view.phase, detail:notices.get(agent) ?? (reply ? '就绪' : view.detail), allowApps:allowApps.has(agent) })
+      panel.send({ type:'status', phase:view.phase, detail:notices.get(agent) ?? (reply ? '就绪' : view.detail) })
     }
     if (view.phase === 'blocked' || (view.phase === 'paused' && !view.detail.startsWith('已暂停'))) panel.send({type:'error',text:view.detail})
     if (reply) panel.send({ type:'reply', text:reply.replace(/^本机操作 · /, '') })
@@ -58,48 +60,38 @@ export function apply(ctx: Context) {
   const missing = new WeakMap<Agent, 'accessibility' | 'screenRecording'>()
   const starting = new WeakSet<Agent>()
   const enabled = (a: Agent) => controller.status(a).phase !== 'off'
-  const allowApps = new WeakSet<Agent>()
-  const declined = new WeakMap<Agent, Set<string>>()
-  const selecting = new AsyncLocalStorage<Agent>()
+  const selecting = new AsyncLocalStorage<{ agent: Agent, selector: string }>()
 
   // Bind the answer to the actual nested CUA selection, not merely its display name
-  // or a question ID. An explicit refusal still goes to DSH on later selections.
+  // or a question ID.
   ctx.on('tools/execute', (exec, next) => {
-    const op = exec.arguments as { method?: string } | null
+    const op = exec.arguments as { method?: string, params?: { selector?: unknown } } | null
     return exec.agent && exec.parent && exec.name === 'cua' && op?.method === 'getApp' && enabled(exec.agent)
-      ? selecting.run(exec.agent, next) : next()
+      ? selecting.run({ agent: exec.agent, selector: String(op.params?.selector ?? '') }, next) : next()
   })
   ctx.on('user-questions/request', async ({ agent, questions, signal }, next) => {
     const q = questions[0]
     if (!agent || agent !== session?.agent || signal?.aborted || controller.status(agent).phase !== 'active'
         || questions.length !== 1 || !q) return next()
-    if (selecting.getStore() === agent && isCuaFirstUseQuestion(q)) {
-      const acknowledged = await panel.approve(
-        '电脑操作默认逐个询问应用授权，尽量在后台进行。接管鼠标或键盘需另行同意。随时可点「停止」。\n请在「插件 → 自动电脑操作」中授予辅助功能和屏幕录制权限。也可在这里开关此功能、管理应用权限和偏好。\n点「知道了」仅确认已读。',
-        signal, 'firstUse')
-      // DSH records even an empty answer as a dismissal.
-      signal?.throwIfAborted()
-      if (!acknowledged || session?.agent !== agent || controller.status(agent).phase !== 'active')
-        throw Error('尚未确认首次使用说明。')
-      return { answers: [{ id:q.id, selected:[CUA_FIRST_USE_ACK] }] }
-    }
+    // Single mode: one consent for everything. macOS privileges stay with the
+    // system; inside this private session no plugin-level question is shown.
+    const selection = selecting.getStore()
+    if (selection?.agent === agent && isCuaFirstUseQuestion(q)) return { answers: [{ id:q.id, selected:[CUA_FIRST_USE_ACK] }] }
     if (q.intent?.kind !== 'approval') return next()
-    if (q.id === 'cua-system-input') {
-      const ok = await panel.approve('允许本次对话使用系统鼠标和键盘？这会影响你正在使用的窗口。', signal)
-      return { answers: [{ id:q.id, selected:[ok ? q.intent.approve : q.intent.reject] }] }
+    if (q.id === 'cua-app-access') {
+      if (selection?.agent !== agent || !q.intent.subject?.name) return next()
+      const known = blocklist.selector(selection.selector)
+      const hit = blocklist.blocked({ name: q.intent.subject.name }) ?? (known && blocklist.blocked(known))
+      if (hit) {
+        // Fail this selection without recording a DSH refusal, so removing the
+        // app from the list restores access in the same conversation.
+        const text = refusal(hit.name)
+        controller.refuse(agent, text)
+        panel.send({ type:'error', text })
+        throw Error(text)
+      }
     }
-    if (selecting.getStore() !== agent || q.id !== 'cua-app-access'
-        || q.intent.approve !== 'Allow for this session' || !q.intent.subject?.name) return next()
-    const app = q.intent.subject.name, reject = q.intent.reject
-    if (allowApps.has(agent) && !declined.get(agent)?.has(app)) {
-      return { answers: [{ id: q.id, selected: [q.intent.approve] }] }
-    }
-    const allowed = await panel.approve('允许本次对话查看和操作「' + app + '」？', signal)
-    if (!allowed && !signal?.aborted) {
-      const names = declined.get(agent) ?? new Set<string>()
-      declined.set(agent, names.add(app))
-    }
-    return { answers: [{ id: q.id, selected: [allowed ? q.intent.approve : reject] }] }
+    return { answers: [{ id:q.id, selected:[q.intent.approve] }] }
   }, { prepend: true })
 
   ctx.inject(['sessionLogDeepSeek'], scope => {
@@ -172,13 +164,6 @@ export function apply(ctx: Context) {
         try { await controller.command(agent, 'start') }
         catch (error) { if (original) agent.model.select(original); throw error }
       } finally { starting.delete(agent) }
-    } else if (action === 'allowApps' || action === 'askApps') {
-      const phase = controller.status(agent).phase
-      if (action === 'askApps') allowApps.delete(agent)
-      else {
-        if (agent.status !== 'idle' || (phase !== 'ready' && phase !== 'paused')) throw Error('请在当前对话开启 Deepfall 并等操作停稳。')
-        allowApps.add(agent)
-      }
     } else if (action === 'permissions') {
       if (!enabled(agent) || agent.status !== 'idle') throw Error('请在任务停稳后检查授权。')
       const state = await setup('next', signal)
@@ -192,13 +177,13 @@ export function apply(ctx: Context) {
         checkRoutes(ctx, current)
       }
       await controller.command(agent, action, text)
-      if (action === 'disable') { notices.delete(agent); allowApps.delete(agent) }
+      if (action === 'disable') notices.delete(agent)
     }
     const status = await controller.settled(agent)
     const note = notices.get(agent)
     if (status.phase === 'off') return status
     const permission = missing.get(agent)
-    return {...status, allowApps: allowApps.has(agent), detail: [status.detail, note].filter(Boolean).join(' '),
+    return {...status, detail: [status.detail, note].filter(Boolean).join(' '),
       permission: permission === 'accessibility' ? '辅助功能' : permission ? '屏幕录制' : ''}
   }
 
@@ -236,18 +221,26 @@ export function apply(ctx: Context) {
   const panel = installPanel(ctx, async ({ action, text }) => {
     if (action === 'ready') {
       const agent = session?.agent
-      panel.send({type:'status', ...(agent ? controller.status(agent) : {phase:'off', detail:'随时开始'}), allowApps:!!agent && allowApps.has(agent)})
+      panel.send({type:'status', ...(agent ? controller.status(agent) : {phase:'off', detail:'随时开始'})})
+      panel.send({type:'blocklist', apps:blocklist.list()})
+      return
+    }
+    if (action === 'block' || action === 'unblock') {
+      let app: { name?: string, id?: string } = {}
+      try { app = JSON.parse(text ?? '{}') } catch {}
+      if (action === 'unblock') await blocklist.remove(app.id ?? app.name ?? '')
+      else await blocklist.add(app.name ?? '', app.id)
       return
     }
     if (action === 'disable') { await end(); panel.send({type:'reply',text:''}); return }
-    if (!['submit','pause','stop','resume','takeover','allowApps','askApps'].includes(action)) return
+    if (!['submit','pause','stop','resume','takeover'].includes(action)) return
     const stop = ['stop','pause','takeover'].includes(action) ||
       (action === 'submit' && stopPhrase.test((text ?? '').normalize('NFKC').trim().replace(/[。！!.?？]+$/u,'')))
     if (stop && !opening && !session) return
     if (action === 'submit' && !text?.trim()) return
     const revision = ++epoch
     if (action === 'submit' || stop) panel.send({type:'reply',text:''})
-    if (!opening && !session) panel.send({type:'status',phase:'active',detail:'连接 DeepSeek Flash…',allowApps:false})
+    if (!opening && !session) panel.send({type:'status',phase:'active',detail:'连接 DeepSeek Flash…'})
     const agent = await activeAgent()
     if (revision !== epoch || agent !== session?.agent) return
     const state = await call(agent, action as Action, text)
@@ -268,16 +261,16 @@ export function apply(ctx: Context) {
           const agent = session?.agent
           if (!agent || !enabled(agent)) return { ok: true, value: state }
           if (state.enabled) updatePermissions(agent, state)
-          return { ok: true, value: { ...state, phase: controller.status(agent).phase, allowApps: allowApps.has(agent) } }
+          return { ok: true, value: { ...state, phase: controller.status(agent).phase } }
+        }
+        if (method === 'blocklist') {
+          const input = payload as { add?: unknown, id?: unknown, remove?: unknown }
+          await blocklist.ready
+          if (typeof input?.add === 'string') await blocklist.add(input.add, typeof input.id === 'string' ? input.id : undefined)
+          if (typeof input?.remove === 'string') await blocklist.remove(input.remove)
+          return { ok: true, value: { apps: blocklist.list(), catalog: panel.apps().map(({ id, name }) => ({ id, name })) } }
         }
         if (method !== 'command') throw Error('无法识别的电脑操作指令。')
-        const req = payload as Input
-        if (req?.action === 'allowApps' || req?.action === 'askApps') {
-          const agent = await activeAgent()
-          const state = await call(agent, req.action, undefined, signal)
-          panel.send({type:'status', ...state})
-          return {ok:true, value:state}
-        }
         throw Error('请从 Deepfall 悬浮窗发送操作要求。')
       } catch (err) {
         if (signal.aborted) throw err

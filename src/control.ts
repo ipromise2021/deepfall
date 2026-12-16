@@ -11,6 +11,7 @@ import type { ToolDefinition, ToolExecutionToken, ToolStep } from '@deepseek-ai/
 import { documentNames, documentTool } from './append.ts'
 import { discover, program } from './desktop.ts'
 import { instant, type Instant } from './instant.ts'
+import type { Blocklist } from './blocklist.ts'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap { 'deepfall-plan': true }
@@ -80,7 +81,7 @@ function isInput(op: CuaOperation) {
   }
 }
 
-export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>, notify: (agent: Agent, status: Status, reply?: string) => void) {
+export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string) => void) {
   let current: Control | undefined
 
   function discard(s: Control) {
@@ -436,6 +437,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       return '本会话仅允许内置电脑操作程序及其子调用。'
     }
     const op = exec.arguments as CuaOperation
+    // The user's block list applies at once, to new and already granted handles.
+    const refused = blocklist.check(op)
+    if (refused) {
+      s.failure = refused
+      return refused
+    }
     // Mac keys are sent to the focused window of the app. Keep DSH's
     // native control and snapshot checks, and reject a known focus conflict
     // even across program calls. Named document edits require positive proof.
@@ -514,6 +521,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       show(s, 'active', s.failure ?? '本次操作未确认，请先核对窗口。')
       return
     }
+    blocklist.record(op, result.value)
     if (op.method === 'getState') {
       const state = result.value
       const focusedWindowId = state && typeof state === 'object' && 'focusedWindowId' in state &&
@@ -621,5 +629,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (current?.agent === agent) await current.cleanup
     return status(agent)
   }
-  return { status, command, settled }
+  // A refusal decided outside the guard, e.g. while answering DSH's access question.
+  function refuse(agent: Agent, text: string) {
+    if (current?.agent === agent) current.failure ??= text
+  }
+  return { status, command, settled, refuse }
 }
