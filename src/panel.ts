@@ -51,7 +51,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   function send(message: object) {
     if (child?.stdin.writable) child.stdin.write(JSON.stringify(message) + '\n')
   }
-  function approve(text: string, signal?: AbortSignal) {
+  function approve(text: string, signal?: AbortSignal, type: 'ask' | 'firstUse' = 'ask') {
     if (pending || !child?.stdin.writable || signal?.aborted) return Promise.resolve(false)
     const id = randomUUID()
     return new Promise<boolean>(resolve => {
@@ -65,7 +65,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       }
       pending = { id, finish }
       signal?.addEventListener('abort', abort, { once: true })
-      send({ type: 'ask', id, text })
+      send({ type, id, text })
     })
   }
   ctx.inject(['webServer'], scope => {

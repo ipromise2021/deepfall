@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-session-log-deepseek'
 import type {} from '@deepseek-ai/dsh-cua'
+import { CUA_FIRST_USE_ACK, isCuaFirstUseQuestion } from '@deepseek-ai/dsh-cua/src/first-use.ts'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import { readFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -28,12 +29,14 @@ type Input = { sessionId: SessionId; action: Action; text?: string }
 // DSH provides the platform API guidance. Include the matching full skill
 // once in this private session only, without changing the host catalog.
 const guidance = [
+  '下方已完整提供 computer-use 技能全文。使用 cua 前请在这里通读并遵守，无需另找工具读取。',
   readFileSync(new URL('./computer-use.md', import.meta.url), 'utf8'),
-  'Deepfall 仅使用内置 cua_run_code 进行通用电脑操作。回复显示在悬浮窗，简短说清已核实的结果。不要操作 Deepfall 自己。',
+  'Deepfall 仅使用内置 cua_run_code 进行通用电脑操作。用一两句纯文本向悬浮窗回复已核实的结果，不用 Markdown。不要操作 Deepfall 自己。',
   '自己按用户原话拆出有顺序的子目标和可见验收条件。不必先回复计划。陌生界面优先查现场控件、菜单、标出的快捷键和本机帮助。只改指定属性，勿为定位改变其他设置。控件足够就不截图。',
-  '每次 cua_run_code 尽量完成一批。重复的低干扰后台操作优先在同一程序内 for...of 串行 await，每项就地重读并核对，失败即退出。几个确定的小操作可共用一次结果核对。后项依赖前项的，用 if 在程序内核对再继续，无需返回模型。前台或系统输入仍限一次手势或一个字段。切换窗口须重新定位，焦点变化先确认。',
+  '低干扰后台操作尽量在一次 cua_run_code 内串行 await。动作和结果核对写在一起，用最新控件树核对结果区而非只看输入框，异步刷新可在这次调用内短暂等待、有限次重读。前台或系统输入仍限一次手势或一个字段。切换窗口重新定位。',
+  '只有后续步骤依赖逐项导航历史时，才需防止应用合并快速变化的记录。实时预览出现不代表已独立记入历史。优先使用能明确留下记录的控件，否则在同一程序内用 setTimeout 将相邻两次修改间隔约 3.5 秒，期间核对结果。普通输入无需此等待。用户指定次数的动作执行后只读核对，落点不符就如实报告，不逆向重试或另走捷径。',
   '已返回运行中应用候选时，按用户指令消歧后直接用对应 id 或 String(pid) 获取应用、定位窗口并读树，无需重复发现。只有本轮预读了窗口才有 dfApp、dfWin 和 dfTree，跨轮或改口重新观察。',
-  '从最新树按角色、名称和上下文唯一定位，已满足就跳过。界面变化后在程序内 await 目标窗口.getAccessibilityTree({details:true}) 重找控件，勿复用旧编号。派发不等于选中，selected=false 不是选中。只有显示菜单动作的行不能用 invoke 选中，后台点击无效时按权限激活目标后重新定位。已核实全部结果立即简短回复，不再截图或反复确认。',
+  '从最新树按角色、名称和上下文唯一定位，已满足就跳过。界面变化后在程序内 await 目标窗口.getAccessibilityTree({details:true}) 重找控件，勿复用旧编号。派发不等于选中，selected=false 不是选中。只有显示菜单动作的行不能用 invoke 选中。已核实全部结果立即简短回复，不再截图或反复确认。',
   '目标不唯一、焦点异常、动作未派发或验证失败时立即结束本批，用 inspect 简报已核实项、卡在哪步和当前相关状态。先重读，再处理尚未完成项，不重放整批或重复未确认的输入。拒绝授权或叫停后不得重试。只报告确已核实的结果。',
   '工作表有明确单元格选区时，优先按行列差用方向键定位，核对目标选区后一次输入、回车确认并回读目标单元格。避免按坐标猜格子。',
   '在 Mac 文本编辑的具名文稿末尾逐行追加用 deepfall_append_lines，独立原文行用 lastLines 引用。原位替换唯一一处文字用 deepfall_replace_text。两者已核对焦点和结果，若是最后一步且无需再回答可传 finalAction:true。',
@@ -69,7 +72,18 @@ export function apply(ctx: Context) {
   ctx.on('user-questions/request', async ({ agent, questions, signal }, next) => {
     const q = questions[0]
     if (!agent || agent !== session?.agent || signal?.aborted || controller.status(agent).phase !== 'active'
-        || questions.length !== 1 || q?.intent?.kind !== 'approval') return next()
+        || questions.length !== 1 || !q) return next()
+    if (selecting.getStore() === agent && isCuaFirstUseQuestion(q)) {
+      const acknowledged = await panel.approve(
+        '电脑操作默认逐个询问应用授权，尽量在后台进行。接管鼠标或键盘需另行同意。随时可点「停止」。\n请在「插件 → 自动电脑操作」中授予辅助功能和屏幕录制权限。也可在这里开关此功能、管理应用权限和偏好。\n点「知道了」仅确认已读。',
+        signal, 'firstUse')
+      // DSH records even an empty answer as a dismissal.
+      signal?.throwIfAborted()
+      if (!acknowledged || session?.agent !== agent || controller.status(agent).phase !== 'active')
+        throw Error('尚未确认首次使用说明。')
+      return { answers: [{ id:q.id, selected:[CUA_FIRST_USE_ACK] }] }
+    }
+    if (q.intent?.kind !== 'approval') return next()
     if (q.id === 'cua-system-input') {
       const ok = await panel.approve('允许本次对话使用系统鼠标和键盘？这会影响你正在使用的窗口。', signal)
       return { answers: [{ id:q.id, selected:[ok ? q.intent.approve : q.intent.reject] }] }
