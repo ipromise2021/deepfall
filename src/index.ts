@@ -151,13 +151,6 @@ export function apply(ctx: Context) {
     return next()
   }, { global: true })
 
-  // Same context, same choice: a low sampling temperature for this private
-  // session only (DSH serializes it; DeepSeek applies it in non-thinking mode).
-  ctx.on('agent/request', async ({ agent }, next) => {
-    const config = await next()
-    return agent === session?.agent && enabled(agent) ? { ...config, temperature: 0.2 } : config
-  }, { global: true })
-
   async function command(agent: Agent, request: Input, signal: AbortSignal) {
     let { action, text } = request
     if (action === 'redirect' || action === 'submit') {

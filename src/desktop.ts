@@ -8,11 +8,12 @@ const windowTargets = String.raw`
   const windows = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
   // Window lists also contain status items. Match the one AX window by
   // global bounds, without reading the contents of competing documents.
-  let targets = windows
+  let targets = windows, frames = []
   if (windows.length > 1 && caps.appLevelAccessibility) {
     const roots = await app.getAccessibilityTree({details:true, maxDepth:1})
-    const frames = roots.split("\n").filter(row => /^\s*- (?:\[\d+\] )?AX(?:Window|Sheet)\b/.test(row))
-    const frame = frames.length === 1 && frames[0].match(/ bounds=\[([^\]]+)\]$/)?.[1].split(",").map(Number)
+    frames = roots.split("\n").filter(row => /^\s*- (?:\[\d+\] )?AX(?:Window|Sheet)\b/.test(row))
+      .map(row => row.match(/ bounds=\[([^\]]+)\]$/)?.[1].split(",").map(Number))
+    const frame = frames.length === 1 && frames[0]
     if (frame) targets = windows.filter(({bounds:b}) => [b.x,b.y,b.width,b.height].every((n,i) => n === frame[i]))
   }
 `
@@ -68,9 +69,15 @@ var dfDiscover = async (head, aliases, front, order, words) => {
   if (!match || /deepfall/i.test(match.displayName + " " + match.id)) return
   const app = await cua.getApp(String(match.pid))
   ${windowTargets}
-  if (targets.length !== 1) return inspect({ dfApp: match.displayName, windows: windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds]) }), { app }
-  const win = await app.getWindow(targets[0].windowId)
-  inspect({ dfApp: match.displayName, dfWin: targets[0].windowId }, await dfFind(win, words, 4000))
+  // getWindows follows the window server's front-to-back order, so with several
+  // document windows the first one carrying an AX window frame is the frontmost.
+  const pick = targets.length === 1 ? targets[0] : windows.find(({bounds:b}) =>
+    frames.some(f => f && [b.x,b.y,b.width,b.height].every((n,i) => n === f[i])))
+  const list = windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds])
+  if (!pick) return inspect({ dfApp: match.displayName, windows: list }), { app }
+  const win = await app.getWindow(pick.windowId)
+  inspect(targets.length === 1 ? { dfApp: match.displayName, dfWin: pick.windowId } : { dfApp: match.displayName, dfWin: pick.windowId,
+    note: "dfWin 是该应用最前面的窗口，下面只读了它；若用户原话指的是列表里的别的窗口，用 dfApp.getWindow(id) 切换。", windows: list }, await dfFind(win, words, 4000))
   try { inspect(await win.getScreenshot()) } catch { /* The tree alone still serves the first step. */ }
   return { app, win }
 }

@@ -549,7 +549,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (exec.name === program && !exec.parent && step.parents.has(exec.token)) return
     if (!exec.parent && open.has(exec.name)) {
       const args = exec.arguments as Record<string, unknown> | undefined
-      if (exec.name === 'skill' && args?.name !== 'office') return '电脑操作技能已在提示中提供，本会话只可加载 office 技能。'
+      if (exec.name === 'skill' && args?.name !== 'office') return '电脑操作规则已在提示中提供，本会话只可加载 office 技能。'
       // The block list also covers shell routes to an application.
       const hit = exec.name === 'bash' && typeof args?.command === 'string' ? blocklist.mentioned(args.command) : undefined
       if (hit) {
