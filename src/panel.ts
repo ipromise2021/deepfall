@@ -1,8 +1,11 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Known } from './blocklist.ts'
+import { expLog } from './exp-log.ts'
 
 export const executable = fileURLToPath(new URL('./Deepfall/Contents/MacOS/Deepfall', import.meta.url))
 type Message = { action: string, id?: string, text?: string }
@@ -17,6 +20,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   let names = new Map<string,string>()
   let apps: Known[] = []
   let desk: Desk = { order: [] }
+  const scans = new Map<string, (text?: string) => void>()
   function start() {
     if (process.platform !== 'darwin') throw Error('顶部悬浮窗仅适用于 Mac。')
     const env = Object.fromEntries(['HOME','PATH','TMPDIR','USER','LANG','LOGNAME','__CF_USER_TEXT_ENCODING']
@@ -31,6 +35,10 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       let msg: Message
       try { msg = JSON.parse(line) } catch { return }
       if (typeof msg?.action !== 'string') return
+      if (msg.action === 'scanResult' || msg.action === 'scanError') {
+        if (msg.id) scans.get(msg.id)?.(msg.action === 'scanResult' ? msg.text ?? '' : undefined)
+        return
+      }
       if (msg.action === 'names' && msg.text) {
         names = new Map(Object.entries<string>(JSON.parse(msg.text)))
         return
@@ -51,6 +59,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     })
     app.once('close', () => {
       lines.close()
+      for (const done of scans.values()) done()
       if (app !== child) return
       child = undefined
       void ended().catch(() => ctx.logger.warn('悬浮窗关闭后无法确认已停稳。'))
@@ -60,6 +69,31 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   let child: ReturnType<typeof start> | undefined
   function send(message: object) {
     if (child?.stdin.writable) child.stdin.write(JSON.stringify(message) + '\n')
+  }
+  // Scan a screenshot in the resident helper, whose text models are already
+  // warm; without it, the same scan in a one-off process. A timeout or stop
+  // resolves undefined at once and drops any late answer.
+  async function scan(path: string, signal: AbortSignal, timeoutMs: number): Promise<string | undefined> {
+    if (signal.aborted) return
+    if (!child?.stdin.writable) {
+      expLog('scan-fallback')
+      try { return (await promisify(execFile)(executable, ['scan', path], { timeout: timeoutMs, signal, maxBuffer: 1 << 16 })).stdout }
+      catch { return }
+    }
+    const id = randomUUID()
+    return new Promise(resolve => {
+      const done = (text?: string) => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
+        scans.delete(id)
+        resolve(text)
+      }
+      const abort = () => done()
+      const timer = setTimeout(abort, timeoutMs)
+      signal.addEventListener('abort', abort, { once: true })
+      scans.set(id, done)
+      send({ type: 'scan', id, path })
+    })
   }
   ctx.inject(['webServer'], scope => {
     if (process.platform !== 'darwin') return
@@ -71,5 +105,5 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       app?.stdin.end()
     }, 'deepfall: stop floating panel')
   })
-  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, show: () => { if (!child) start(); send({type:'show'}) } }
+  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, show: () => { if (!child) start(); send({type:'show'}) } }
 }

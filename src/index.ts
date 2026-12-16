@@ -37,8 +37,8 @@ const guidance = [
   'Deepfall 补充说明（与上方技能一致，不另立规则）：',
   '锁定目标：用户原话点名的应用是唯一目标，没在运行就先打开；没点名时操作开头给出的最前文档或应用窗口（frontmost、windowOrder），不碰其他同类软件、旧文稿、宿主终端和 Deepfall 自身；开头已预读窗口时（dfApp、dfWin 已就绪）第一轮直接动手。',
   '默认在应用界面里完成；只有点名已有的 docx、xlsx、pptx 并要批量改内容时，才加载 office 技能走文件处理，改前先在应用里保存，改完回到应用重新打开核对。',
-  '要点坐标时按最近一张截图的像素坐标直接 win.click([x,y])；截图结果末尾附有本机识别的像素坐标表，目标稳定时可在一段程序里循环连点，画面变化后先重新截图；含界面输入的程序结束后插件会附上窗口变化，不必再自己读树。',
-  '技能只能加载 office，被拒的技能不要再试；命令行只在前台运行，不用 osascript 驱动应用。',
+  '要点坐标时按最近一张截图的像素坐标直接 win.click([x,y])；截图结果末尾附有本机识别的像素坐标表，表里已给出全部稳定目标时，直接在一段程序的循环里按顺序连点完再截图核对，不必每点一下就重新截图；画面变化后先重新截图；含界面输入的程序结束后插件会附上窗口变化（程序最后已展示截图时以该图为准），不必再自己读树。',
+  '技能只能加载 office，被拒的技能不要再试；命令行只在前台运行，不用 osascript 驱动应用；命令写会话目录外的文件被沙盒拒绝时，按结果提示带 sandbox_permissions 和一句理由原样重试一次，本会话会直接批准。',
   '禁止名单内的应用一律不操作，也绝不用 bash、open 或快捷指令绕过；用户叫停或拒绝授权后不重试，不重放已执行的输入。',
   '收尾时逐条对照原话核实真实结果（如数值、停留的页面、文件已保存），关掉自己弹出的对话框，再用一两句纯文本回复，不用 Markdown；未能确认就如实说明卡在哪一步。',
 ].join('\n')
@@ -48,7 +48,7 @@ export function apply(ctx: Context) {
   let opening: Promise<Agent> | undefined
   let epoch = 0
   const blocklist = installBlocklist(ctx, () => panel.apps(), apps => panel.send({ type:'blocklist', apps }))
-  const controller = installControl(ctx, () => panel.names(), () => panel.context(), blocklist, (agent, view, reply) => {
+  const controller = installControl(ctx, () => panel.names(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply) => {
     if (session?.agent !== agent) return
     if (reply === undefined || view.phase !== 'active') {
       panel.send({ type:'status', phase:view.phase, detail:notices.get(agent) ?? (reply ? '就绪' : view.detail) })

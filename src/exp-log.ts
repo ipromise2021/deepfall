@@ -5,6 +5,7 @@
 // accessibility trees, window titles or file paths.
 import { appendFileSync, readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-user-approval'
 
 const file = process.env.DEEPFALL_EXP_LOG
 export function expLog(kind: string, data: Record<string, unknown> = {}) {
@@ -65,6 +66,13 @@ export function installExpLog(ctx: Context, submit: (text: string) => void) {
     if (e.type === 'turn/end') { expLog('ev', { ...base, reason: d.reason?.kind }); return }
     expLog('ev', base)
   })
+  // Registered after the panel's own answerer, so prepend wraps it: every
+  // decision for this session, tool name and outcome only.
+  ctx.on('approval/request', async (req, next) => {
+    const decision = await next()
+    if (ours(req.agent?.session.id)) expLog('approval', { tool: req.toolName, decision })
+    return decision
+  }, { prepend: true })
   const started = new Map<unknown, number>()
   ctx.on('tools/pre-execute', (exec, next) => {
     if (ours(exec.agent?.session.id)) started.set(exec.token, Date.now())
@@ -77,7 +85,14 @@ export function installExpLog(ctx: Context, submit: (text: string) => void) {
     const ms = t0 && Date.now() - t0
     const code = result.isError ? (result as any).error?.info?.code ?? 'ERROR' : undefined
     // Root: the program's own error; refresh and scan failures are logged apart.
-    if (!exec.parent) { expLog('tool', { name: exec.name, ms, programError: result.isError, errorCode: code }); return }
+    if (!exec.parent) {
+      // bash: the requested sandbox mode (an enum) and whether DSH reported a sandbox denial.
+      const mode = (exec.arguments as { sandbox_permissions?: unknown } | undefined)?.sandbox_permissions
+      const bash = exec.name === 'bash' ? { escalate: mode === undefined ? undefined : mode === 'workspace-write' || mode === 'danger-full-access' ? mode : 'other',
+        denied: result.content.some(c => c.type === 'text' && c.text.includes('[sandbox: file access denied')) } : {}
+      expLog('tool', { name: exec.name, ms, programError: result.isError, errorCode: code, ...bash })
+      return
+    }
     if (exec.name !== 'cua') return
     const op = exec.arguments as { method?: string, params?: Record<string, unknown> }
     const value = !result.isError ? (result as { value?: any }).value : undefined

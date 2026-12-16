@@ -453,6 +453,15 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             }
             return
         case "quit": NSApp.terminate(nil); return
+        case "scan":
+            // The resident helper's warm text models, off the main thread; the
+            // answer goes back through the same pipe, written on the main thread.
+            let id = data["id"] as? String, path = data["path"] as? String ?? ""
+            DispatchQueue.global(qos: .userInitiated).async {
+                let text = scan(path)
+                DispatchQueue.main.async { self.emit(text == nil ? "scanError" : "scanResult", text: text, id: id) }
+            }
+            return
         default: return
         }
         render()
@@ -569,9 +578,9 @@ struct Target {
     func has(_ x: Int, _ y: Int, _ pad: Int = 0) -> Bool { x >= x0 - pad && x <= x1 + pad && y >= y0 - pad && y <= y1 + pad }
 }
 
-func scan(_ path: String) -> Int32 {
+func scan(_ path: String) -> String? {
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return 2 }
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
     let w = image.width, h = image.height, W = Double(w), H = Double(h)
     // Layer 1: text lines, read while the pixel pass below looks for blocks.
     var texts: [Target] = []
@@ -759,12 +768,13 @@ func scan(_ path: String) -> Int32 {
     lines += picked.sorted { ($0.y0 / 8, $0.x) < ($1.y0 / 8, $1.x) }.map { "文字「\(clip($0.text))」 (\($0.x),\($0.y))" }
     if rest > 0 { notes.append("另有 \(rest) 条文字未列出。") }
     let out = lines.enumerated().map { "\($0.offset + 1). \($0.element)" } + notes
-    print(out.joined(separator: "\n"))
-    return 0
+    return out.joined(separator: "\n")
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {
-    exit(scan(CommandLine.arguments[2]))
+    guard let text = scan(CommandLine.arguments[2]) else { exit(2) }
+    print(text)
+    exit(0)
 }
 
 signal(SIGPIPE, SIG_IGN)

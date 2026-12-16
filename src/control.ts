@@ -1,8 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { promisify } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImageBlock, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
@@ -15,7 +13,6 @@ import { discover, helpers, program, type Front } from './desktop.ts'
 import { instant, type Instant } from './instant.ts'
 import { refusal, type Blocklist } from './blocklist.ts'
 import { expLog } from './exp-log.ts'
-import { executable } from './panel.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap { 'deepfall-notice': { kind: 'deepfall-notice', form: 'notice', summary: string } }
@@ -39,7 +36,8 @@ type Step = {
 // the order of its child results: n counts them, input and shot mark the last
 // dispatched input and the last screenshot.
 type Target = { appHandle: string, windowId?: string }
-type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number }
+type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number,
+  refresh?: (content: readonly { type: string }[]) => Promise<void> }
 type Control = {
   agent: Agent
   unmask: () => void
@@ -92,7 +90,6 @@ const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
 // A reasonable diff goes as is; otherwise, or after an error, a bounded
 // summary of the same window from dfFind. Never more than the limit.
 const refreshLimit = 3500
-const execFileAsync = promisify(execFile)
 const scanLimit = 800
 const scanHeader = '本张截图像素坐标（可直接 win.click([x,y])，多目标稳定时可循环连点；画面变化后请重新截图）：'
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
@@ -122,7 +119,8 @@ function isInput(op: CuaOperation) {
 }
 
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>,
-  desk: () => { frontmost?: Front, order: Front[] }, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string) => void) {
+  desk: () => { frontmost?: Front, order: Front[] },
+  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string) => void) {
   let current: Control | undefined
 
   function status(agent: Agent): Status {
@@ -482,26 +480,28 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     catch (error) { runs.delete(exec.token); throw error }
     const failed = result.isError
     const target = failed ? run.last ?? run.seen : run.last
-    const step = s.step
-    const selector = target && s.selectors.get(target.appHandle)
-    if (!target || !selector || exec.signal.aborted || current !== s || !step ||
-        step.tools !== exec.toolStep || step.localId === exec.callId || s.failure || s.view.phase !== 'active' ||
-        !exec.definition) return result
-    // The program already showed a screenshot taken after its last input:
-    // that is the newest view, so no second wait and read of the same window.
-    if (!failed && run.shot > run.input && result.content.some(c => c.type === 'image')) {
-      expLog('refresh', { skipped: 'shown' })
-      return result
+    // Images the program inspected join its content only after this hook
+    // (dsh-tool-registry-ptc projectContent, applied before post-execute), so
+    // the read is decided there, against the content the model will see.
+    run.refresh = async content => {
+      const step = s.step
+      const selector = target && s.selectors.get(target.appHandle)
+      if (!target || !selector || exec.signal.aborted || current !== s || !step ||
+          step.tools !== exec.toolStep || step.localId === exec.callId || s.failure || s.view.phase !== 'active' ||
+          !exec.definition) return
+      // The program already showed a screenshot taken after its last input:
+      // that is the newest view, so no second wait and read of the same window.
+      if (!failed && run.shot > run.input && content.some(c => c.type === 'image')) return void expLog('refresh', { skipped: 'shown' })
+      const t0 = Date.now()
+      try {
+        await wait(150, undefined, { signal: exec.signal })
+        const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed),
+          description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
+        const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
+        if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text
+        expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed, refreshFailed: false })
+      } catch { expLog('refresh', { ms: Date.now() - t0, failed, refreshFailed: true }) /* The program's own result stands. */ }
     }
-    const t0 = Date.now()
-    try {
-      await wait(150, undefined, { signal: exec.signal })
-      const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed),
-        description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
-      const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
-      if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text
-      expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed, refreshFailed: false })
-    } catch { expLog('refresh', { ms: Date.now() - t0, failed, refreshFailed: true }) /* The program's own result stands. */ }
     return result
   })
   // The last screenshot a successful program kept for the model gets the local
@@ -512,16 +512,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const path = image && ctx.get('attachments')?.imageHostPath(image.attachment)
     if (!path || signal.aborted) return void expLog('scan', { scanStatus: 'skipped' })
     const t0 = Date.now()
-    try {
-      const { stdout } = await execFileAsync(executable, ['scan', path], { timeout: scanLimit, signal, maxBuffer: 1 << 16 })
-      const table = stdout.trim().slice(0, 2500 - scanHeader.length - 1)
-      expLog('scan', { scanStatus: 'ok', scanMs: Date.now() - t0, scanItems: table ? table.split('\n').length : 0 })
-      return table && !signal.aborted ? `${scanHeader}\n${table}` : undefined
-    } catch (error) {
-      const e = error as { killed?: boolean, code?: unknown }
-      expLog('scan', { scanStatus: e.killed ? 'timeout' : 'error', scanMs: Date.now() - t0,
-        errorCode: typeof e.code === 'number' || typeof e.code === 'string' ? e.code : undefined })
-    }
+    const stdout = await scanImage(path, signal, scanLimit)
+    const scanMs = Date.now() - t0
+    if (stdout === undefined) return void expLog('scan', { scanStatus: signal.aborted ? 'stopped' : scanMs >= scanLimit ? 'timeout' : 'error', scanMs })
+    const table = stdout.trim().slice(0, 2500 - scanHeader.length - 1)
+    expLog('scan', { scanStatus: 'ok', scanMs, scanItems: table ? table.split('\n').length : 0 })
+    return table && !signal.aborted ? `${scanHeader}\n${table}` : undefined
   }
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const run = runs.get(exec.token)
@@ -529,6 +525,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const decision = await next()
     if (!run || decision.kind !== 'accept' || decision.value !== undefined) return decision
     const content = decision.content ?? result.content
+    await run.refresh?.(content)
     const s = current
     const table = !result.isError && s && s.agent === exec.agent && s.view.phase === 'active' && !s.failure
       ? await scan(content, exec.signal) : undefined
