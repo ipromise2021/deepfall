@@ -1,0 +1,57 @@
+{
+  "name": "dsh-flash-control",
+  "version": "0.8.4",
+  "description": "Deepfall · Mac 顶部悬浮窗，使用 DeepSeek Flash 操作电脑、随时改口和接管",
+  "type": "module",
+  "private": true,
+  "os": ["darwin"],
+  "cpu": ["arm64", "x64"],
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.2"
+  },
+  "files": [
+    "lib",
+    "src",
+    "cordis.patch.yml",
+    "LICENSE.Freefall",
+    "LICENSE.DSH",
+    "native"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-brand": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-cua": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.2",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "@types/react": "19.3.4",
+    "@types/node": "26.6.12",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2"
+  },
+  "scripts": {
+    "build": "npm run panel --silent && cp node_modules/@deepseek-ai/dsh-cua/assets/computer-use.md lib/ && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js && esbuild src/client.tsx --bundle --platform=browser --jsx=automatic --format=cjs --packages=external --outfile=lib/client.js --banner:js=\"window.__ModuleLoader__.load({id:'dsh-flash-control',factory:(require)=>{var module={exports:{}};var exports=module.exports;\" --footer:js=\"return module.exports;}});\"",
+    "panel": "mkdir -p lib/Deepfall/Contents/MacOS && cp native/Info.plist lib/Deepfall/Contents/ && for arch in arm64 x86_64; do swiftc -swift-version 5 -target $arch-apple-macosx15.4 -O native/main.swift -o lib/panel-$arch || exit 1; done && lipo -create lib/panel-arm64 lib/panel-x86_64 -output lib/Deepfall/Contents/MacOS/Deepfall && rm lib/panel-arm64 lib/panel-x86_64 && codesign --force --sign - lib/Deepfall"
+  }
+}
