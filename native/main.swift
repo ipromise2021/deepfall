@@ -50,7 +50,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
     var phase = "ready", detail = "", reply = "", shortcut = ""
-    var prompt: (id: String, text: String)?
+    var prompt: (id: String, text: String, firstUse: Bool)?
     var permissive = false, hidden = false, showReply = false, error = false
     var timer: Timer?
     var previous: NSRunningApplication?
@@ -336,9 +336,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                     self?.closeReply()
                 }
             }
-        case "ask":
+        case "ask", "firstUse":
             guard let id = data["id"] as? String, !text.isEmpty else { return }
-            prompt = (id, text)
+            prompt = (id, text, type == "firstUse")
             hidden = false
         case "dismiss": prompt = nil
         case "quit": NSApp.terminate(nil); return
@@ -350,6 +350,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     func render() {
         guard !hidden, let screen = panel.screen ?? NSScreen.main else { panel.orderOut(nil); return }
         let asking = prompt != nil
+        let firstUse = prompt?.firstUse == true
         let editing = panel.editing
         let running = phase == "active" || phase == "stopping" || phase == "blocked"
         let showText = asking || showReply
@@ -377,7 +378,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         glass.layer?.cornerRadius = height > 44 ? 19 : 22
         let status = ["ready": shortcut.isEmpty ? "输入指令" : shortcut, "active": "执行中", "stopping": "正在停止",
                       "blocked": "请检查", "paused": "已暂停", "off": shortcut.isEmpty ? "输入指令" : shortcut]
-        let label = asking ? "应用授权" : editing ? "输入指令" : (status[phase] ?? "已就绪")
+        let label = asking ? (firstUse ? "首次使用" : "应用授权") : editing ? "输入指令" : (status[phase] ?? "已就绪")
         let tint: NSColor = asking || phase == "blocked" ? .systemOrange : blue
         let symbol = asking ? "lock.shield.fill" : (["active": "waveform", "paused": "pause.circle.fill",
             "stopping": "hourglass", "blocked": "exclamationmark.circle.fill"][phase] ?? "water.waves")
@@ -388,7 +389,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         heading.append(NSAttributedString(string: "   " + label, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: running || asking ? tint : NSColor.white.withAlphaComponent(0.83)]))
         title.attributedTitle = heading
-        title.toolTip = detail.isEmpty ? "输入指令  " + shortcut : detail
+        title.setAccessibilityLabel(asking ? label : "输入指令")
+        title.toolTip = asking ? label : (detail.isEmpty ? "输入指令  " + shortcut : detail)
         gear.contentTintColor = permissive ? blue : NSColor.white.withAlphaComponent(0.88)
         gear.toolTip = permissive ? "本次对话已开启宽松模式" : "设置"
         let y = height - 36
@@ -411,7 +413,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         copy.isHidden = !showText || asking
         dismiss.isHidden = copy.isHidden
         allow.isHidden = !asking
-        deny.isHidden = !asking
+        allow.title = firstUse ? "知道了" : "允许"
+        allow.toolTip = allow.title
+        allow.setAccessibilityLabel(allow.title)
+        deny.isHidden = !asking || firstUse
         if showText {
             transcript.frame = NSRect(x: 10, y: footer, width: textWidth + 20, height: captionHeight)
             caption.minSize = transcript.contentSize

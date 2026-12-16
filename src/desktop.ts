@@ -96,6 +96,19 @@ const formula = String.raw`
   }
 `
 
+const windowTargets = String.raw`
+  const windows = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
+  // Window lists also contain status items. Match the one AX window by
+  // global bounds, without reading the contents of competing documents.
+  let targets = windows
+  if (windows.length > 1 && caps.appLevelAccessibility) {
+    const roots = await app.getAccessibilityTree({details:true, maxDepth:1})
+    const frames = roots.split("\n").filter(row => /^\s*- (?:\[\d+\] )?AX(?:Window|Sheet)\b/.test(row))
+    const frame = frames.length === 1 && frames[0].match(/ bounds=\[([^\]]+)\]$/)?.[1].split(",").map(Number)
+    if (frame) targets = windows.filter(({bounds:b}) => [b.x,b.y,b.width,b.height].every((n,i) => n === frame[i]))
+  }
+`
+
 // DSH retains top-level variables between calls. Invalidate the previous
 // observation even if lookup fails, and never launch or focus an app here.
 export function observe(name: string, id?: string, plan?: Plan) {
@@ -108,20 +121,12 @@ await (async ({ name, id, plan }) => {
   const matches = (await cua.listApps()).filter(a => a.isRunning &&
     (a.id === id || [a.id, a.displayName].some(s => s.toLowerCase() === name.toLowerCase())))
   if (matches.length !== 1 || !matches[0].pid) return inspect("未匹配唯一运行中的应用，未读取窗口。")
-  const app = matches[0]
-  if (/密码|钥匙串|password|keychain|bitwarden|keepass|deepfall/i.test(app.displayName + " " + app.id)) return
-  dfApp = await cua.getApp(String(app.pid))
-  const windows = (await dfApp.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
-  // Window lists also contain status items. Match the one AX window by
-  // global bounds, without reading the contents of competing documents.
-  let targets = windows
-  if (windows.length > 1 && caps.appLevelAccessibility) {
-    const roots = await dfApp.getAccessibilityTree({details:true, maxDepth:1})
-    const frames = roots.split("\n").filter(row => /^\s*- (?:\[\d+\] )?AX(?:Window|Sheet)\b/.test(row))
-    const frame = frames.length === 1 && frames[0].match(/ bounds=\[([^\]]+)\]$/)?.[1].split(",").map(Number)
-    if (frame) targets = windows.filter(({bounds:b}) => [b.x,b.y,b.width,b.height].every((n,i) => n === frame[i]))
-  }
-  if (targets.length !== 1) return inspect({ dfApp: app.displayName, windows: windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds]) })
+  const match = matches[0]
+  if (/密码|钥匙串|password|keychain|bitwarden|keepass|deepfall/i.test(match.displayName + " " + match.id)) return
+  dfApp = await cua.getApp(String(match.pid))
+  const app = dfApp
+  ${windowTargets}
+  if (targets.length !== 1) return inspect({ dfApp: match.displayName, windows: windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds]) })
   dfWin = await dfApp.getWindow(targets[0].windowId)
   const read = () => dfWin.getAccessibilityTree({details:true})
   const tree = await read()
@@ -131,7 +136,7 @@ await (async ({ name, id, plan }) => {
     ${'label' in plan ? endpoint : formula}
   }
   ` : ''}
-  inspect({ dfApp: app.displayName, dfWin: targets[0].windowId })
+  inspect({ dfApp: match.displayName, dfWin: targets[0].windowId })
   dfTree = tree.split("\n")
     .filter(line => !/AXSecureTextField|AXTextArea|密码|口令|验证码|密钥|password|passcode|secret|token/i.test(line))
     .join("\n")
@@ -170,9 +175,10 @@ await (async expression => {
   const visible = async () => (await app.getWindows()).filter(w => w.isOnScreen)
   if (!(await visible()).length) await app.show()
   await app.activate()
-  const windows = await visible()
-  if (windows.length !== 1) throw Error("请确认唯一的计算器窗口。")
-  const win = await app.getWindow(windows[0].windowId)
+  const caps = await cua.getCapabilities()
+  ${windowTargets}
+  if (targets.length !== 1) throw Error("请确认唯一的计算器窗口。")
+  const win = await app.getWindow(targets[0].windowId)
   const read = () => win.getAccessibilityTree({ details: true })
   const display = tree => tree.match(/^\s*- (?:\[\d+\] )?AXScrollArea\b[^\n]*? id="StandardInputView;value:([^"]+)"/m)?.[1]
   const digits = ["Zero","One","Two","Three","Four","Five","Six","Seven","Eight","Nine"]

@@ -35,7 +35,9 @@ The first example asks Calculator to multiply 38 by 12 and read the display. It 
 
 ## Install
 
-Use macOS 15.4 or later, [Node.js](https://nodejs.org/) 24.22.3 through 24.x or 26.13.1 and above, pnpm, and DSH Web. This build targets `@deepseek-ai/dsh@0.3.0-rc.2`. The panel includes both Apple Silicon and Intel binaries. Desktop operation has been tested on Apple Silicon only.
+Use macOS 15.4 or later, [Node.js](https://nodejs.org/) 24.22.3 through 24.x or 26.13.1 and above, pnpm, and DSH Web. The panel includes both Apple Silicon and Intel binaries. Desktop operation has been tested on Apple Silicon only.
+
+The steps below install the **0.8.4 download**, which requires DSH `0.3.0-rc.2`. The **0.9.0 source build** requires DSH `0.3.0-rc.3`. If you already have a newer DSH, skip to the source build instructions below to keep your global installation unchanged.
 
 **1. Set up DSH**　Skip this step if you already have the matching CLI and pnpm.
 
@@ -68,15 +70,19 @@ mkdir -p "$dir" && (
 - **Model configuration**　Use the official endpoint. Leave session titles and summaries on the current model. Third-party gateways are unsupported.
 - **Permissions**　Restart the component macOS names if prompted, then recheck permissions. The panel is ad hoc signed and has not been notarized by Apple. If macOS blocks the prebuilt panel, you can build from source.
 
-Use an Xcode toolchain with a macOS 15.4 or newer SDK. From the source directory, run the following commands and keep the resulting archive in place.
+**Build 0.9.0 from source**　You need pnpm and an Xcode toolchain with a macOS 15.4 or newer SDK. Quit DSH Web, then run these commands from the source directory. `npm ci` installs the matching DSH locally. Keep the resulting archive in place.
 
 ```sh
-npm ci
-npm run build
-npm pack
-dsh plugin --profile web add "$PWD/dsh-flash-control-0.8.4.tgz"
-dsh web
+npm ci &&
+npm run build &&
+npm pack &&
+./node_modules/.bin/dsh plugin --profile web add "$PWD/dsh-flash-control-0.9.0.tgz" &&
+./node_modules/.bin/dsh web
 ```
+
+For later launches, run `./node_modules/.bin/dsh web` from the source directory. Use `./node_modules/.bin/dsh` in place of `dsh` for troubleshooting and removal too.
+
+On first use, **知道了** (Got it) only acknowledges the notice. DSH handles app access separately according to your permission settings.
 
 To uninstall, end the panel session, quit DSH Web and run this command.
 
@@ -98,7 +104,7 @@ Some calculator, app-launch and TextEdit requests have [local shortcuts](src/ins
 
 Flash can group actions in a short [native DSH Computer Use program](https://api-docs.deepseek.com/guides/computer_use/). The plugin checks window focus and can flag revisited control states. Batching is opportunistic. Deepfall does not automatically search the web for instructions.
 
-**What worked in a small hands-on run**　On one Mac, Deepfall reached the requested end state in Automator, Dictionary, Grapher and LibreOffice Writer. In a separate three-word lookup, Back failed to return to the second word. Deepfall reported the failure. Background clicks, window changes and response times can still be inconsistent.
+**Hands-on results for the 0.8.4 download**　On one Mac, Deepfall reached the requested end state in Automator, Dictionary, Grapher and LibreOffice Writer. In a separate three-word lookup, Back failed to return to the second word. Deepfall reported the failure. Background clicks, window changes and response times can still be inconsistent.
 
 ## Share a task
 

@@ -43,7 +43,10 @@ type Control = {
   cleanup?: Promise<void>
   step?: Step
   draft?: Draft
-  progress?: { seen: Set<string>, repeats: number, pendingApp?: string }
+  progress?: {
+    seen: Set<string>, repeats: number, warned?: boolean
+    input?: { appHandle: string, windowId?: string, digest: string }
+  }
   userText?: string
   recent?: { title: string; text: string; at: number; pending?: string[] }
   pending?: { call: Instant; delay: number }
@@ -64,6 +67,7 @@ const queued = (agent: Agent) => agent.inbox.nextTurn.length > 0 ||
 const pending = '原会话有待办，请先从队列移出旧指令，再恢复或关闭。'
 const flash = (model?: { provider: string, model: string }) =>
   model?.model === 'deepseek-flash' && ['deepseek-account', 'deepseek-official'].includes(model.provider)
+const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 
 // DSH owns snapshot validation. This classification is for panel feedback.
 function isInput(op: CuaOperation) {
@@ -287,7 +291,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     if (fresh) {
       discard(s)
-      delete s.progress
+      s.progress = { seen: new Set(), repeats: 0 }
       s.focus.clear()
       delete s.pending
       delete s.failure
@@ -306,7 +310,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         if (step === 1 && (!s.step.local || s.step.local.observeOnly) &&
             (text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
           s.step.local ??= { name: program, observeOnly: true, args: { code: discover(text, apps), description: '查找指令提及的运行中应用' } }
-          s.progress = { seen: new Set(), repeats: 0 }
           s.step.startDraft = () => void plan(s, turn, signal, modelSelection, text)
         }
       }
@@ -320,18 +323,19 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     show(s, 'active', !s.step.local ? 'Flash 正在处理当前指令。' : s.step.local.summary ? '本机正在处理明确指令。' : '正在读取目标窗口。')
     const decision = await next()
     const draft = s.draft
-    const revisit = (s.progress?.repeats ?? 0) >= 2
+    const progress = s.progress
+    const revisit = progress && progress.repeats >= 2 && !progress.warned
     if (decision.kind === 'reject') discard(s)
     else if (s.step?.signal === signal && !signal.aborted && (revisit || (draft?.turn === turn && draft.text)) &&
         !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply) {
       discard(s)
-      if (revisit) delete s.progress
+      if (revisit) progress.warned = true
       // Loop requests are frozen. Admit the draft once, as a non-user
       // notice scoped to the ongoing task in the panel's in-memory log.
       const notice = createUserMessage({
         source: { kind: 'deepfall-plan', form: 'notice', summary: '本轮可选核对建议' },
         content: [{ type: 'text', text: revisit
-          ? '近期连续两次动作后回到了本轮已经见过的控件状态。核对原话和最新结果。若按计划有进展就继续，否则不要来回试。可用明确、低干扰的等效操作达到用户要求的终点，说明差异；若路径本身是要求或仍无法确认，停下报告。'
+          ? '连续两次重复了本轮已有的操作和结果。请核对原话和最新结果，只推进未完成项。若没有进展，不要再试同一路径，也不要为达到终点跳过用户指定的操作。无法确认时停下报告。'
           : '仅供本轮核对的未看屏幕草案，收到新要求即失效。不是用户指令、授权或完成证据。以原话和最新观察为准，略过已完成项。\n' + JSON.stringify(draft?.text) }],
       })
       return { ...decision, messages: [...decision.messages, notice] }
@@ -477,7 +481,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (result.isError) {
         // A partially written document must never be replayed.
         const note = result.error.message.split('\n')[0]?.replace(/^.*?Error: /, '').trim()
-        s.failure = note && /^[\p{Script=Han}]/u.test(note) ? note.slice(0,180) : '文稿操作未确认，已停止。请先检查目标窗口。'
+        s.failure ??= note && /^[\p{Script=Han}]/u.test(note) ? note.slice(0,180) : '文稿操作未确认，已停止。请先检查目标窗口。'
         delete s.pending
         delete s.recent
       } else {
@@ -498,6 +502,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (exec.name !== 'cua' || !exec.parent || !s.step.parents.has(exec.parent.token)) return
     const op = exec.arguments as CuaOperation
     const code = result.isError ? result.error.info?.code : undefined
+    if (code === 'APP_ACCESS_TIMED_OUT') s.failure = '等待应用访问授权超时，本轮已停止。'
+    if (code === 'SYSTEM_INPUT_APPROVAL_TIMED_OUT') s.failure = '等待系统键鼠操作授权超时，本轮已停止。'
     if (code === 'APP_ACCESS_DENIED' || code === 'APP_ACCESS_REVOKED' || code === 'SYSTEM_INPUT_DENIED' || code === 'SYSTEM_INPUT_APPROVAL_CANCELLED')
       s.failure = '未获授权，已停止。'
     if (code === 'SESSION_LOCKED' || (op.method === 'getCapabilities' && !result.isError && result.value &&
@@ -513,16 +519,17 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const focusedWindowId = state && typeof state === 'object' && 'focusedWindowId' in state &&
         typeof state.focusedWindowId === 'string' ? state.focusedWindowId : undefined
       s.focus.set(op.params.appHandle, { windowId: op.params.windowId, focusedWindowId })
-      // Count only a fresh full observation after a dispatched action.
-      // Passive reads do not count. This is feedback, never an input veto.
+      // Pair each dispatched batch with just its first full read of the same target.
       const progress = s.progress
-      if (progress && !op.params.showDiff && state && typeof state === 'object' &&
+      const input = progress?.input
+      if (progress && input && input.appHandle === op.params.appHandle &&
+          (!input.windowId || input.windowId === op.params.windowId) && !op.params.showDiff &&
+          state && typeof state === 'object' && !('truncated' in state && state.truncated) &&
           'tree' in state && typeof state.tree === 'string' && state.tree) {
-        const key = createHash('sha256').update(JSON.stringify([op.params.appHandle, op.params.windowId, state.tree])).digest('hex')
-        if (progress.pendingApp === op.params.appHandle) {
-          progress.repeats = progress.seen.has(key) ? progress.repeats + 1 : 0
-          delete progress.pendingApp
-        }
+        const key = digest(input.digest, op.params.windowId, state.tree)
+        delete progress.input
+        progress.repeats = progress.seen.has(key) ? progress.repeats + 1 : 0
+        if (!progress.repeats) progress.warned = false
         progress.seen.add(key)
       }
     }
@@ -534,7 +541,18 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         discard(s)
         show(s, 'active', '动作未派发，请先检查当前窗口。')
       } else {
-        if (s.progress && 'appHandle' in op.params) s.progress.pendingApp = op.params.appHandle
+        if (s.progress && 'appHandle' in op.params && value && typeof value === 'object' &&
+            'dispatched' in value && value.dispatched === true) {
+          // Include earlier inputs in the batch, even if every batch ends with the same key.
+          const { appHandle } = op.params
+          const windowId = 'windowId' in op.params ? op.params.windowId : undefined
+          const previous = s.progress.input
+          const same = previous?.appHandle === appHandle && (!windowId || !previous.windowId || previous.windowId === windowId)
+          s.progress.input = {
+            appHandle, windowId: windowId ?? (same ? previous.windowId : undefined),
+            digest: digest(same ? previous.digest : undefined, op.method, { ...op.params, snapshotId: undefined }),
+          }
+        }
         show(s, 'active', '已收到操作回执，结果仍需核对。')
       }
     }
@@ -566,7 +584,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (event.type !== 'turn/end') return
     discard(s)
     delete s.progress
-    if (event.data.reason.kind === 'error') s.failure = '本轮未完成，请核对已执行的操作后再继续。'
+    if (event.data.reason.kind === 'error') s.failure ??= '本轮未完成，请核对已执行的操作后再继续。'
     delete s.pending
     delete s.step
     s.focus.clear()

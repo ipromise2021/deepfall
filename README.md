@@ -35,7 +35,9 @@ Deepfall 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek
 
 ## 安装
 
-需要 macOS 15.4 或更新版本、[Node.js](https://nodejs.org/)（24.22.3 至 24.x 或 26.13.1 及以上）、pnpm 和 DSH Web。当前适配 `@deepseek-ai/dsh@0.3.0-rc.2`。安装包包含 Apple Silicon 和 Intel 两种架构，实机操作仅在 Apple Silicon 上验证过。
+需要 macOS 15.4 或更新版本、[Node.js](https://nodejs.org/)（24.22.3 至 24.x 或 26.13.1 及以上）、pnpm 和 DSH Web。安装包包含 Apple Silicon 和 Intel 两种架构，实机操作仅在 Apple Silicon 上验证过。
+
+以下步骤适用于**下载版 0.8.4**，需要 DSH `0.3.0-rc.2`。**当前源码 0.9.0** 需要 DSH `0.3.0-rc.3`。已有新版 DSH 的用户可直接按下方「从源码构建」操作，无需降级全局版本。
 
 **1. 准备 DSH**　已有匹配版本和 pnpm 的用户直接跳到第二步。首次安装可运行以下命令。
 
@@ -68,15 +70,19 @@ mkdir -p "$dir" && (
 - **模型配置不匹配**　使用官方服务地址，让会话标题和摘要跟随当前模型。第三方模型网关目前不支持。
 - **权限仍未生效**　按 macOS 的提示重启对应组件，再重新检查权限。预编译的悬浮窗只做了本地签名，未通过 Apple 公证。若系统阻止运行，可以在本机从源码构建。
 
-从源码构建需要支持 macOS 15.4 的 Xcode 工具链。在源码目录执行。请保留生成的安装包。
+**从源码构建 0.9.0**　准备好 pnpm 和支持 macOS 15.4 的 Xcode 工具链，退出 DSH Web，在源码目录执行以下命令。`npm ci` 会在项目内安装匹配的 DSH。请保留生成的安装包。
 
 ```sh
-npm ci
-npm run build
-npm pack
-dsh plugin --profile web add "$PWD/dsh-flash-control-0.8.4.tgz"
-dsh web
+npm ci &&
+npm run build &&
+npm pack &&
+./node_modules/.bin/dsh plugin --profile web add "$PWD/dsh-flash-control-0.9.0.tgz" &&
+./node_modules/.bin/dsh web
 ```
+
+以后在源码目录用 `./node_modules/.bin/dsh web` 启动。排查和卸载时也将命令中的 `dsh` 换成 `./node_modules/.bin/dsh`。
+
+首次使用时，点「知道了」只确认已读。应用授权按你的权限设置另行处理。
 
 卸载前先结束悬浮窗对话并退出 DSH Web，再执行以下命令。
 
@@ -98,7 +104,7 @@ dsh plugin --profile web remove dsh-flash-control
 
 Flash 可以在一段 [DSH 原生电脑操作程序](https://api-docs.deepseek.com/zh-cn/guides/computer_use/)中串行执行多个动作。插件会检查窗口焦点，并在反复回到相同控件状态时提醒模型核对进度。当前还不能保证每次都能合批，也没有自动联网搜索攻略。
 
-**这版的真实边界**　在一台 Mac 上，自动操作选择文稿类型、词典切换词库、Grapher 选中模板、LibreOffice 分行输入并加粗，四项都达到了目标界面。另一次连续查三个词后，后退没有回到第二个词，插件报告了失败。后台点击、跨窗口定位和响应速度仍会波动。
+**下载版 0.8.4 的实测范围**　在一台 Mac 上，自动操作选择文稿类型、词典切换词库、Grapher 选中模板、LibreOffice 分行输入并加粗，四项都达到了目标界面。另一次连续查三个词后，后退没有回到第二个词，插件报告了失败。后台点击、跨窗口定位和响应速度仍会波动。
 
 ## 一起试试
 
