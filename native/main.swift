@@ -1,5 +1,7 @@
 import AppKit
 import Carbon
+import CoreText
+import ImageIO
 
 // A nonactivating panel borrows keyboard focus only for explicit text entry.
 final class Panel: NSPanel {
@@ -486,6 +488,89 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
+}
+
+// Offline image helper: `grid in out` keeps the pixel size and labels the
+// window's 0-999 relative coordinates; `zoom in out x1 y1 x2 y2` enlarges
+// that region and still labels original window coordinates. No app or window.
+func mark(_ a: [String]) -> Int32 {
+    func fail(_ s: String) -> Int32 { FileHandle.standardError.write(Data((s + "\n").utf8)); return 2 }
+    let zoom = a[0] == "zoom"
+    guard a.count == (zoom ? 7 : 3) else { return fail("用法：grid 输入 输出 | zoom 输入 输出 x1 y1 x2 y2") }
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: a[1]) as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return fail("无法读取图片。") }
+    var r = [0.0, 0.0, 1000.0, 1000.0]
+    if zoom {
+        let n = a[3...6].compactMap { Int($0) }
+        guard n.count == 4, n.allSatisfy({ (0...999).contains($0) }), n[2] > n[0], n[3] > n[1] else {
+            return fail("区域须为 0～999 的整数，且 x2>x1、y2>y1。")
+        }
+        r = n.map(Double.init)
+    }
+    let W = Double(image.width), H = Double(image.height)
+    let crop = CGRect(x: r[0] / 1000 * W, y: r[1] / 1000 * H, width: (r[2] - r[0]) / 1000 * W,
+                      height: (r[3] - r[1]) / 1000 * H).integral
+    guard let part = zoom ? image.cropping(to: crop) : image else { return fail("无法裁切。") }
+    let scale = zoom ? 1280 / Double(max(part.width, part.height)) : 1
+    let w = zoom ? Int((Double(part.width) * scale).rounded()) : image.width
+    let h = zoom ? Int((Double(part.height) * scale).rounded()) : image.height
+    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return fail("无法绘图。") }
+    ctx.interpolationQuality = .high
+    ctx.draw(part, in: CGRect(x: 0, y: 0, width: w, height: h))
+    // Window coordinate -> output pixel (x from left, y from top).
+    let px = { (v: Double) in (v - r[0]) / (r[2] - r[0]) * Double(w) }
+    let py = { (v: Double) in (v - r[1]) / (r[3] - r[1]) * Double(h) }
+    let fs = max(12, Double(min(w, h)) / 42), line = max(1, fs / 12)
+    let font = CTFontCreateWithName("Menlo-Bold" as CFString, fs, nil)
+    func label(_ text: String, _ x: Double, _ y: Double) {
+        let s = NSAttributedString(string: text, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 1, green: 0.95, blue: 0.2, alpha: 1)])
+        let ct = CTLineCreateWithAttributedString(s)
+        let tw = CTLineGetTypographicBounds(ct, nil, nil, nil), pad = fs * 0.2
+        let bx = min(max(0, x - tw / 2 - pad), Double(w) - tw - pad * 2)
+        let by = min(max(0, y - fs * 0.6 - pad), Double(h) - fs * 1.2 - pad * 2)
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.78))
+        ctx.fill(CGRect(x: bx, y: Double(h) - by - fs * 1.2 - pad * 2, width: tw + pad * 2, height: fs * 1.2 + pad * 2))
+        ctx.textPosition = CGPoint(x: bx + pad, y: Double(h) - by - pad - fs * 0.95)
+        CTLineDraw(ct, ctx)
+    }
+    func ticks(_ lo: Double, _ hi: Double) -> [Double] {
+        let step = [1.0, 2, 5, 10, 20, 25, 50, 100].first { (hi - lo) / $0 <= 10 } ?? 100
+        return stride(from: (lo / step).rounded(.up) * step, through: min(hi, 999), by: step).filter { zoom || $0 > 0 }
+    }
+    let xs = ticks(r[0], r[2]), ys = ticks(r[1], r[3])
+    ctx.setStrokeColor(CGColor(red: 1, green: 0, blue: 0.55, alpha: 0.38))
+    ctx.setLineWidth(line)
+    for v in xs { ctx.move(to: CGPoint(x: px(v), y: 0)); ctx.addLine(to: CGPoint(x: px(v), y: Double(h))) }
+    for v in ys { ctx.move(to: CGPoint(x: 0, y: Double(h) - py(v))); ctx.addLine(to: CGPoint(x: Double(w), y: Double(h) - py(v))) }
+    ctx.strokePath()
+    for v in xs { label(String(Int(v)), px(v), 0) }
+    for v in ys where py(v) > fs * 1.8 { label(String(Int(v)), 0, py(v)) }
+    if zoom {
+        // Thumbnail of the whole window with the cropped region in red.
+        let tw = Double(w) * 0.24, th = tw * H / W, m = fs * 0.5
+        let box = CGRect(x: Double(w) - tw - m, y: m, width: tw, height: th)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(box.insetBy(dx: -line * 2, dy: -line * 2))
+        ctx.draw(image, in: box)
+        ctx.setStrokeColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        ctx.setLineWidth(line * 2)
+        ctx.stroke(CGRect(x: box.minX + r[0] / 1000 * tw, y: box.minY + (1000 - r[3]) / 1000 * th,
+                          width: max(3, (r[2] - r[0]) / 1000 * tw), height: max(3, (r[3] - r[1]) / 1000 * th)))
+    }
+    guard let out = ctx.makeImage(),
+          let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: a[2]) as CFURL, "public.png" as CFString, 1, nil) else {
+        return fail("无法写出图片。")
+    }
+    CGImageDestinationAddImage(dest, out, nil)
+    return CGImageDestinationFinalize(dest) ? 0 : fail("无法写出图片。")
+}
+
+if CommandLine.arguments.count > 1, ["grid", "zoom"].contains(CommandLine.arguments[1]) {
+    exit(mark(Array(CommandLine.arguments.dropFirst())))
 }
 
 signal(SIGPIPE, SIG_IGN)

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Known } from './blocklist.ts'
 
-const executable = fileURLToPath(new URL('./Deepfall/Contents/MacOS/Deepfall', import.meta.url))
+export const executable = fileURLToPath(new URL('./Deepfall/Contents/MacOS/Deepfall', import.meta.url))
 type Message = { action: string, id?: string, text?: string }
 
 // A private pipe belongs to exactly one local helper. No listening socket,

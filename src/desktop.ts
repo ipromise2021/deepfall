@@ -1,3 +1,5 @@
+import { executable } from './panel.ts'
+
 // Local decisions use DSH's own tool. No additional desktop tool
 // or window/element abstraction is exposed to the planner.
 export const program = 'cua_run_code'
@@ -7,7 +9,7 @@ export function discover(text: string, names: ReadonlyMap<string, string>) {
   const head = text.split(/[，,。；;\n]/u, 1)[0].slice(0, 120).toLowerCase()
   const aliases = [...names].filter(([name]) => name.length > 1 && head.includes(name.toLowerCase()))
   return String.raw`
-var dfApp = undefined, dfWin = undefined, dfTree = undefined
+var dfApp = undefined, dfWin = undefined, dfTree = undefined, dfMark = ${JSON.stringify(executable)}
 await (async (head, aliases) => {
   const caps = await cua.getCapabilities()
   inspect(caps)

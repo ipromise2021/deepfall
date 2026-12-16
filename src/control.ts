@@ -68,7 +68,7 @@ const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringi
 // approval. Agents, teams, schedules, workflows, goals, todos, plan mode and
 // session control stay hidden: they only give a no-thinking Flash more ways
 // to pick the wrong tool. Office tools appear after the office skill loads.
-const open = new Set(['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash', 'web_search', 'web_fetch',
+const open = new Set(['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash', 'web_search', 'web_fetch', 'read_image',
   'skill', 'load_workspace_dependencies', 'document_render', 'document_convert', 'document_recalculate'])
 const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
 // dsh-cua-macos AXTreeDifference: an unchanged diff read is exactly this
