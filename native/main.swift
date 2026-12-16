@@ -56,6 +56,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var hidden = false, showReply = false, error = false
     var timer: Timer?
     var previous: NSRunningApplication?
+    var front: NSRunningApplication?
     var hotkey: EventHotKeyRef?
     var handler: EventHandlerRef?
 
@@ -166,6 +167,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         tray.button?.toolTip = "Deepfall  " + shortcut
         render()
         emit("ready")
+        // The user's own target: the last regular app in front that is neither
+        // Deepfall nor an app whose process chain hosts Deepfall (terminal, IDE).
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { [weak self] note in
+            guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  self.eligible(app) else { return }
+            self.front = app
+            self.context()
+        }
+        if let app = NSWorkspace.shared.frontmostApplication, eligible(app) { front = app }
+        context()
         // DSH discovers stopped applications by their unlocalized bundle name.
         // Translate names locally. Only DSH may resolve, approve or open a target.
         DispatchQueue.global(qos: .utility).async {
@@ -214,6 +226,35 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
+    }
+
+    lazy var hosts: Set<pid_t> = {
+        var pids = Set<pid_t>(), pid = getpid()
+        while pid > 1, pids.insert(pid).inserted {
+            var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+            var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+            guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { break }
+            pid = info.kp_eproc.e_ppid
+        }
+        return pids
+    }()
+    func eligible(_ app: NSRunningApplication) -> Bool {
+        app.activationPolicy == .regular && app.bundleIdentifier != nil && !hosts.contains(app.processIdentifier)
+    }
+    // Front-to-back regular windows need no screen recording permission for
+    // owner fields. Sent ahead of a submit through the same ordered pipe.
+    func context() {
+        let describe = { (app: NSRunningApplication) -> [String: Any] in
+            ["name": app.localizedName ?? app.bundleIdentifier ?? "", "id": app.bundleIdentifier ?? "", "pid": Int(app.processIdentifier)] }
+        var order = [[String: Any]](), seen = Set<pid_t>()
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for w in windows where (w[kCGWindowLayer as String] as? Int) == 0 && order.count < 5 {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, seen.insert(pid).inserted,
+                  let app = NSRunningApplication(processIdentifier: pid), eligible(app) else { continue }
+            order.append(describe(app))
+        }
+        if let front, front.isTerminated { self.front = nil }
+        send(["frontmost": front.map { describe($0) as Any } ?? NSNull(), "order": order] as [String: Any], as: "context")
     }
 
     func registerShortcut() {
@@ -277,6 +318,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         showReply = false
         finishEditing()
         render()
+        context()
         emit("submit", text: text)
     }
 

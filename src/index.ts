@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-session-log-deepseek'
 import type {} from '@deepseek-ai/dsh-cua'
 import { CUA_FIRST_USE_ACK, isCuaFirstUseQuestion } from '@deepseek-ai/dsh-cua/src/first-use.ts'
 import type {} from '@deepseek-ai/dsh-user-questions'
+import type {} from '@deepseek-ai/dsh-user-approval'
 import { readFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { checkRoutes, prepareFlash } from './model.ts'
@@ -35,12 +36,14 @@ const guidance = [
   readFileSync(new URL('./computer-use.md', import.meta.url), 'utf8'),
   'Deepfall 补充说明（与上方技能一致，不另立规则）：',
   '用一两句纯文本向悬浮窗回复已核实的结果，不用 Markdown。自己按用户原话拆出有顺序的子目标和可见验收条件，不必先回复计划。只改指定属性，勿为定位改变其他设置。',
-  '锁定目标应用：用户原话点名的应用就是唯一目标。桌面上开着的其他同类软件或旧文稿一律不碰；点名的应用没在运行就先打开它。',
+  '锁定目标应用：用户原话点名的应用就是唯一目标。桌面上开着的其他同类软件或旧文稿一律不碰；点名的应用没在运行就先打开它。没点名应用时，默认操作用户眼前最前面的文档或应用窗口：按开头给出的 frontmost 和 windowOrder 从前到后取第一个与任务相符的，不去翻后台的旧文稿；托管 Deepfall 的终端或宿主应用已从中排除，也绝不操作它们。开头已预读最前窗口时（dfApp、dfWin 已就绪），第一轮直接动手。',
+  'bash 未传 timeoutMs 时 15 秒未结束即被终止；确需久跑就显式传 timeoutMs，或用 run_in_background 再以 job_output 读回、job_kill 结束。不要用 osascript 或 tell application 驱动应用。',
   '非界面优先：文件整理、批量读写、CSV 汇总用 read、write、edit、glob、grep 和 bash；公开网页取数用 web_fetch，查不会用的软件做法可用 web_search，只搜软件名和通用问题，绝不传用户文档内容。docx、xlsx、pptx 的内容批量编辑、公式核对和版式查验，先加载 office 技能，再结合文件工具与 document_render、document_convert、document_recalculate；若该文件正在 WPS 等应用中打开，先在应用里保存并关闭，或另存一份再改，改完重新打开核对。',
-  '界面操作：找不到控件时先用 getAccessibilityTree({ includeMenus: true }) 展开菜单栏按名字执行命令，或用常用快捷键（如 ⌘B 加粗、⌘S 保存）。正文或画布不在辅助功能树里时，用树里已暴露的辅助输入框（如名称框跳转、编辑栏读回）；只能点坐标时先截图，再用 relative: true 的 0～999 相对窗口坐标，不用裸像素。编辑完成立即保存。',
-  '纯画布、小目标或上次点偏，且辅助功能树里没有目标时：对 win.getScreenshot() 的 shot.path 运行 dfMark（cua_run_code 里用 (await import("node:child_process")).execFileSync，不行就用 bash 执行同一路径）：`dfMark grid 原图 /tmp/deepfall-mark-1.png` 画 0～999 刻度，再用 read_image 看；目标小于约 30 像素或拿不准时 `dfMark zoom 原图 /tmp/deepfall-mark-2.png x1 y1 x2 y2` 放大该区域再 read_image。图上刻度数字就是 relative: true 的点击坐标，不用换算。',
-  '只用最新编号：含界面动作的 cua_run_code 结束后，插件会在结果末尾附上「操作后最新窗口变化」。后续动作只用最近一次读取或这段变化里的编号，绝不复用旧编号。若程序里已自行读取了同一窗口，则不再附加。',
-  'cua_run_code 的沙箱跨调用保留变量。能力和运行中应用已在开头查过或查一次即可；取到应用和窗口后存进顶层 var（如 var app, win），后续程序直接复用，不要每次重新调用 cua.getCapabilities()、listApps 或 getApp，也不要用 let 或 const 重复声明同名变量。只在句柄报错失效、换目标应用或用户改口时重新获取。开头已列出运行中应用时直接按 id 或 String(pid) 获取。本机预读了窗口时可直接用 dfApp、dfWin 和 dfTree。',
+  '界面操作：找不到控件时先用 getAccessibilityTree({ includeMenus: true }) 展开菜单栏按名字执行命令，或用常用快捷键（如 ⌘B 加粗、⌘S 保存）。正文或画布不在辅助功能树里时，用树里已暴露的辅助输入框（如名称框跳转、编辑栏读回）；只能点坐标时先截图，再用 relative: true 的 0～999 相对窗口坐标，不用裸像素。界面编辑（如逐行写入）每写完一个小目标立即按 ⌘S 存盘；存盘后优先读磁盘文件核对（read，或 bash 里 unzip -p 文件 word/document.xml 这类只读命令），不用反复截图。',
+  '只有辅助功能树里没有目标，且上一次坐标点击落空或目标极小时，才用刻度图：对 win.getScreenshot() 的 shot.path 运行 dfMark（cua_run_code 里用 (await import("node:child_process")).execFileSync，不行就用 bash 执行同一路径）：`dfMark grid 原图 /tmp/deepfall-mark-1.png` 画 0～999 刻度，再用 read_image 看；目标小于约 30 像素或拿不准时 `dfMark zoom 原图 /tmp/deepfall-mark-2.png x1 y1 x2 y2` 放大该区域再 read_image。图上刻度数字就是 relative: true 的点击坐标，不用换算。',
+  '含界面输入的 cua_run_code 结束后，插件已在结果末尾自动附上「操作后最新窗口变化」（变化过大时为窗口摘要）；程序报错时也会附「报错后当前窗口摘要」。所以动作后不要自己再调 getAccessibilityTree 或 getScreenshot，更不要连续截图。后续动作只用最近一次读取或附上内容里的编号，绝不复用旧编号。',
+  '把同一子目标的连续小步骤写进同一段程序：如输入、回车、短暂等待、核对，或循环查几个词。查树用沙箱里已有的 dfFind(窗口或应用, 关键词数组, 字数上限)：最多读 400 个节点，只返回标题、焦点控件、可编辑框及其值、命中关键词的行和上下各一行，以及全树大小；查菜单传第四个参数 { includeMenus: true }。不要整棵打印大树，也不要把大树存进变量逐轮翻看。',
+  'cua_run_code 的沙箱跨调用保留变量。能力和运行中应用已在开头查过或查一次即可；取到应用和窗口后存进顶层 var（如 var app, win），后续程序直接复用，不要每次重新调用 cua.getCapabilities()、listApps 或 getApp，也不要用 let 或 const 重复声明同名变量。只在句柄报错失效、换目标应用或用户改口时重新获取。开头已列出运行中应用时直接按 id 或 String(pid) 获取。本机预读了窗口时可直接用 dfApp、dfWin（以及 dfTree，如有）。',
   'paste 返回 CLIPBOARD_UNAVAILABLE 表示本机剪贴板读不到（系统剪贴板隐私限制或原内容无法备份，粘贴未发出），本轮不再试 paste：可写输入框用 setValue，其余用 typeText 分段输入、pressKey 回车换行，大段文档内容优先用文件工具。PASTE_NOT_CONSUMED 表示应用未读取剪贴板，先把目标应用置前并聚焦输入框，读一次内容再决定是否重试。',
   '派发不等于选中，selected=false 不是选中。只有显示菜单动作的行不能用 invoke 选中。',
   '收尾：回复完成前逐条对照用户原话核实客观结果（如数字大小比较、最终停留的页面、文件已保存落盘），并关掉操作中自己弹出的确认、导出或完成提示框。核实后立即简短回复，不再反复确认。',
@@ -53,7 +56,7 @@ export function apply(ctx: Context) {
   let opening: Promise<Agent> | undefined
   let epoch = 0
   const blocklist = installBlocklist(ctx, () => panel.apps(), apps => panel.send({ type:'blocklist', apps }))
-  const controller = installControl(ctx, () => panel.names(), blocklist, (agent, view, reply) => {
+  const controller = installControl(ctx, () => panel.names(), () => panel.context(), blocklist, (agent, view, reply) => {
     if (session?.agent !== agent) return
     if (reply === undefined || view.phase !== 'active') {
       panel.send({ type:'status', phase:view.phase, detail:notices.get(agent) ?? (reply ? '就绪' : view.detail) })
@@ -97,6 +100,22 @@ export function apply(ctx: Context) {
       }
     }
     return { answers: [{ id:q.id, selected:[q.intent.approve] }] }
+  }, { prepend: true })
+
+  // Single mode covers command-line escalation too. In this private session
+  // nobody sees DSH's approval card, so decide at once: the block list refuses,
+  // everything else is allowed for this one call. Other sessions keep theirs.
+  ctx.on('approval/request', async (req, next) => {
+    const agent = req.agent
+    if (!agent || agent !== session?.agent || req.signal?.aborted || controller.status(agent).phase !== 'active') return next()
+    const hit = blocklist.mentioned(req.reason ?? '')
+    if (hit) {
+      const text = refusal(hit.name)
+      controller.refuse(agent, text)
+      panel.send({ type:'error', text })
+      return 'rejected'
+    }
+    return 'allowed-once'
   }, { prepend: true })
 
   ctx.inject(['sessionLogDeepSeek'], scope => {

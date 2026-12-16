@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-cua'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
-import { discover, program } from './desktop.ts'
+import { discover, helpers, program, type Front } from './desktop.ts'
 import { instant, type Instant } from './instant.ts'
 import { refusal, type Blocklist } from './blocklist.ts'
 import { expLog } from './exp-log.ts'
@@ -30,9 +30,10 @@ type Step = {
   generating?: boolean
   retried?: boolean
 }
-// One root cua_run_code call: its last dispatched input and whether the
-// program itself read the same target afterwards.
-type Run = { last?: { appHandle: string, windowId?: string }, readAfter?: boolean, extra?: string }
+// One root cua_run_code call: its last dispatched input and the last target
+// it addressed at all, for the summary appended after input or an error.
+type Target = { appHandle: string, windowId?: string }
+type Run = { last?: Target, seen?: Target, extra?: string }
 type Control = {
   agent: Agent
   unmask: () => void
@@ -52,6 +53,7 @@ type Control = {
   redirectId?: string
   focus: Map<string, { windowId?: string, focusedWindowId?: string }>
   selectors: Map<string, string>
+  helpers?: boolean
 }
 
 const keyboard = new Set<CuaOperation['method']>(['pressKey', 'sendKeyEvent', 'typeText', 'paste'])
@@ -68,23 +70,36 @@ const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringi
 // approval. Agents, teams, schedules, workflows, goals, todos, plan mode and
 // session control stay hidden: they only give a no-thinking Flash more ways
 // to pick the wrong tool. Office tools appear after the office skill loads.
-const open = new Set(['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash', 'web_search', 'web_fetch', 'read_image',
-  'skill', 'load_workspace_dependencies', 'document_render', 'document_convert', 'document_recalculate'])
+// job_output and job_kill reach a bash command DSH moved to the background.
+const open = new Set(['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash', 'job_output', 'job_kill',
+  'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate'])
+// A bash call without its own timeoutMs or background flag ends here instead
+// of DSH's 120 s default: one stuck command must not consume the whole task.
+const bashLimit = 15000
+const bashTimeout = `命令 ${bashLimit / 1000} 秒未结束，已终止。确需更久请显式传 timeoutMs，或用 run_in_background 后以 job_output 读回。`
+// Scripting another app raises the system automation prompt nobody can answer.
+const scripting = /\bosascript\b|tell\s+application/iu
+const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
 const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
 // dsh-cua-macos AXTreeDifference: an unchanged diff read is exactly this
 // sentence (plus an optional focus summary); any insert, update, move or
 // "Removed element IDs" line comes under a different header instead.
 const unchanged = (diff: string) => diff.startsWith('There has been no change in the accessibility tree')
-const refreshLimit = 6000
-function refresh(selector: string, appHandle: string, windowId?: string) {
-  return String.raw`
-await (async ({ selector, appHandle, windowId, limit }) => {
+// A reasonable diff goes as is; otherwise, or after an error, a bounded
+// summary of the same window from dfFind. Never more than the limit.
+const refreshLimit = 3500
+function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
+  return helpers + String.raw`
+await (async ({ selector, appHandle, windowId, limit, failed }) => {
   const app = await cua.getApp(selector)
   if (app.appHandle !== appHandle) return
   const target = windowId ? await app.getWindow(windowId) : app
-  const tree = await target.getAccessibilityTree({ showDiff: true })
-  inspect(tree.length > limit ? tree.slice(0, limit) + "\n…（已截断，需要时请重读）" : tree)
-})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit })})
+  if (!failed) {
+    const diff = await target.getAccessibilityTree({ showDiff: true, maxElements: 400 })
+    if (diff.length <= limit && !/^Accessibility tree truncated/m.test(diff)) return inspect(diff)
+  }
+  inspect(await dfFind(target, [], limit))
+})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed })})
 `
 }
 
@@ -99,7 +114,8 @@ function isInput(op: CuaOperation) {
   }
 }
 
-export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string) => void) {
+export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>,
+  desk: () => { frontmost?: Front, order: Front[] }, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string) => void) {
   let current: Control | undefined
 
   function status(agent: Agent): Status {
@@ -126,6 +142,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (s.cleanup) return s.cleanup
     const interrupted = Boolean(s.step?.parents.size)
     delete s.step
+    delete s.helpers
     s.focus.clear()
     delete s.userText
     delete s.reply
@@ -267,7 +284,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const text = s.userText.trim()
         if (step === 1 && (!s.step.local || s.step.local.observeOnly) &&
             (text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
-          s.step.local ??= { name: program, observeOnly: true, args: { code: discover(text, apps), description: '查找指令提及的运行中应用' } }
+          // The user's front window first; a blocked app is skipped, not read.
+          const { frontmost, order } = desk()
+          const allowed = [frontmost, ...order].filter((a): a is Front => !!a && !blocklist.blocked(a))
+          const front = allowed[0]
+          s.step.local ??= { name: program, observeOnly: true, args: {
+            code: discover(text, apps, front, allowed.filter(a => a.pid !== front?.pid).slice(0, 4)),
+            description: '查看眼前窗口并查找指令提及的运行中应用' } }
         }
       }
       if (fresh.id === s.redirectId) delete s.redirectId
@@ -409,42 +432,70 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     return next()
   }, { prepend: true })
 
-  // After a successful program dispatched input and never read that target
-  // again, read the change in the same persistent sandbox, so the cua object
-  // keeps the newest snapshot, and append it to this result. The model then
-  // acts on current ids without spending a turn on a plain read.
+  ctx.on('tools/execute', async (exec, next) => {
+    const s = current
+    const args = exec.arguments as { timeoutMs?: unknown, run_in_background?: unknown } | undefined
+    if (!s || exec.agent !== s.agent || exec.name !== 'bash' || exec.parent ||
+        args?.timeoutMs !== undefined || args?.run_in_background === true) return next()
+    // Same contract as dsh-tool-call-timeout-policy: swap the signal for the
+    // call, restore it, and report only this fuse's own expiry.
+    const fuse = new AbortController()
+    const timer = setTimeout(() => fuse.abort(), bashLimit)
+    const upstream = exec.signal
+    exec.signal = AbortSignal.any([upstream, fuse.signal])
+    try {
+      const result = await next()
+      if (!fuse.signal.aborted || upstream.aborted) return result
+      return { content: [{ type: 'text', text: bashTimeout }], isError: true,
+        error: { message: bashTimeout, info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' } } }
+    } finally {
+      clearTimeout(timer)
+      exec.signal = upstream
+    }
+  })
+
+  // After every program that dispatched input, and after a failed program
+  // that already addressed a window, read that window in the same persistent
+  // sandbox, so the cua object keeps the newest snapshot, and append a bounded
+  // result. The model then acts on current ids without a plain read turn.
   const runs = new Map<ToolExecutionToken, Run>()
   ctx.on('tools/execute', async (exec, next) => {
     const s = current
     if (!s || exec.agent !== s.agent || exec.name !== program || exec.parent || runs.has(exec.token)) return next()
+    if (!s.helpers && exec.definition) {
+      try {
+        await exec.definition.execute({ code: helpers, description: '准备观察助手' }, exec as ToolRunContext)
+        s.helpers = true
+      } catch { /* The model's own program still runs; dfFind stays undefined. */ }
+    }
     const run: Run = {}
     runs.set(exec.token, run)
     let result
     try { result = await next() }
     catch (error) { runs.delete(exec.token); throw error }
-    const last = run.last
+    const failed = result.isError
+    const target = failed ? run.last ?? run.seen : run.last
     const step = s.step
-    const selector = last && s.selectors.get(last.appHandle)
-    if (result.isError || !last || run.readAfter || !selector || exec.signal.aborted || current !== s || !step ||
+    const selector = target && s.selectors.get(target.appHandle)
+    if (!target || !selector || exec.signal.aborted || current !== s || !step ||
         step.tools !== exec.toolStep || step.localId === exec.callId || s.failure || s.view.phase !== 'active' ||
         !exec.definition) return result
     const t0 = Date.now()
     try {
       await wait(150, undefined, { signal: exec.signal })
-      run.readAfter = true
-      const value = await exec.definition.execute({ code: refresh(selector, last.appHandle, last.windowId),
-        description: '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
+      const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed),
+        description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
       const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
-      if (text && !exec.signal.aborted) run.extra = '\n[操作后最新窗口变化]\n' + text
-      expLog('refresh', { ms: Date.now() - t0, chars: text.length })
-    } catch { expLog('refresh-skipped', { ms: Date.now() - t0 }) /* The action itself already succeeded. */ }
+      if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text
+      expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed })
+    } catch { expLog('refresh-skipped', { ms: Date.now() - t0 }) /* The program's own result stands. */ }
     return result
   })
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const run = runs.get(exec.token)
     if (run && !exec.parent) runs.delete(exec.token)
     const decision = await next()
-    if (!run?.extra || result.isError || decision.kind !== 'accept' || decision.value !== undefined) return decision
+    if (!run?.extra || decision.kind !== 'accept' || decision.value !== undefined) return decision
     return { ...decision, content: [...decision.content ?? result.content, { type: 'text', text: run.extra }] }
   })
 
@@ -471,6 +522,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         s.failure = refusal(hit.name)
         return s.failure
       }
+      if (exec.name === 'bash' && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
       if (mutating.has(exec.name)) step.attempted = true
       show(s, 'active', '正在用文件、命令行或网页工具处理。')
       return
@@ -540,10 +592,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     blocklist.record(op, result.value)
     const run = runs.get(exec.parent.token)
     const value = result.value
-    if (op.method === 'getApp' && value && typeof value === 'object' && 'appHandle' in value && typeof value.appHandle === 'string')
+    if (op.method === 'getApp' && value && typeof value === 'object' && 'appHandle' in value && typeof value.appHandle === 'string') {
       s.selectors.set(value.appHandle, op.params.selector)
-    if ((op.method === 'getState' || op.method === 'screenshot') && run?.last?.appHandle === op.params.appHandle)
-      run.readAfter = true
+      if (run) run.seen = { appHandle: value.appHandle }
+    }
+    if (run && 'appHandle' in op.params && typeof op.params.appHandle === 'string')
+      run.seen = { appHandle: op.params.appHandle, windowId: 'windowId' in op.params ? op.params.windowId : undefined }
     if (op.method === 'getState') {
       const state = result.value
       const focusedWindowId = state && typeof state === 'object' && 'focusedWindowId' in state &&
@@ -588,7 +642,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         }
         if (run && 'appHandle' in op.params) {
           run.last = { appHandle: op.params.appHandle, windowId: 'windowId' in op.params ? op.params.windowId : undefined }
-          run.readAfter = false
         }
         show(s, 'active', '已收到操作回执，结果仍需核对。')
       }

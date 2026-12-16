@@ -4,23 +4,75 @@ import { executable } from './panel.ts'
 // or window/element abstraction is exposed to the planner.
 export const program = 'cua_run_code'
 
+const incomplete = String.raw`/^\s*(Accessibility tree truncated|Window discovery incomplete|\[(Child list incomplete|One child could not be read))/m`
+
+// Defined once per sandbox before the first program. dfFind reads at most 400
+// nodes and returns a bounded summary: header rows, focused and editable
+// controls with their values, keyword hits with one row of context, and the
+// tree size, so no observation ever floods the next request.
+export const helpers = String.raw`
+var dfMark = ${JSON.stringify(executable)}
+var dfBrief = (tree, keywords, maxChars) => {
+  const max = Math.max(600, Number(maxChars) || 3000)
+  const words = [].concat(keywords ?? []).map(k => String(k).toLowerCase()).filter(Boolean)
+  const rows = String(tree).split("\n").filter(l => l.trim() && !/AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i.test(l))
+  const all = rows.map(l => l.trimEnd().slice(0, 240)).join("\n")
+  const cut = ${incomplete}.test(all)
+  if (all.length <= max && !words.length) return all
+  const keep = new Set([0, 1, 2])
+  rows.forEach((l, i) => {
+    if (${incomplete}.test(l) || /\bfocused\b/.test(l) || /\bAX(?:TextField|SearchField|ComboBox|TextArea)\b/.test(l)) keep.add(i)
+    if (words.some(w => l.toLowerCase().includes(w))) { keep.add(i - 1); keep.add(i); keep.add(i + 1) }
+  })
+  if (!words.length) for (let i = Math.max(3, rows.length - 6); i < rows.length; i++) keep.add(i)
+  const note = "（全树 " + rows.length + " 行 " + all.length + " 字" + (cut ? "，读取已按节点上限截断" : "") + "）"
+  let out = "", last = -1, skipped = 0
+  for (const i of [...keep].filter(i => i >= 0 && i < rows.length).sort((a, b) => a - b)) {
+    const line = (i > last + 1 ? "…\n" : "") + rows[i].trim().slice(0, 200) + "\n"
+    if (out.length + line.length + note.length + 40 > max) { skipped++; continue }
+    out += line
+    last = i
+  }
+  return out + note + (skipped ? " 另有 " + skipped + " 行未列出，换更具体的关键词再查。" : "")
+}
+var dfFind = async (target, keywords, maxChars, options) =>
+  dfBrief(await target.getAccessibilityTree({ maxElements: 400, ...options }), keywords, maxChars)
+`
+
+export type Front = { name: string, id: string, pid: number }
+
 // Hints only. A name in the request never grants access or chooses a window.
-export function discover(text: string, names: ReadonlyMap<string, string>) {
+// The front app is read only when the request names no other app; the caller
+// has already removed blocked apps.
+export function discover(text: string, names: ReadonlyMap<string, string>, front?: Front, order: Front[] = []) {
   const head = text.split(/[，,。；;\n]/u, 1)[0].slice(0, 120).toLowerCase()
   const aliases = [...names].filter(([name]) => name.length > 1 && head.includes(name.toLowerCase()))
   return String.raw`
-var dfApp = undefined, dfWin = undefined, dfTree = undefined, dfMark = ${JSON.stringify(executable)}
-await (async (head, aliases) => {
+var dfApp = undefined, dfWin = undefined, dfTree = undefined
+await (async (head, aliases, front, order) => {
+  const show = a => a.name + " | " + a.id + " | " + a.pid
+  inspect("frontmost: " + (front ? show(front) : "未知") + "\nwindowOrder: " + JSON.stringify(order.map(show)))
   const caps = await cua.getCapabilities()
   inspect(caps)
   if (caps.sessionLocked !== false || !caps.permissions.accessibility) return
   // Name matching is only a hint; list every running app as well, so a
   // differently named target never costs Flash another listApps round.
   const apps = (await cua.listApps()).filter(a => a.isRunning)
-  inspect({candidates:apps.filter(a => aliases.some(([,id])=>id===a.id) ||
-    a.displayName.length > 1 && head.includes(a.displayName.toLowerCase())).map(({id,pid,displayName})=>({id,pid,displayName})),
-    running:apps.map(({id,pid,displayName})=>displayName + " | " + id + (pid ? " | " + pid : ""))})
-})(${JSON.stringify(head)},${JSON.stringify(aliases)})
+  const candidates = apps.filter(a => aliases.some(([,id])=>id===a.id) ||
+    a.displayName.length > 1 && head.includes(a.displayName.toLowerCase())).map(({id,pid,displayName})=>({id,pid,displayName}))
+  inspect({candidates, running:apps.map(({id,pid,displayName})=>displayName + " | " + id + (pid ? " | " + pid : ""))})
+  const named = [...aliases.map(([,id]) => id), ...candidates.map(a => a.id)]
+  if (!front || (named.length && !named.includes(front.id)) || /deepfall/i.test(front.name + " " + front.id)) return
+  const match = apps.find(a => a.pid === front.pid)
+  if (!match) return
+  dfApp = await cua.getApp(String(front.pid))
+  const app = dfApp
+  ${windowTargets}
+  if (targets.length !== 1) return inspect({ dfApp: match.displayName, windows: windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds]) })
+  dfWin = await dfApp.getWindow(targets[0].windowId)
+  inspect({ dfApp: match.displayName, dfWin: targets[0].windowId })
+  if (typeof dfFind === "function") inspect(await dfFind(dfWin, [], 3000))
+})(${JSON.stringify(head)},${JSON.stringify(aliases)},${JSON.stringify(front ?? null)},${JSON.stringify(order)})
 `
 }
 
