@@ -1,5 +1,3 @@
-import { executable } from './panel.ts'
-
 // Local decisions use DSH's own tool. No additional desktop tool
 // or window/element abstraction is exposed to the planner.
 export const program = 'cua_run_code'
@@ -11,7 +9,6 @@ const incomplete = String.raw`/^\s*(Accessibility tree truncated|Window discover
 // controls with their values, keyword hits with one row of context, and the
 // tree size, so no observation ever floods the next request.
 export const helpers = String.raw`
-var dfMark = ${JSON.stringify(executable)}
 var dfBrief = (tree, keywords, maxChars) => {
   const max = Math.max(600, Number(maxChars) || 3000)
   const words = [].concat(keywords ?? []).map(k => String(k).toLowerCase()).filter(Boolean)
@@ -42,8 +39,8 @@ var dfFind = async (target, keywords, maxChars, options) =>
 export type Front = { name: string, id: string, pid: number }
 
 // Hints only. A name in the request never grants access or chooses a window.
-// The front app is read only when the request names no other app; the caller
-// has already removed blocked apps.
+// One running app the request names is read first, otherwise the front app;
+// the caller has already removed blocked apps from the front candidates.
 export function discover(text: string, names: ReadonlyMap<string, string>, front?: Front, order: Front[] = []) {
   const head = text.split(/[，,。；;\n]/u, 1)[0].slice(0, 120).toLowerCase()
   const aliases = [...names].filter(([name]) => name.length > 1 && head.includes(name.toLowerCase()))
@@ -61,11 +58,10 @@ await (async (head, aliases, front, order) => {
   const candidates = apps.filter(a => aliases.some(([,id])=>id===a.id) ||
     a.displayName.length > 1 && head.includes(a.displayName.toLowerCase())).map(({id,pid,displayName})=>({id,pid,displayName}))
   inspect({candidates, running:apps.map(({id,pid,displayName})=>displayName + " | " + id + (pid ? " | " + pid : ""))})
-  const named = [...aliases.map(([,id]) => id), ...candidates.map(a => a.id)]
-  if (!front || (named.length && !named.includes(front.id)) || /deepfall/i.test(front.name + " " + front.id)) return
-  const match = apps.find(a => a.pid === front.pid)
-  if (!match) return
-  dfApp = await cua.getApp(String(front.pid))
+  const named = apps.filter(a => a.pid && (aliases.some(([,id]) => id === a.id) || candidates.some(c => c.id === a.id)))
+  const match = named.length ? (named.length === 1 ? named[0] : undefined) : front && apps.find(a => a.pid === front.pid)
+  if (!match || /deepfall/i.test(match.displayName + " " + match.id)) return
+  dfApp = await cua.getApp(String(match.pid))
   const app = dfApp
   ${windowTargets}
   if (targets.length !== 1) return inspect({ dfApp: match.displayName, windows: windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds]) })

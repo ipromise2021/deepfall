@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import CoreText
 import ImageIO
+import Vision
 
 // A nonactivating panel borrows keyboard focus only for explicit text entry.
 final class Panel: NSPanel {
@@ -167,6 +168,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         tray.button?.toolTip = "Deepfall  " + shortcut
         render()
         emit("ready")
+        // Load both text models of `scan` off the main thread; a first load can take seconds.
+        DispatchQueue.global(qos: .utility).async { for l in [screenLanguages, labelLanguages] { _ = recognize(emptyImage(), languages: l) } }
         // The user's own target: the last regular app in front that is neither
         // Deepfall nor an app whose process chain hosts Deepfall (terminal, IDE).
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
@@ -532,87 +535,236 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 }
 
-// Offline image helper: `grid in out` keeps the pixel size and labels the
-// window's 0-999 relative coordinates; `zoom in out x1 y1 x2 y2` enlarges
-// that region and still labels original window coordinates. No app or window.
-func mark(_ a: [String]) -> Int32 {
-    func fail(_ s: String) -> Int32 { FileHandle.standardError.write(Data((s + "\n").utf8)); return 2 }
-    let zoom = a[0] == "zoom"
-    guard a.count == (zoom ? 7 : 3) else { return fail("用法：grid 输入 输出 | zoom 输入 输出 x1 y1 x2 y2") }
-    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: a[1]) as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return fail("无法读取图片。") }
-    var r = [0.0, 0.0, 1000.0, 1000.0]
-    if zoom {
-        let n = a[3...6].compactMap { Int($0) }
-        guard n.count == 4, n.allSatisfy({ (0...999).contains($0) }), n[2] > n[0], n[3] > n[1] else {
-            return fail("区域须为 0～999 的整数，且 x2>x1、y2>y1。")
-        }
-        r = n.map(Double.init)
-    }
-    let W = Double(image.width), H = Double(image.height)
-    let crop = CGRect(x: r[0] / 1000 * W, y: r[1] / 1000 * H, width: (r[2] - r[0]) / 1000 * W,
-                      height: (r[3] - r[1]) / 1000 * H).integral
-    guard let part = zoom ? image.cropping(to: crop) : image else { return fail("无法裁切。") }
-    let scale = zoom ? 1280 / Double(max(part.width, part.height)) : 1
-    let w = zoom ? Int((Double(part.width) * scale).rounded()) : image.width
-    let h = zoom ? Int((Double(part.height) * scale).rounded()) : image.height
-    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return fail("无法绘图。") }
-    ctx.interpolationQuality = .high
-    ctx.draw(part, in: CGRect(x: 0, y: 0, width: w, height: h))
-    // Window coordinate -> output pixel (x from left, y from top).
-    let px = { (v: Double) in (v - r[0]) / (r[2] - r[0]) * Double(w) }
-    let py = { (v: Double) in (v - r[1]) / (r[3] - r[1]) * Double(h) }
-    let fs = max(12, Double(min(w, h)) / 42), line = max(1, fs / 12)
-    let font = CTFontCreateWithName("Menlo-Bold" as CFString, fs, nil)
-    func label(_ text: String, _ x: Double, _ y: Double) {
-        let s = NSAttributedString(string: text, attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 1, green: 0.95, blue: 0.2, alpha: 1)])
-        let ct = CTLineCreateWithAttributedString(s)
-        let tw = CTLineGetTypographicBounds(ct, nil, nil, nil), pad = fs * 0.2
-        let bx = min(max(0, x - tw / 2 - pad), Double(w) - tw - pad * 2)
-        let by = min(max(0, y - fs * 0.6 - pad), Double(h) - fs * 1.2 - pad * 2)
-        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.78))
-        ctx.fill(CGRect(x: bx, y: Double(h) - by - fs * 1.2 - pad * 2, width: tw + pad * 2, height: fs * 1.2 + pad * 2))
-        ctx.textPosition = CGPoint(x: bx + pad, y: Double(h) - by - pad - fs * 0.95)
-        CTLineDraw(ct, ctx)
-    }
-    func ticks(_ lo: Double, _ hi: Double) -> [Double] {
-        let step = [1.0, 2, 5, 10, 20, 25, 50, 100].first { (hi - lo) / $0 <= 10 } ?? 100
-        return stride(from: (lo / step).rounded(.up) * step, through: min(hi, 999), by: step).filter { zoom || $0 > 0 }
-    }
-    let xs = ticks(r[0], r[2]), ys = ticks(r[1], r[3])
-    ctx.setStrokeColor(CGColor(red: 1, green: 0, blue: 0.55, alpha: 0.38))
-    ctx.setLineWidth(line)
-    for v in xs { ctx.move(to: CGPoint(x: px(v), y: 0)); ctx.addLine(to: CGPoint(x: px(v), y: Double(h))) }
-    for v in ys { ctx.move(to: CGPoint(x: 0, y: Double(h) - py(v))); ctx.addLine(to: CGPoint(x: Double(w), y: Double(h) - py(v))) }
-    ctx.strokePath()
-    for v in xs { label(String(Int(v)), px(v), 0) }
-    for v in ys where py(v) > fs * 1.8 { label(String(Int(v)), 0, py(v)) }
-    if zoom {
-        // Thumbnail of the whole window with the cropped region in red.
-        let tw = Double(w) * 0.24, th = tw * H / W, m = fs * 0.5
-        let box = CGRect(x: Double(w) - tw - m, y: m, width: tw, height: th)
-        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        ctx.fill(box.insetBy(dx: -line * 2, dy: -line * 2))
-        ctx.draw(image, in: box)
-        ctx.setStrokeColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-        ctx.setLineWidth(line * 2)
-        ctx.stroke(CGRect(x: box.minX + r[0] / 1000 * tw, y: box.minY + (1000 - r[3]) / 1000 * th,
-                          width: max(3, (r[2] - r[0]) / 1000 * tw), height: max(3, (r[3] - r[1]) / 1000 * th)))
-    }
-    guard let out = ctx.makeImage(),
-          let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: a[2]) as CFURL, "public.png" as CFString, 1, nil) else {
-        return fail("无法写出图片。")
-    }
-    CGImageDestinationAddImage(dest, out, nil)
-    return CGImageDestinationFinalize(dest) ? 0 : fail("无法写出图片。")
+// Offline screenshot scan: `scan <image>` prints at most 40 targets in this
+// image's own pixel coordinates (top-left origin), the space a click on the
+// latest screenshot uses: recognized text lines, and solid blocks that stand
+// out from the dominant background, whose inner labels are read in one batched
+// pass. Nothing is assumed about the app, colours, shapes, label sets or order.
+// Screen text is read Chinese-first; isolated labels on the strip English-first.
+let screenLanguages = ["zh-Hans", "en-US"], labelLanguages = ["en-US", "zh-Hans"]
+func recognize(_ image: CGImage, languages: [String]) -> [VNRecognizedTextObservation] {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    request.recognitionLanguages = languages
+    try? VNImageRequestHandler(cgImage: image).perform([request])
+    return request.results ?? []
 }
 
-if CommandLine.arguments.count > 1, ["grid", "zoom"].contains(CommandLine.arguments[1]) {
-    exit(mark(Array(CommandLine.arguments.dropFirst())))
+func emptyImage() -> CGImage {
+    let c = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+    c.setFillColor(gray: 1, alpha: 1)
+    c.fill(CGRect(x: 0, y: 0, width: 64, height: 32))
+    return c.makeImage()!
+}
+
+struct Target {
+    var text: String, x0: Int, y0: Int, x1: Int, y1: Int, rank: Double
+    var id: Int32 = 0, color = [0, 0, 0]
+    var x: Int { (x0 + x1) / 2 }
+    var y: Int { (y0 + y1) / 2 }
+    var w: Int { x1 - x0 + 1 }
+    var h: Int { y1 - y0 + 1 }
+    func has(_ x: Int, _ y: Int, _ pad: Int = 0) -> Bool { x >= x0 - pad && x <= x1 + pad && y >= y0 - pad && y <= y1 + pad }
+}
+
+func scan(_ path: String) -> Int32 {
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return 2 }
+    let w = image.width, h = image.height, W = Double(w), H = Double(h)
+    // Layer 1: text lines, read while the pixel pass below looks for blocks.
+    var texts: [Target] = []
+    let reading = DispatchGroup()
+    DispatchQueue.global(qos: .userInitiated).async(group: reading) {
+        for o in recognize(image, languages: screenLanguages) {
+            guard let c = o.topCandidates(1).first, c.confidence >= 0.5 else { continue }
+            let b = o.boundingBox
+            texts.append(Target(text: c.string, x0: Int(b.minX * W), y0: Int((1 - b.maxY) * H),
+                                x1: Int(b.maxX * W), y1: Int((1 - b.minY) * H), rank: b.height * H))
+        }
+    }
+    var buffer = [UInt8](repeating: 0, count: w * h * 4)
+    buffer.withUnsafeMutableBytes {
+        CGContext(data: $0.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?
+            .draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    }
+    let px = buffer
+    func lum(_ p: Int) -> Int { (Int(px[p * 4]) * 3 + Int(px[p * 4 + 1]) * 6 + Int(px[p * 4 + 2])) / 10 }
+    // Layer 2: the dominant colour of a sparse grid is the background.
+    var hist = [Int](repeating: 0, count: 4096)
+    for y in stride(from: 0, to: h, by: 3) {
+        for x in stride(from: 0, to: w, by: 3) {
+            let p = (y * w + x) * 4
+            hist[Int(px[p] >> 4) << 8 | Int(px[p + 1] >> 4) << 4 | Int(px[p + 2] >> 4)] += 1
+        }
+    }
+    let mode = hist.indices.max { hist[$0] < hist[$1] }!
+    let bg = [mode >> 8, mode >> 4 & 15, mode & 15].map { $0 * 16 + 8 }
+    func distance(_ a: [Int], _ b: [Int]) -> Int { abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]) }
+    func far(_ q: Int) -> Bool {
+        abs(Int(px[q * 4]) - bg[0]) + abs(Int(px[q * 4 + 1]) - bg[1]) + abs(Int(px[q * 4 + 2]) - bg[2]) > 60
+    }
+    // Solid 4-connected blocks of a clickable size.
+    var label = [Int32](repeating: 0, count: w * h), stack: [Int] = [], id: Int32 = 0
+    var blocks: [Target] = []
+    for s in 0..<(w * h) where label[s] == 0 && far(s) {
+        id += 1
+        label[s] = id
+        stack.append(s)
+        var x0 = w, y0 = h, x1 = 0, y1 = 0, n = 0, r = 0, g = 0, b = 0
+        while let q = stack.popLast() {
+            let x = q % w, y = q / w
+            x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+            n += 1; r += Int(px[q * 4]); g += Int(px[q * 4 + 1]); b += Int(px[q * 4 + 2])
+            if x > 0, label[q - 1] == 0, far(q - 1) { label[q - 1] = id; stack.append(q - 1) }
+            if x < w - 1, label[q + 1] == 0, far(q + 1) { label[q + 1] = id; stack.append(q + 1) }
+            if y > 0, label[q - w] == 0, far(q - w) { label[q - w] = id; stack.append(q - w) }
+            if y < h - 1, label[q + w] == 0, far(q + w) { label[q + w] = id; stack.append(q + w) }
+        }
+        let bw = x1 - x0 + 1, bh = y1 - y0 + 1, short = min(bw, bh)
+        guard (12...200).contains(short), max(bw, bh) <= 15 * short, n * 100 >= 45 * bw * bh else { continue }
+        blocks.append(Target(text: "", x0: x0, y0: y0, x1: x1, y1: y1, rank: 0, id: id, color: [r / n, g / n, b / n]))
+    }
+    reading.wait()
+    // A block inside a text line is a glyph; one or two lines inside a block
+    // label it; a block holding more lines or several blocks is a container.
+    blocks.removeAll { b in texts.contains { $0.has(b.x, b.y, 2) && b.h * 2 <= $0.h * 3 } }
+    var used = Set<Int>()
+    blocks = blocks.filter { b in !blocks.contains { $0.id != b.id && $0.w * $0.h > b.w * b.h && $0.has(b.x, b.y) } }
+    blocks = blocks.compactMap { b in
+        var b = b
+        let inner = texts.indices.filter { b.has(texts[$0].x, texts[$0].y) }
+        if inner.count > 2 { return nil }
+        used.formUnion(inner)
+        b.text = inner.map { texts[$0].text }.joined(separator: " ")
+        return b
+    }
+    texts = texts.indices.filter { !used.contains($0) }.map { texts[$0] }
+    var notes: [String] = []
+    if blocks.count > 60 {
+        notes.append("画面色块过多（\(blocks.count) 个），只列文字。")
+        blocks = []
+    }
+    // Similar colour and size form a group of like targets. The most distinct
+    // groups come first, then a few distinct single blocks, at most 24 in all.
+    var groups: [[Int]] = []
+    for i in blocks.indices {
+        let s = min(blocks[i].w, blocks[i].h)
+        if let g = groups.firstIndex(where: { let o = blocks[$0[0]], t = min(o.w, o.h)
+            return distance(o.color, blocks[i].color) < 48 && max(s, t) <= 3 * min(s, t) }) {
+            groups[g].append(i)
+        } else { groups.append([i]) }
+    }
+    let salience = { (i: Int) in Double(distance(blocks[i].color, bg)) * Double(blocks[i].w * blocks[i].h).squareRoot() }
+    var budget = 24
+    let weight = { (g: [Int]) in g.reduce(0) { $0 + salience($1) } }
+    let sets = (groups.filter { $0.count > 1 }.sorted { weight($0) > weight($1) }
+                + groups.filter { $0.count == 1 }.sorted { salience($0[0]) > salience($1[0]) }.prefix(6))
+        .map { g -> [Int] in
+            let t = Array(g.sorted { (blocks[$0].y, blocks[$0].x) < (blocks[$1].y, blocks[$1].x) }.prefix(budget))
+            budget -= t.count
+            return t
+        }.filter { !$0.isEmpty }
+    // Unread labels: the pixels with the largest contrast to each block's own
+    // colour (dark on light or light on dark), scaled to one height, prefixed
+    // and stacked into a single strip for one recognition call.
+    let blank = sets.flatMap { $0 }.filter { blocks[$0].text.isEmpty }
+    let rowH = 96, glyphH = 40, glyphX = 96, stripW = 96 + 9 * glyphH, stripH = rowH * blank.count
+    var strip = [UInt8](repeating: 255, count: stripW * max(stripH, 1)), inked = [Bool](repeating: false, count: blank.count)
+    for (k, i) in blank.enumerated() {
+        let b = blocks[i], base = (b.color[0] * 3 + b.color[1] * 6 + b.color[2]) / 10
+        // Row spans keep the corners outside a round or irregular block out.
+        let spans = (b.y0...b.y1).map { y -> (Int, Int) in
+            let xs = (b.x0...b.x1).filter { label[y * w + $0] == b.id }
+            return (xs.first ?? 1, xs.last ?? 0)
+        }
+        // A margin of a fifth of the short side leaves the block's own outline out.
+        let m = max(2, min(b.w, b.h) / 5)
+        func contrast(_ x: Int, _ y: Int) -> Int {
+            let (a, z) = spans[y - b.y0]
+            return x >= a + m && x <= z - m && y >= b.y0 + m && y <= b.y1 - m ? abs(lum(y * w + x) - base) : 0
+        }
+        var top = 0
+        for y in b.y0...b.y1 { for x in b.x0...b.x1 { top = max(top, contrast(x, y)) } }
+        guard top >= 60 else { continue }
+        var gx0 = w, gy0 = h, gx1 = -1, gy1 = -1
+        for y in b.y0...b.y1 { for x in b.x0...b.x1 where contrast(x, y) > top / 2 {
+            gx0 = min(gx0, x); gx1 = max(gx1, x); gy0 = min(gy0, y); gy1 = max(gy1, y)
+        } }
+        // A label is a small mark inside the block; ink across most of it is an icon or picture.
+        guard gy1 - gy0 >= 4, (gx1 - gx0 + 1) * (gy1 - gy0 + 1) * 10 <= (b.w - 2 * m) * (b.h - 2 * m) * 7 else { continue }
+        let s = min(Double(glyphH) / Double(gy1 - gy0 + 1), Double(7 * glyphH) / Double(gx1 - gx0 + 1))
+        let oy = k * rowH + (rowH - glyphH) / 2
+        inked[k] = true
+        for yy in 0..<Int(Double(gy1 - gy0 + 1) * s) {
+            for xx in 0..<Int(Double(gx1 - gx0 + 1) * s) where contrast(gx0 + Int(Double(xx) / s), gy0 + Int(Double(yy) / s)) > top / 2 {
+                strip[(oy + yy) * stripW + glyphX + xx] = 0
+            }
+        }
+    }
+    let picture: CGImage? = blank.isEmpty ? nil : strip.withUnsafeMutableBytes { raw in
+        guard let c = CGContext(data: raw.baseAddress, width: stripW, height: stripH, bitsPerComponent: 8, bytesPerRow: stripW,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        let font = CTFontCreateWithName("Menlo-Regular" as CFString, 34, nil)
+        // A fixed "#07 " prefix keeps a lone character inside a line of text.
+        for k in blank.indices where inked[k] {
+            c.textPosition = CGPoint(x: 12, y: stripH - k * rowH - rowH / 2 - 12)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: String(format: "#%02d", k + 1), attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)])), c)
+        }
+        return c.makeImage()
+    }
+    for o in picture.map({ recognize($0, languages: labelLanguages) }) ?? [] {
+        guard let c = o.topCandidates(1).first, c.confidence >= 0.5 else { continue }
+        let k = Int((1 - o.boundingBox.midY) * Double(stripH)) / rowH
+        guard blank.indices.contains(k) else { continue }
+        // Drop our own leading prefix token; never reinterpret what follows.
+        var parts = c.string.split(separator: " ")
+        if parts.first?.hasPrefix("#") == true { parts.removeFirst() }
+        let text = parts.joined(separator: " ")
+        if text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) { blocks[blank[k]].text = text }
+    }
+    func colour(_ c: [Int]) -> String {
+        let hi = c.max()!, lo = c.min()!
+        if hi - lo < 40 { return hi > 200 ? "白" : hi < 60 ? "黑" : "灰" }
+        let d = Double(hi - lo), r = Double(c[0]), g = Double(c[1]), b = Double(c[2])
+        var hue = hi == c[0] ? (g - b) / d : hi == c[1] ? 2 + (b - r) / d : 4 + (r - g) / d
+        hue = (hue * 60 + 360).truncatingRemainder(dividingBy: 360)
+        return [(15, "红"), (45, "橙"), (70, "黄"), (170, "绿"), (200, "青"), (260, "蓝"), (320, "紫"), (360, "红")].first { hue < Double($0.0) }!.1
+    }
+    func clip(_ s: String) -> String { s.count > 40 ? String(s.prefix(39)) + "…" : s }
+    func at(_ i: Int) -> String { "(\(blocks[i].x),\(blocks[i].y))" }
+    // Best-read groups first. A group whose labels were mostly unreadable keeps
+    // only its line labels; its unread members share one line of positions.
+    var lines: [String] = []
+    let named = { (g: [Int]) in g.filter { !blocks[$0].text.isEmpty }.count }
+    for (n, g) in sets.sorted(by: { named($0) * $1.count > named($1) * $0.count }).enumerated() {
+        let tag = g.count > 1 ? String(UnicodeScalar(UInt8(65 + n % 26))) : ""
+        let read = g.filter { !blocks[$0].text.isEmpty && (named(g) * 2 >= g.count || !blank.contains($0)) }
+        let rest = g.filter { !read.contains($0) }
+        lines += read.map { "色块\(tag)「\(clip(blocks[$0].text))」 \(at($0))" }
+        if let f = rest.first {
+            lines.append("色块\(tag)（未识出字，\(colour(blocks[f].color)) 约\(blocks[f].w)×\(blocks[f].h)）"
+                         + (rest.count > 1 ? "共 \(rest.count) 个：" : "") + rest.map(at).joined(separator: " "))
+        }
+    }
+    var room = 2400 - lines.reduce(0) { $0 + $1.count + 5 }, picked: [Target] = [], rest = 0
+    for t in texts.sorted(by: { $0.rank > $1.rank }) {
+        let n = clip(t.text).count + 22
+        if lines.count + picked.count < 38, n <= room { picked.append(t); room -= n } else { rest += 1 }
+    }
+    lines += picked.sorted { ($0.y0 / 8, $0.x) < ($1.y0 / 8, $1.x) }.map { "文字「\(clip($0.text))」 (\($0.x),\($0.y))" }
+    if rest > 0 { notes.append("另有 \(rest) 条文字未列出。") }
+    let out = lines.enumerated().map { "\($0.offset + 1). \($0.element)" } + notes
+    print(out.joined(separator: "\n"))
+    return 0
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {
+    exit(scan(CommandLine.arguments[2]))
 }
 
 signal(SIGPIPE, SIG_IGN)

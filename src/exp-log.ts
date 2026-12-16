@@ -75,14 +75,19 @@ export function installExpLog(ctx: Context, submit: (text: string) => void) {
     const t0 = started.get(exec.token)
     started.delete(exec.token)
     const ms = t0 && Date.now() - t0
-    if (!exec.parent) { expLog('tool', { name: exec.name, ms, isError: result.isError }); return }
+    const code = result.isError ? (result as any).error?.info?.code ?? 'ERROR' : undefined
+    // Root: the program's own error; refresh and scan failures are logged apart.
+    if (!exec.parent) { expLog('tool', { name: exec.name, ms, programError: result.isError, errorCode: code }); return }
     if (exec.name !== 'cua') return
     const op = exec.arguments as { method?: string, params?: Record<string, unknown> }
     const value = !result.isError ? (result as { value?: any }).value : undefined
+    const num = (v: unknown) => typeof v === 'number' ? Math.round(v) : undefined
     expLog('cua', {
-      method: op?.method, ms,
+      method: op?.method, ms, x: num(op?.params?.x), y: num(op?.params?.y),
+      relative: typeof op?.params?.relative === 'boolean' ? op.params.relative : undefined,
+      width: num(value?.pixelWidth), height: num(value?.pixelHeight),
       showDiff: op?.params?.showDiff === true, details: op?.params?.details === true,
-      code: result.isError ? (result as any).error?.info?.code ?? 'ERROR' : undefined,
+      code,
       dispatched: value && typeof value === 'object' && 'dispatched' in value ? value.dispatched : undefined,
       treeChars: typeof value?.tree === 'string' ? value.tree.length : undefined,
     })

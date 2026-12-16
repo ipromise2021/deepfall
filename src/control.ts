@@ -1,10 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { promisify } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
+import type { ImageBlock, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type {} from '@deepseek-ai/dsh-cua'
+import type {} from '@deepseek-ai/dsh-attachment'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
@@ -12,6 +15,7 @@ import { discover, helpers, program, type Front } from './desktop.ts'
 import { instant, type Instant } from './instant.ts'
 import { refusal, type Blocklist } from './blocklist.ts'
 import { expLog } from './exp-log.ts'
+import { executable } from './panel.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap { 'deepfall-notice': { kind: 'deepfall-notice', form: 'notice', summary: string } }
@@ -31,9 +35,11 @@ type Step = {
   retried?: boolean
 }
 // One root cua_run_code call: its last dispatched input and the last target
-// it addressed at all, for the summary appended after input or an error.
+// it addressed at all, for the summary appended after input or an error, and
+// the order of its child results: n counts them, input and shot mark the last
+// dispatched input and the last screenshot.
 type Target = { appHandle: string, windowId?: string }
-type Run = { last?: Target, seen?: Target, extra?: string }
+type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number }
 type Control = {
   agent: Agent
   unmask: () => void
@@ -66,28 +72,29 @@ const flash = (model?: { provider: string, model: string }) =>
   model?.model === 'deepseek-flash' && ['deepseek-account', 'deepseek-official'].includes(model.provider)
 const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 
-// DSH's own non-UI tools stay available with their native sandbox and
-// approval. Agents, teams, schedules, workflows, goals, todos, plan mode and
-// session control stay hidden: they only give a no-thinking Flash more ways
-// to pick the wrong tool. Office tools appear after the office skill loads.
-// job_output and job_kill reach a bash command DSH moved to the background.
-const open = new Set(['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash', 'job_output', 'job_kill',
+// Reading, office documents, web lookups and foreground commands stay with
+// DSH's native sandbox and approval. File search and editing tools, agents,
+// teams, schedules, workflows, goals, todos, plan mode and session control
+// stay hidden: they only give a no-thinking Flash more ways to pick the wrong
+// tool. Office tools appear after the office skill loads. job_output and
+// job_kill reach a command DSH moved to the background after its timeout.
+export const open = new Set(['read', 'bash', 'job_output', 'job_kill',
   'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate'])
-// A bash call without its own timeoutMs or background flag ends here instead
-// of DSH's 120 s default: one stuck command must not consume the whole task.
+// A bash call without its own timeoutMs ends here instead of DSH's 120 s
+// default: one stuck command must not consume the whole task.
 const bashLimit = 15000
-const bashTimeout = `命令 ${bashLimit / 1000} 秒未结束，已终止。确需更久请显式传 timeoutMs，或用 run_in_background 后以 job_output 读回。`
+const bashTimeout = `命令 ${bashLimit / 1000} 秒未结束，已终止。确需更久请显式传 timeoutMs。`
+const background = '本会话的命令只在前台运行，请去掉 run_in_background；确需更久请显式传 timeoutMs。'
 // Scripting another app raises the system automation prompt nobody can answer.
 const scripting = /\bosascript\b|tell\s+application/iu
 const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
 const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
-// dsh-cua-macos AXTreeDifference: an unchanged diff read is exactly this
-// sentence (plus an optional focus summary); any insert, update, move or
-// "Removed element IDs" line comes under a different header instead.
-const unchanged = (diff: string) => diff.startsWith('There has been no change in the accessibility tree')
 // A reasonable diff goes as is; otherwise, or after an error, a bounded
 // summary of the same window from dfFind. Never more than the limit.
 const refreshLimit = 3500
+const execFileAsync = promisify(execFile)
+const scanLimit = 400
+const scanHeader = '本张截图像素坐标（可直接 win.click([x,y])，多目标稳定时可循环连点；画面变化后请重新截图）：'
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
   return helpers + String.raw`
 await (async ({ selector, appHandle, windowId, limit, failed }) => {
@@ -306,7 +313,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       // notice scoped to the ongoing task in the panel's in-memory log.
       const notice = createUserMessage({
         source: { kind: 'deepfall-notice', form: 'notice', summary: '本轮重复提醒' },
-        content: [{ type: 'text', text: '连续两次同样的操作后界面没有变化。不要再试同一路径：换控件或路线，展开菜单栏（includeMenus: true）查找，能用文件、命令行或网页工具完成就改用它们，必须点坐标时用 relative: true。不要为达到终点跳过用户指定的操作。无法确认时停下报告。' }],
+        content: [{ type: 'text', text: '同样的操作重复后，画面未确认有变化。请换一种界面路径，或重新截图核对后再操作；不要为达到终点跳过用户指定的操作，无法确认时停下报告。' }],
       })
       return { ...decision, messages: [...decision.messages, notice] }
     }
@@ -468,7 +475,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         s.helpers = true
       } catch { /* The model's own program still runs; dfFind stays undefined. */ }
     }
-    const run: Run = {}
+    const run: Run = { n: 0, input: 0, shot: 0 }
     runs.set(exec.token, run)
     let result
     try { result = await next() }
@@ -480,6 +487,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (!target || !selector || exec.signal.aborted || current !== s || !step ||
         step.tools !== exec.toolStep || step.localId === exec.callId || s.failure || s.view.phase !== 'active' ||
         !exec.definition) return result
+    // The program already showed a screenshot taken after its last input:
+    // that is the newest view, so no second wait and read of the same window.
+    if (!failed && run.shot > run.input && result.content.some(c => c.type === 'image')) {
+      expLog('refresh', { skipped: 'shown' })
+      return result
+    }
     const t0 = Date.now()
     try {
       await wait(150, undefined, { signal: exec.signal })
@@ -487,16 +500,40 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
       const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
       if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text
-      expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed })
-    } catch { expLog('refresh-skipped', { ms: Date.now() - t0 }) /* The program's own result stands. */ }
+      expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed, refreshFailed: false })
+    } catch { expLog('refresh', { ms: Date.now() - t0, failed, refreshFailed: true }) /* The program's own result stands. */ }
     return result
   })
+  // The last screenshot a successful program kept for the model gets the local
+  // scan of that same image: its targets in its own pixels. Any timeout,
+  // failure or stop returns the result exactly as DSH decided it.
+  async function scan(content: readonly { type: string }[], signal: AbortSignal) {
+    const image = content.findLast((c): c is ImageBlock => c.type === 'image')
+    const path = image && ctx.get('attachments')?.imageHostPath(image.attachment)
+    if (!path || signal.aborted) return void expLog('scan', { scanStatus: 'skipped' })
+    const t0 = Date.now()
+    try {
+      const { stdout } = await execFileAsync(executable, ['scan', path], { timeout: scanLimit, signal, maxBuffer: 1 << 16 })
+      const table = stdout.trim().slice(0, 2500 - scanHeader.length - 1)
+      expLog('scan', { scanStatus: 'ok', scanMs: Date.now() - t0, scanItems: table ? table.split('\n').length : 0 })
+      return table && !signal.aborted ? `${scanHeader}\n${table}` : undefined
+    } catch (error) {
+      const e = error as { killed?: boolean, code?: unknown }
+      expLog('scan', { scanStatus: e.killed ? 'timeout' : 'error', scanMs: Date.now() - t0,
+        errorCode: typeof e.code === 'number' || typeof e.code === 'string' ? e.code : undefined })
+    }
+  }
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const run = runs.get(exec.token)
     if (run && !exec.parent) runs.delete(exec.token)
     const decision = await next()
-    if (!run?.extra || decision.kind !== 'accept' || decision.value !== undefined) return decision
-    return { ...decision, content: [...decision.content ?? result.content, { type: 'text', text: run.extra }] }
+    if (!run || decision.kind !== 'accept' || decision.value !== undefined) return decision
+    const content = decision.content ?? result.content
+    const s = current
+    const table = !result.isError && s && s.agent === exec.agent && s.view.phase === 'active' && !s.failure
+      ? await scan(content, exec.signal) : undefined
+    const extra = [run.extra, table].filter((t): t is string => !!t).map(text => ({ type: 'text' as const, text }))
+    return extra.length ? { ...decision, content: [...content, ...extra] } : decision
   })
 
   ctx.tools.guard(exec => {
@@ -523,6 +560,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         return s.failure
       }
       if (exec.name === 'bash' && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
+      if (exec.name === 'bash' && args?.run_in_background === true) return background
       if (mutating.has(exec.name)) step.attempted = true
       show(s, 'active', '正在用文件、命令行或网页工具处理。')
       return
@@ -592,6 +630,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     blocklist.record(op, result.value)
     const run = runs.get(exec.parent.token)
     const value = result.value
+    if (run) { run.n++; if (op.method === 'screenshot') run.shot = run.n }
     if (op.method === 'getApp' && value && typeof value === 'object' && 'appHandle' in value && typeof value.appHandle === 'string') {
       s.selectors.set(value.appHandle, op.params.selector)
       if (run) run.seen = { appHandle: value.appHandle }
@@ -604,7 +643,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         typeof state.focusedWindowId === 'string' ? state.focusedWindowId : undefined
       s.focus.set(op.params.appHandle, { windowId: op.params.windowId, focusedWindowId })
       // Pair each dispatched batch with just its first read of the same target.
-      // A diff read without any change means the same: the action had no effect.
+      // Only the same input reaching the same state again counts as a repeat:
+      // an unchanged tree alone proves nothing for a canvas or a picture.
       const progress = s.progress
       const input = progress?.input
       const diff = op.params.showDiff === true
@@ -613,12 +653,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
           state && typeof state === 'object' && !('truncated' in state && state.truncated) &&
           'tree' in state && typeof state.tree === 'string' && (state.tree || diff)) {
         delete progress.input
-        if (diff && unchanged(state.tree)) progress.repeats++
-        else {
-          const key = digest(input.digest, op.params.windowId, diff, state.tree)
-          progress.repeats = progress.seen.has(key) ? progress.repeats + 1 : 0
-          progress.seen.add(key)
-        }
+        const key = digest(input.digest, op.params.windowId, diff, state.tree)
+        progress.repeats = progress.seen.has(key) ? progress.repeats + 1 : 0
+        progress.seen.add(key)
         if (!progress.repeats) progress.warned = false
       }
     }
@@ -640,6 +677,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
             digest: digest(same ? previous.digest : undefined, op.method, { ...op.params, snapshotId: undefined }),
           }
         }
+        if (run) run.input = run.n
         if (run && 'appHandle' in op.params) {
           run.last = { appHandle: op.params.appHandle, windowId: 'windowId' in op.params ? op.params.windowId : undefined }
         }
