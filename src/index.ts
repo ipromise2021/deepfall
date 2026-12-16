@@ -17,6 +17,7 @@ import { installPanel } from './panel.ts'
 import { openPanelSession } from './session.ts'
 import { installControl } from './control.ts'
 import { installBlocklist, refusal } from './blocklist.ts'
+import { expLog, installExpLog } from './exp-log.ts'
 
 export const name = 'flash-control'
 export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
@@ -32,14 +33,15 @@ type Input = { sessionId: SessionId; action: Action; text?: string }
 const guidance = [
   '下方已完整提供 computer-use 技能全文。使用 cua 前请在这里通读并遵守，无需另找工具读取。',
   readFileSync(new URL('./computer-use.md', import.meta.url), 'utf8'),
-  'Deepfall 仅使用内置 cua_run_code 进行通用电脑操作。用一两句纯文本向悬浮窗回复已核实的结果，不用 Markdown。不要操作 Deepfall 自己。',
-  '自己按用户原话拆出有顺序的子目标和可见验收条件。不必先回复计划。陌生界面优先查现场控件、菜单、标出的快捷键和本机帮助。只改指定属性，勿为定位改变其他设置。控件足够就不截图。',
-  '低干扰后台操作尽量在一次 cua_run_code 内串行 await。动作和结果核对写在一起，用最新控件树核对结果区而非只看输入框，异步刷新可在这次调用内短暂等待、有限次重读。前台或系统输入仍限一次手势或一个字段。切换窗口重新定位。',
-  '只有后续步骤依赖逐项导航历史时，才需防止应用合并快速变化的记录。实时预览出现不代表已独立记入历史。优先使用能明确留下记录的控件，否则在同一程序内用 setTimeout 将相邻两次修改间隔约 3.5 秒，期间核对结果。普通输入无需此等待。用户指定次数的动作执行后只读核对，落点不符就如实报告，不逆向重试或另走捷径。',
+  'Deepfall 补充说明（与上方技能一致，不另立规则）：',
+  '用一两句纯文本向悬浮窗回复已核实的结果，不用 Markdown。自己按用户原话拆出有顺序的子目标和可见验收条件，不必先回复计划。只改指定属性，勿为定位改变其他设置。',
+  '非界面优先：文件整理、批量读写、CSV 汇总用 read、write、edit、glob、grep 和 bash；公开网页取数用 web_fetch，查不会用的软件做法可用 web_search，只搜软件名和通用问题，绝不传用户文档内容。docx、xlsx、pptx 的内容批量编辑、公式核对和版式查验，先加载 office 技能，再结合文件工具与 document_render、document_convert、document_recalculate；若该文件正在 WPS 等应用中打开，先在应用里保存并关闭，或另存一份再改，改完重新打开核对。',
+  '界面操作：找不到控件时先用 getAccessibilityTree({ includeMenus: true }) 展开菜单栏查找，或查该软件的 macOS 快捷键。辅助功能树里没有目标、只能点坐标时，先截图，再用 relative: true 的 0～999 相对窗口坐标，不用裸像素。',
+  '只用最新编号：含界面动作的 cua_run_code 结束后，插件会在结果末尾附上「操作后最新窗口变化」。后续动作只用最近一次读取或这段变化里的编号，绝不复用旧编号。若程序里已自行读取了同一窗口，则不再附加。',
   '已返回运行中应用候选时，按用户指令消歧后直接用对应 id 或 String(pid) 获取应用、定位窗口并读树，无需重复发现。只有本轮预读了窗口才有 dfApp、dfWin 和 dfTree，跨轮或改口重新观察。',
-  '从最新树按角色、名称和上下文唯一定位，已满足就跳过。界面变化后在程序内 await 目标窗口.getAccessibilityTree({details:true}) 重找控件，勿复用旧编号。派发不等于选中，selected=false 不是选中。只有显示菜单动作的行不能用 invoke 选中。已核实全部结果立即简短回复，不再截图或反复确认。',
-  '目标不唯一、焦点异常、动作未派发或验证失败时立即结束本批，用 inspect 简报已核实项、卡在哪步和当前相关状态。先重读，再处理尚未完成项，不重放整批或重复未确认的输入。拒绝授权或叫停后不得重试。只报告确已核实的结果。',
-  '工作表有明确单元格选区时，优先按行列差用方向键定位，核对目标选区后一次输入、回车确认并回读目标单元格。避免按坐标猜格子。',
+  '派发不等于选中，selected=false 不是选中。只有显示菜单动作的行不能用 invoke 选中。已核实全部结果立即简短回复，不再截图或反复确认。',
+  '目标不唯一、焦点异常、动作未派发或验证失败时立即停下，用 inspect 简报已核实项、卡在哪步和当前相关状态。先重读，再处理尚未完成项，不重放已执行的输入。拒绝授权或叫停后不得重试。用户指定次数的动作执行后只读核对，落点不符就如实报告。只报告确已核实的结果。',
+  '禁止名单内的应用和 Deepfall 自身一律不操作，也绝不用 bash、open、osascript 或快捷指令绕过。',
   '在 Mac 文本编辑的具名文稿末尾逐行追加用 deepfall_append_lines，独立原文行用 lastLines 引用。原位替换唯一一处文字用 deepfall_replace_text。两者已核对焦点和结果，若是最后一步且无需再回答可传 finalAction:true。',
 ].join('\n')
 
@@ -195,6 +197,8 @@ export function apply(ctx: Context) {
     session = handle
     try {
       await call(handle.agent, 'start')
+      const m = handle.agent.model.current()
+      expLog('session', { provider: m?.provider, model: m?.model, effort: m?.reasoningEffort })
       return handle.agent
     } catch (e) {
       session = undefined
@@ -218,7 +222,7 @@ export function apply(ctx: Context) {
     session = undefined
     await handle.close()
   }
-  const panel = installPanel(ctx, async ({ action, text }) => {
+  const onPanel = async ({ action, text }: { action: string, text?: string }) => {
     if (action === 'ready') {
       const agent = session?.agent
       panel.send({type:'status', ...(agent ? controller.status(agent) : {phase:'off', detail:'随时开始'})})
@@ -246,7 +250,9 @@ export function apply(ctx: Context) {
     const state = await call(agent, action as Action, text)
     if (revision === epoch && session?.agent === agent && (action !== 'submit' || stop))
       panel.send({type:'status', ...state})
-  }, end)
+  }
+  const panel = installPanel(ctx, onPanel, end)
+  installExpLog(ctx, text => void onPanel({ action: 'submit', text }).catch(() => expLog('submit-error')))
   ctx.effect(() => end, 'deepfall: dispose private session')
 
   ctx.inject(['connection','webServer'], scope => {

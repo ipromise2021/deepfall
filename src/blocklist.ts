@@ -94,6 +94,14 @@ export function installBlocklist(ctx: Context, catalog: () => readonly Known[], 
       return hit ? refusal(hit.name) : undefined
     },
     blocked,
+    // A shell command that launches or scripts a blocked application by name
+    // or bundle id. Deepfall itself is matched by its id only.
+    mentioned(command: string): Blocked | undefined {
+      if (!/\bopen\b|osascript|tell\s+application|Application\(|\bshortcuts\b|\bkillall\b|\bpkill\b|\blsappinfo\b/iu.test(command)) return
+      const text = fold(command)
+      return [self, ...apps].find(e => [e.id, ...e === self ? [] : [e.name, ...e.aliases ?? []]]
+        .some(n => !!n && fold(n).length > 1 && text.includes(fold(n))))
+    },
     record(op: CuaOperation, value: unknown) {
       const rows = op.method === 'listApps' || op.method === 'findApps' ? value : undefined
       if (Array.isArray(rows)) for (const r of rows as { id?: string, identity?: string, pid?: number, displayName?: string }[]) {

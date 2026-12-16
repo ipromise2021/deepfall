@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -7,20 +7,17 @@ import type { StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type {} from '@deepseek-ai/dsh-cua'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
-import type { ToolDefinition, ToolExecutionToken, ToolStep } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
 import { documentNames, documentTool } from './append.ts'
 import { discover, program } from './desktop.ts'
 import { instant, type Instant } from './instant.ts'
-import type { Blocklist } from './blocklist.ts'
+import { refusal, type Blocklist } from './blocklist.ts'
+import { expLog } from './exp-log.ts'
 
-declare module '@deepseek-ai/dsh-llm/types' {
-  interface LlmRequestPurposeMap { 'deepfall-plan': true }
-}
 declare module '@deepseek-ai/dsh-llm' {
-  interface MessageSourceMap { 'deepfall-plan': { kind: 'deepfall-plan', form: 'notice', summary: string } }
+  interface MessageSourceMap { 'deepfall-notice': { kind: 'deepfall-notice', form: 'notice', summary: string } }
 }
 
-type Draft = { turn: number, controller: AbortController, text?: string }
 type Phase = 'off' | 'ready' | 'active' | 'stopping' | 'paused' | 'blocked'
 type Status = { phase: Phase, detail: string }
 type Step = {
@@ -28,14 +25,17 @@ type Step = {
   signal: AbortSignal
   parents: Map<ToolExecutionToken, string>
   local?: Instant
-  startDraft?: () => void
   waitMs?: number
   localId?: string
   attempted?: boolean
   started?: number
   generating?: boolean
+  retried?: boolean
   single?: string
 }
+// One root cua_run_code call: its last dispatched input and whether the
+// program itself read the same target afterwards.
+type Run = { last?: { appHandle: string, windowId?: string }, readAfter?: boolean, extra?: string }
 type Control = {
   agent: Agent
   unmask: () => void
@@ -43,7 +43,6 @@ type Control = {
   revision: number
   cleanup?: Promise<void>
   step?: Step
-  draft?: Draft
   progress?: {
     seen: Set<string>, repeats: number, warned?: boolean
     input?: { appHandle: string, windowId?: string, digest: string }
@@ -57,6 +56,7 @@ type Control = {
   deadline?: string
   redirectId?: string
   focus: Map<string, { windowId?: string, focusedWindowId?: string }>
+  selectors: Map<string, string>
 }
 
 const isProgram = (name: string) => name === program || documentNames.some(tool => name === tool)
@@ -69,6 +69,30 @@ const pending = '原会话有待办，请先从队列移出旧指令，再恢复
 const flash = (model?: { provider: string, model: string }) =>
   model?.model === 'deepseek-flash' && ['deepseek-account', 'deepseek-official'].includes(model.provider)
 const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+
+// DSH's own non-UI tools stay available with their native sandbox and
+// approval. Agents, teams, schedules, workflows, goals, todos, plan mode and
+// session control stay hidden: they only give a no-thinking Flash more ways
+// to pick the wrong tool. Office tools appear after the office skill loads.
+const open = new Set(['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash', 'web_search', 'web_fetch',
+  'skill', 'load_workspace_dependencies', 'document_render', 'document_convert', 'document_recalculate'])
+const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
+// A diff read with no inserted, updated or moved row and no removed ids.
+// Full-tree rows ("- [id] ...") never count as unchanged.
+const unchanged = (diff: string) => !diff.split('\n')
+  .some(line => /^\s*(?:- )?(?:[~+>]\S|\[)/u.test(line) || /^\s*\d[\d\s,.\-–]*$/u.test(line))
+const refreshLimit = 6000
+function refresh(selector: string, appHandle: string, windowId?: string) {
+  return String.raw`
+await (async ({ selector, appHandle, windowId, limit }) => {
+  const app = await cua.getApp(selector)
+  if (app.appHandle !== appHandle) return
+  const target = windowId ? await app.getWindow(windowId) : app
+  const tree = await target.getAccessibilityTree({ showDiff: true })
+  inspect(!tree.trim() ? "（界面无变化）" : tree.length > limit ? tree.slice(0, limit) + "\n…（已截断，需要时请重读）" : tree)
+})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit })})
+`
+}
 
 // DSH owns snapshot validation. This classification is for panel feedback.
 function isInput(op: CuaOperation) {
@@ -84,33 +108,6 @@ function isInput(op: CuaOperation) {
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string) => void) {
   let current: Control | undefined
 
-  function discard(s: Control) {
-    if (s.step) delete s.step.startDraft
-    s.draft?.controller.abort()
-    delete s.draft
-  }
-
-  // Detached from the action stream. Only the current request goes to Flash.
-  async function plan(s: Control, turn: number, signal: AbortSignal, model: Readonly<ModelSelection>, text: string) {
-    const draft: Draft = { turn, controller: new AbortController() }
-    s.draft = draft
-    const active = AbortSignal.any([signal, draft.controller.signal, AbortSignal.timeout(6000)])
-    let result = ''
-    try {
-      for await (const chunk of ctx.llm.stream({
-        provider: model.provider, model: model.model, reasoningEffort: model.reasoningEffort,
-        purpose: 'deepfall-plan', sessionId: s.agent.session.id, signal: active, maxTokens: 160,
-        system: '你是电脑任务的分批规划员。只看本条原话，不可操作。按顺序把可在同一短程序完成的连续子目标合在一行，用箭头表示依赖，同类重复项归为一个循环，行末给出整批可观察的成功条件。仅在必须另做现场判断时分行。保留限制。最多三行，不写代码，不猜控件、状态或权限，不声明完成。',
-        messages: [{ role: 'user', content: [{ type: 'text', text }] }],
-      })) {
-        if (active.aborted || s.draft !== draft) return
-        if (chunk.type === 'text-delta') result += chunk.text
-        if (chunk.type === 'finish' && chunk.reason.kind === 'stop') draft.text = result.trim()
-      }
-    } catch { /* The main request never depends on this suggestion. */ }
-    finally { if (s.draft === draft && !draft.text) discard(s) }
-  }
-
   function status(agent: Agent): Status {
     if (current?.agent === agent) return { ...current.view }
     return { phase: 'off', detail: current ? '另一个会话正在使用电脑操作。' : '尚未开启' }
@@ -124,7 +121,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
 
   function forget(s: Control) {
     if (s !== current) return
-    discard(s)
     current = undefined
     s.unmask()
     notify(s.agent, status(s.agent))
@@ -134,7 +130,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   // Never wait on the driver inside its own event or tool callback.
   function halt(s: Control): Promise<void> {
     if (s.cleanup) return s.cleanup
-    discard(s)
     const interrupted = Boolean(s.step?.parents.size)
     delete s.step
     delete s.pending
@@ -205,8 +200,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (action === 'start') {
       if (current) throw new Error('请先关闭已开启的电脑控制。')
       checkReady(agent)
-      const deny = ctx.tools.getAll(agent).map(t => t.name)
-        .filter(name => ![program, 'cua', 'run_code'].includes(name))
       const native = ctx.tools.get(program, agent)!
       const disposers: (() => void)[] = []
       const unmask = () => { for (const dispose of disposers) dispose() }
@@ -214,9 +207,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const userText = () => current?.agent === agent ? current.userText : undefined
         const planned = () => current?.agent === agent ? current.step?.local : undefined
         for (const name of documentNames) disposers.push(agent.ctx.tools.register(controlled(documentTool(name, native, userText, planned))))
-        disposers.push(agent.ctx.tools.restrict({ deny }))
+        disposers.push(agent.ctx.tools.restrict({ allow: [program, 'cua', 'run_code', ...open] }))
       } catch (error) { unmask(); throw error }
-      current = { agent, unmask, revision: 0, focus: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
+      current = { agent, unmask, revision: 0, focus: new Map(), selectors: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
       notify(agent, current.view)
       return status(agent)
     }
@@ -291,7 +284,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       return Promise.resolve({ kind: 'reject' as const })
     }
     if (fresh) {
-      discard(s)
       s.progress = { seen: new Set(), repeats: 0 }
       s.focus.clear()
       delete s.pending
@@ -311,7 +303,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         if (step === 1 && (!s.step.local || s.step.local.observeOnly) &&
             (text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
           s.step.local ??= { name: program, observeOnly: true, args: { code: discover(text, apps), description: '查找指令提及的运行中应用' } }
-          s.step.startDraft = () => void plan(s, turn, signal, modelSelection, text)
         }
       }
       delete s.recent
@@ -323,21 +314,16 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     show(s, 'active', !s.step.local ? 'Flash 正在处理当前指令。' : s.step.local.summary ? '本机正在处理明确指令。' : '正在读取目标窗口。')
     const decision = await next()
-    const draft = s.draft
     const progress = s.progress
-    const revisit = progress && progress.repeats >= 2 && !progress.warned
-    if (decision.kind === 'reject') discard(s)
-    else if (s.step?.signal === signal && !signal.aborted && (revisit || (draft?.turn === turn && draft.text)) &&
-        !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply) {
-      discard(s)
-      if (revisit) progress.warned = true
-      // Loop requests are frozen. Admit the draft once, as a non-user
+    if (decision.kind !== 'reject' && progress && progress.repeats >= 2 && !progress.warned &&
+        s.step?.signal === signal && !signal.aborted && !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply) {
+      progress.warned = true
+      expLog('notice', { turn, repeats: progress.repeats })
+      // Loop requests are frozen. Admit the reminder once, as a non-user
       // notice scoped to the ongoing task in the panel's in-memory log.
       const notice = createUserMessage({
-        source: { kind: 'deepfall-plan', form: 'notice', summary: '本轮可选核对建议' },
-        content: [{ type: 'text', text: revisit
-          ? '连续两次重复了本轮已有的操作和结果。请核对原话和最新结果，只推进未完成项。若没有进展，不要再试同一路径，也不要为达到终点跳过用户指定的操作。无法确认时停下报告。'
-          : '仅供本轮核对的未看屏幕草案，收到新要求即失效。不是用户指令、授权或完成证据。以原话和最新观察为准，略过已完成项。\n' + JSON.stringify(draft?.text) }],
+        source: { kind: 'deepfall-notice', form: 'notice', summary: '本轮重复提醒' },
+        content: [{ type: 'text', text: '连续两次同样的操作后界面没有变化。不要再试同一路径：换控件或路线，展开菜单栏（includeMenus: true）查找，能用文件、命令行或网页工具完成就改用它们，必须点坐标时用 relative: true。不要为达到终点跳过用户指定的操作。无法确认时停下报告。' }],
       })
       return { ...decision, messages: [...decision.messages, notice] }
     }
@@ -380,31 +366,83 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     // Unlike connection-idle time, reasoning tokens do not buy more time.
     // One budget per decision including native retries, never around a tool.
+    // dsh-llm-retry retries failed requests only, so a stalled first decision
+    // is resent here once: everything before the first tool-call or visible
+    // text is held back, so dropping that attempt has no visible effect.
     step.started ??= Date.now()
     const budget = options.reasoningEffort === 'off' ? 18000 : options.reasoningEffort === 'low' ? 30000 : 60000
+    const live = () => current === s && s.step === step && !step.signal.aborted
     const expire = () => {
-      if (current !== s || s.step !== step || step.signal.aborted) return
+      if (!live()) return
       s.deadline = (step.generating ? '未收到完整操作指令' : '等待下一步决定超时') + '，已暂停。请核对已执行的内容后改口。'
       void halt(s)
     }
     const remaining = () => Math.max(1, step.started! + budget + (step.generating ? 12000 : 0) - Date.now())
-    let timer = setTimeout(expire, remaining())
+    const decisive = (c: StreamChunk) => c.type === 'tool-call-delta' || c.type === 'finish' ||
+      (c.type === 'text-delta' && !!c.text.trim())
+    let source = next()[Symbol.asyncIterator]()
+    let retry: AbortController | undefined
+    let held: StreamChunk[] = []
+    let decided = false, late = false
+    let pause: ReturnType<typeof setTimeout> | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
     let reply = ''
     try {
-      for await (const chunk of next()) {
-        if (chunk.type === 'tool-call-delta' && !step.generating) {
-          step.generating = true
-          clearTimeout(timer)
-          timer = setTimeout(expire, remaining())
+      for (;;) {
+        const pending = source.next()
+        let r: IteratorResult<StreamChunk> | 'late'
+        if (decided || late) r = await pending
+        else {
+          r = await Promise.race([pending, new Promise<'late'>(resolve => { pause = setTimeout(resolve, remaining(), 'late') })])
+          clearTimeout(pause)
         }
-        if (!step.generating && chunk.type === 'text-delta' && current === s && s.step === step && !step.signal.aborted) {
-          if (chunk.text.trim()) clearTimeout(timer)
-          reply += chunk.text
-          notify(s.agent, s.view, reply)
+        if (r === 'late') {
+          if (!step.retried && live()) {
+            step.retried = true
+            expLog('first-token-retry', { waitedMs: Date.now() - step.started! })
+            // The stalled stream cannot be aborted without the step signal;
+            // close it after its next chunk and never forward its output.
+            const stale = source
+            void pending.then(() => stale.return?.(), () => undefined).catch(() => undefined)
+            retry = new AbortController()
+            source = ctx.llm.stream({ ...options, signal: AbortSignal.any([step.signal, retry.signal]) })[Symbol.asyncIterator]()
+            held = []
+            step.started = Date.now()
+            continue
+          }
+          late = true
+          expire()
+          r = await pending
         }
-        yield chunk
+        if (r.done) break
+        let chunks = [r.value]
+        if (!decided) {
+          held.push(r.value)
+          if (!decisive(r.value)) continue
+          decided = true
+          chunks = held
+          held = []
+        }
+        for (const chunk of chunks) {
+          if (chunk.type === 'tool-call-delta' && !step.generating) {
+            step.generating = true
+            clearTimeout(timer)
+            timer = setTimeout(expire, remaining())
+          }
+          if (!step.generating && chunk.type === 'text-delta' && live()) {
+            if (chunk.text.trim()) clearTimeout(timer)
+            reply += chunk.text
+            notify(s.agent, s.view, reply)
+          }
+          yield chunk
+        }
       }
-    } finally { clearTimeout(timer) }
+      for (const chunk of held) yield chunk
+    } finally {
+      clearTimeout(pause)
+      clearTimeout(timer)
+      retry?.abort()
+    }
   })
 
   ctx.on('tools/pre-execute', (exec, next) => {
@@ -412,12 +450,48 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (s && s.agent === exec.agent && s.step && s.step.tools === exec.toolStep &&
         isProgram(exec.name) && !exec.parent) {
       s.step.parents.set(exec.token, exec.name)
-      const start = s.step.startDraft
-      delete s.step.startDraft
-      if (exec.name === program && !s.step.signal.aborted && !exec.signal.aborted) start?.()
     }
     return next()
   }, { prepend: true })
+
+  // After a successful program dispatched input and never read that target
+  // again, read the change in the same persistent sandbox, so the cua object
+  // keeps the newest snapshot, and append it to this result. The model then
+  // acts on current ids without spending a turn on a plain read.
+  const runs = new Map<ToolExecutionToken, Run>()
+  ctx.on('tools/execute', async (exec, next) => {
+    const s = current
+    if (!s || exec.agent !== s.agent || exec.name !== program || exec.parent || runs.has(exec.token)) return next()
+    const run: Run = {}
+    runs.set(exec.token, run)
+    let result
+    try { result = await next() }
+    catch (error) { runs.delete(exec.token); throw error }
+    const last = run.last
+    const step = s.step
+    const selector = last && s.selectors.get(last.appHandle)
+    if (result.isError || !last || run.readAfter || !selector || exec.signal.aborted || current !== s || !step ||
+        step.tools !== exec.toolStep || step.localId === exec.callId || s.failure || s.view.phase !== 'active' ||
+        !exec.definition) return result
+    const t0 = Date.now()
+    try {
+      await wait(150, undefined, { signal: exec.signal })
+      run.readAfter = true
+      const value = await exec.definition.execute({ code: refresh(selector, last.appHandle, last.windowId),
+        description: '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
+      const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
+      if (text && !exec.signal.aborted) run.extra = '\n[操作后最新窗口变化]\n' + text
+      expLog('refresh', { ms: Date.now() - t0, chars: text.length })
+    } catch { expLog('refresh-skipped', { ms: Date.now() - t0 }) /* The action itself already succeeded. */ }
+    return result
+  })
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const run = runs.get(exec.token)
+    if (run && !exec.parent) runs.delete(exec.token)
+    const decision = await next()
+    if (!run?.extra || result.isError || decision.kind !== 'accept' || decision.value !== undefined) return decision
+    return { ...decision, content: [...decision.content ?? result.content, { type: 'text', text: run.extra }] }
+  })
 
   ctx.tools.guard(exec => {
     const s = current
@@ -433,8 +507,21 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     if (s.failure) return s.failure
     if (isProgram(exec.name) && !exec.parent && step.parents.has(exec.token)) return
+    if (!exec.parent && open.has(exec.name)) {
+      const args = exec.arguments as Record<string, unknown> | undefined
+      if (exec.name === 'skill' && args?.name !== 'office') return '电脑操作技能已在提示中提供，本会话只可加载 office 技能。'
+      // The block list also covers shell routes to an application.
+      const hit = exec.name === 'bash' && typeof args?.command === 'string' ? blocklist.mentioned(args.command) : undefined
+      if (hit) {
+        s.failure = refusal(hit.name)
+        return s.failure
+      }
+      if (mutating.has(exec.name)) step.attempted = true
+      show(s, 'active', '正在用文件、命令行或网页工具处理。')
+      return
+    }
     if (exec.name !== 'cua' || !exec.parent || !step.parents.has(exec.parent.token)) {
-      return '本会话仅允许内置电脑操作程序及其子调用。'
+      return '本会话仅允许电脑操作程序、文件、命令行、网页和办公文档工具。'
     }
     const op = exec.arguments as CuaOperation
     // The user's block list applies at once, to new and already granted handles.
@@ -463,7 +550,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/result', (exec, result) => {
     const s = current
     if (!s || exec.agent !== s.agent || !s.step || s.step.tools !== exec.toolStep) return
-    if (result.isError) discard(s)
     if (isProgram(exec.name)) {
       s.step.parents.delete(exec.token)
       const local = s.step.local
@@ -517,36 +603,44 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         typeof result.value === 'object' && 'sessionLocked' in result.value && result.value.sessionLocked === true))
       s.failure = '屏幕已锁定，已停止。请解锁后重新指定操作。'
     if (result.isError || s.failure) {
-      discard(s)
       show(s, 'active', s.failure ?? '本次操作未确认，请先核对窗口。')
       return
     }
     blocklist.record(op, result.value)
+    const run = runs.get(exec.parent.token)
+    const value = result.value
+    if (op.method === 'getApp' && value && typeof value === 'object' && 'appHandle' in value && typeof value.appHandle === 'string')
+      s.selectors.set(value.appHandle, op.params.selector)
+    if ((op.method === 'getState' || op.method === 'screenshot') && run?.last?.appHandle === op.params.appHandle)
+      run.readAfter = true
     if (op.method === 'getState') {
       const state = result.value
       const focusedWindowId = state && typeof state === 'object' && 'focusedWindowId' in state &&
         typeof state.focusedWindowId === 'string' ? state.focusedWindowId : undefined
       s.focus.set(op.params.appHandle, { windowId: op.params.windowId, focusedWindowId })
-      // Pair each dispatched batch with just its first full read of the same target.
+      // Pair each dispatched batch with just its first read of the same target.
+      // A diff read without any change means the same: the action had no effect.
       const progress = s.progress
       const input = progress?.input
+      const diff = op.params.showDiff === true
       if (progress && input && input.appHandle === op.params.appHandle &&
-          (!input.windowId || input.windowId === op.params.windowId) && !op.params.showDiff &&
+          (!input.windowId || input.windowId === op.params.windowId) &&
           state && typeof state === 'object' && !('truncated' in state && state.truncated) &&
-          'tree' in state && typeof state.tree === 'string' && state.tree) {
-        const key = digest(input.digest, op.params.windowId, state.tree)
+          'tree' in state && typeof state.tree === 'string' && (state.tree || diff)) {
         delete progress.input
-        progress.repeats = progress.seen.has(key) ? progress.repeats + 1 : 0
+        if (diff && unchanged(state.tree)) progress.repeats++
+        else {
+          const key = digest(input.digest, op.params.windowId, diff, state.tree)
+          progress.repeats = progress.seen.has(key) ? progress.repeats + 1 : 0
+          progress.seen.add(key)
+        }
         if (!progress.repeats) progress.warned = false
-        progress.seen.add(key)
       }
     }
     if (op.method === 'getState' || op.method === 'screenshot') {
       show(s, 'active', '已读取目标，正在核对。')
     } else if (isInput(op)) {
-      const value = result.value
       if (value && typeof value === 'object' && 'dispatched' in value && value.dispatched === false) {
-        discard(s)
         show(s, 'active', '动作未派发，请先检查当前窗口。')
       } else {
         if (s.progress && 'appHandle' in op.params && value && typeof value === 'object' &&
@@ -561,6 +655,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
             digest: digest(same ? previous.digest : undefined, op.method, { ...op.params, snapshotId: undefined }),
           }
         }
+        if (run && 'appHandle' in op.params) {
+          run.last = { appHandle: op.params.appHandle, windowId: 'windowId' in op.params ? op.params.windowId : undefined }
+          run.readAfter = false
+        }
         show(s, 'active', '已收到操作回执，结果仍需核对。')
       }
     }
@@ -571,7 +669,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('agent/turn-stopping', async ({ agent }) => {
     const s = current
     if (!s || s.agent !== agent || s.view.phase !== 'active') return
-    discard(s)
     const programs = ctx.get('cuaPrograms')
     if (!programs) { void halt(s); return }
     try { await programs.releaseInputs(agent) }
@@ -584,13 +681,11 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const calls = event.data.message.content.filter(block => block.type === 'tool-call')
       s.step.single = calls.length === 1 ? calls[0]?.id : undefined
       if (!calls.length) {
-        discard(s)
         const text = event.data.message.content.flatMap(b => b.type === 'text' ? [b.text] : []).join('').trim()
         if (text) s.reply = text
       }
     }
     if (event.type !== 'turn/end') return
-    discard(s)
     delete s.progress
     if (event.data.reason.kind === 'error') s.failure ??= '本轮未完成，请核对已执行的操作后再继续。'
     delete s.pending
