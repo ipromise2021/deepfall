@@ -53,7 +53,7 @@
     "zod": "4.6.6"
   },
   "scripts": {
-    "build": "npm run panel --silent && cp node_modules/@deepseek-ai/dsh-cua/assets/computer-use.md lib/ && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js && esbuild src/client.tsx --bundle --platform=browser --jsx=automatic --format=cjs --packages=external --outfile=lib/client.js --banner:js=\"window.__ModuleLoader__.load({id:'dsh-flash-control',factory:(require)=>{var module={exports:{}};var exports=module.exports;\" --footer:js=\"return module.exports;}});\"",
+    "build": "npm run panel --silent && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js && esbuild src/client.tsx --bundle --platform=browser --jsx=automatic --format=cjs --packages=external --outfile=lib/client.js --banner:js=\"window.__ModuleLoader__.load({id:'dsh-flash-control',factory:(require)=>{var module={exports:{}};var exports=module.exports;\" --footer:js=\"return module.exports;}});\"",
     "panel": "mkdir -p lib/Deepfall/Contents/MacOS && cp native/Info.plist lib/Deepfall/Contents/ && for arch in arm64 x86_64; do swiftc -swift-version 5 -target $arch-apple-macosx15.4 -O native/main.swift -o lib/panel-$arch || exit 1; done && lipo -create lib/panel-arm64 lib/panel-x86_64 -output lib/Deepfall/Contents/MacOS/Deepfall && rm lib/panel-arm64 lib/panel-x86_64 && codesign --force --sign - lib/Deepfall"
   }
 }

@@ -4,28 +4,44 @@ export const program = 'cua_run_code'
 
 const incomplete = String.raw`/^\s*(Accessibility tree truncated|Window discovery incomplete|\[(Child list incomplete|One child could not be read))/m`
 
+const windowTargets = String.raw`
+  const windows = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
+  // Window lists also contain status items. Match the one AX window by
+  // global bounds, without reading the contents of competing documents.
+  let targets = windows
+  if (windows.length > 1 && caps.appLevelAccessibility) {
+    const roots = await app.getAccessibilityTree({details:true, maxDepth:1})
+    const frames = roots.split("\n").filter(row => /^\s*- (?:\[\d+\] )?AX(?:Window|Sheet)\b/.test(row))
+    const frame = frames.length === 1 && frames[0].match(/ bounds=\[([^\]]+)\]$/)?.[1].split(",").map(Number)
+    if (frame) targets = windows.filter(({bounds:b}) => [b.x,b.y,b.width,b.height].every((n,i) => n === frame[i]))
+  }
+`
+
 // Defined once per sandbox before the first program. dfFind reads at most 400
 // nodes and returns a bounded summary: header rows, focused and editable
 // controls with their values, keyword hits with one row of context, and the
 // tree size, so no observation ever floods the next request.
 export const helpers = String.raw`
 var dfBrief = (tree, keywords, maxChars) => {
-  const max = Math.max(600, Number(maxChars) || 3000)
+  const max = Math.max(600, Number(maxChars) || 4000)
   const words = [].concat(keywords ?? []).map(k => String(k).toLowerCase()).filter(Boolean)
   const rows = String(tree).split("\n").filter(l => l.trim() && !/AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i.test(l))
   const all = rows.map(l => l.trimEnd().slice(0, 240)).join("\n")
   const cut = ${incomplete}.test(all)
   if (all.length <= max && !words.length) return all
-  const keep = new Set([0, 1, 2])
+  const keep = new Set([0, 1, 2]), named = new Set()
   rows.forEach((l, i) => {
     if (${incomplete}.test(l) || /\bfocused\b/.test(l) || /\bAX(?:TextField|SearchField|ComboBox|TextArea)\b/.test(l)) keep.add(i)
     if (words.some(w => l.toLowerCase().includes(w))) { keep.add(i - 1); keep.add(i); keep.add(i + 1) }
+    else if (/^\s*- \[\d+\] AX(?:Button|Link|RadioButton|CheckBox|PopUpButton|MenuButton|MenuItem|Tab)\b[^\n]*? "[^"]+"/.test(l)) named.add(i)
   })
   if (!words.length) for (let i = Math.max(3, rows.length - 6); i < rows.length; i++) keep.add(i)
   const note = "（全树 " + rows.length + " 行 " + all.length + " 字" + (cut ? "，读取已按节点上限截断" : "") + "）"
   let out = "", last = -1, skipped = 0
-  for (const i of [...keep].filter(i => i >= 0 && i < rows.length).sort((a, b) => a - b)) {
+  for (const i of [...keep, ...named].filter(i => i >= 0 && i < rows.length).sort((a, b) => a - b)) {
     const line = (i > last + 1 ? "…\n" : "") + rows[i].trim().slice(0, 200) + "\n"
+    // Named controls fill at most 70% of the budget, leaving room for keyword hits and the tail.
+    if (!keep.has(i) && out.length + line.length > max * 0.7) continue
     if (out.length + line.length + note.length + 40 > max) { skipped++; continue }
     out += line
     last = i
@@ -34,6 +50,30 @@ var dfBrief = (tree, keywords, maxChars) => {
 }
 var dfFind = async (target, keywords, maxChars, options) =>
   dfBrief(await target.getAccessibilityTree({ maxElements: 400, ...options }), keywords, maxChars)
+// The opening read: target app, its one window, a summary with the request's
+// words and named controls, and one screenshot the post-execute scan reuses.
+var dfDiscover = async (head, aliases, front, order, words) => {
+  const show = a => a.name + " | " + a.id + " | " + a.pid
+  inspect("frontmost: " + (front ? show(front) : "未知") + "\nwindowOrder: " + JSON.stringify(order.map(show)))
+  const caps = await cua.getCapabilities()
+  if (caps.sessionLocked !== false || !caps.permissions.accessibility) return inspect(caps)
+  // Name matching is only a hint; list every running app as well, so a
+  // differently named target never costs Flash another listApps round.
+  const apps = (await cua.listApps()).filter(a => a.isRunning)
+  const candidates = apps.filter(a => aliases.some(([,id])=>id===a.id) ||
+    a.displayName.length > 1 && head.includes(a.displayName.toLowerCase())).map(({id,pid,displayName})=>({id,pid,displayName}))
+  inspect({candidates, running:apps.map(({id,pid,displayName})=>displayName + " | " + id + (pid ? " | " + pid : ""))})
+  const named = apps.filter(a => a.pid && (aliases.some(([,id]) => id === a.id) || candidates.some(c => c.id === a.id)))
+  const match = named.length ? (named.length === 1 ? named[0] : undefined) : front && apps.find(a => a.pid === front.pid)
+  if (!match || /deepfall/i.test(match.displayName + " " + match.id)) return
+  const app = await cua.getApp(String(match.pid))
+  ${windowTargets}
+  if (targets.length !== 1) return inspect({ dfApp: match.displayName, windows: windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds]) }), { app }
+  const win = await app.getWindow(targets[0].windowId)
+  inspect({ dfApp: match.displayName, dfWin: targets[0].windowId }, await dfFind(win, words, 4000))
+  try { inspect(await win.getScreenshot()) } catch { /* The tree alone still serves the first step. */ }
+  return { app, win }
+}
 `
 
 export type Front = { name: string, id: string, pid: number }
@@ -44,31 +84,13 @@ export type Front = { name: string, id: string, pid: number }
 export function discover(text: string, names: ReadonlyMap<string, string>, front?: Front, order: Front[] = []) {
   const head = text.split(/[，,。；;\n]/u, 1)[0].slice(0, 120).toLowerCase()
   const aliases = [...names].filter(([name]) => name.length > 1 && head.includes(name.toLowerCase()))
+  // Generic words from the request: quoted text, codes such as order numbers, short phrases.
+  const words = [...new Set([...text.matchAll(/[“"「『‘]([^”"」』’]{1,40})[”"」』’]/gu)].map(m => m[1])
+    .concat(text.match(/[A-Za-z0-9][\w.-]{2,}/g) ?? [], text.split(/[\s，,。；;：:、！!？?“”"「」『』‘’'（）()]+|的|和|与|把|将|并|再|然后/u)
+      .filter(w => w && w.length >= 2 && w.length <= 6)))].slice(0, 8)
   return String.raw`
-var dfApp = undefined, dfWin = undefined, dfTree = undefined
-await (async (head, aliases, front, order) => {
-  const show = a => a.name + " | " + a.id + " | " + a.pid
-  inspect("frontmost: " + (front ? show(front) : "未知") + "\nwindowOrder: " + JSON.stringify(order.map(show)))
-  const caps = await cua.getCapabilities()
-  inspect(caps)
-  if (caps.sessionLocked !== false || !caps.permissions.accessibility) return
-  // Name matching is only a hint; list every running app as well, so a
-  // differently named target never costs Flash another listApps round.
-  const apps = (await cua.listApps()).filter(a => a.isRunning)
-  const candidates = apps.filter(a => aliases.some(([,id])=>id===a.id) ||
-    a.displayName.length > 1 && head.includes(a.displayName.toLowerCase())).map(({id,pid,displayName})=>({id,pid,displayName}))
-  inspect({candidates, running:apps.map(({id,pid,displayName})=>displayName + " | " + id + (pid ? " | " + pid : ""))})
-  const named = apps.filter(a => a.pid && (aliases.some(([,id]) => id === a.id) || candidates.some(c => c.id === a.id)))
-  const match = named.length ? (named.length === 1 ? named[0] : undefined) : front && apps.find(a => a.pid === front.pid)
-  if (!match || /deepfall/i.test(match.displayName + " " + match.id)) return
-  dfApp = await cua.getApp(String(match.pid))
-  const app = dfApp
-  ${windowTargets}
-  if (targets.length !== 1) return inspect({ dfApp: match.displayName, windows: windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds]) })
-  dfWin = await dfApp.getWindow(targets[0].windowId)
-  inspect({ dfApp: match.displayName, dfWin: targets[0].windowId })
-  if (typeof dfFind === "function") inspect(await dfFind(dfWin, [], 3000))
-})(${JSON.stringify(head)},${JSON.stringify(aliases)},${JSON.stringify(front ?? null)},${JSON.stringify(order)})
+var dfFound = typeof dfDiscover === "function" ? await dfDiscover(${JSON.stringify(head)},${JSON.stringify(aliases)},${JSON.stringify(front ?? null)},${JSON.stringify(order)},${JSON.stringify(words)}) : undefined
+var dfApp = dfFound?.app, dfWin = dfFound?.win, dfTree = undefined
 `
 }
 
@@ -146,19 +168,6 @@ const formula = String.raw`
       if (!verified) throw Error("计算结果未确认。")
       return inspect("已核对：" + cell + " 已输入 =" + expression + "，结果为 " + shown + "，未保存。")
     }
-  }
-`
-
-const windowTargets = String.raw`
-  const windows = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
-  // Window lists also contain status items. Match the one AX window by
-  // global bounds, without reading the contents of competing documents.
-  let targets = windows
-  if (windows.length > 1 && caps.appLevelAccessibility) {
-    const roots = await app.getAccessibilityTree({details:true, maxDepth:1})
-    const frames = roots.split("\n").filter(row => /^\s*- (?:\[\d+\] )?AX(?:Window|Sheet)\b/.test(row))
-    const frame = frames.length === 1 && frames[0].match(/ bounds=\[([^\]]+)\]$/)?.[1].split(",").map(Number)
-    if (frame) targets = windows.filter(({bounds:b}) => [b.x,b.y,b.width,b.height].every((n,i) => n === frame[i]))
   }
 `
 

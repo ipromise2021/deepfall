@@ -91,7 +91,7 @@ const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
 // summary of the same window from dfFind. Never more than the limit.
 const refreshLimit = 3500
 const scanLimit = 800
-const scanHeader = '本张截图像素坐标（可直接 win.click([x,y])，多目标稳定时可循环连点；画面变化后请重新截图）：'
+const scanHeader = '本张截图像素坐标（可直接 win.click([x,y])；点击后目标位置不变时，在一段程序里按顺序连点完再截一张图核对，只有弹窗、换页或布局变化时才中途停下重看）：'
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
   return helpers + String.raw`
 await (async ({ selector, appHandle, windowId, limit, failed }) => {
