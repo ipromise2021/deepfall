@@ -100,7 +100,7 @@ const scanHeader = '本张截图像素坐标（可直接 win.click([x,y])；点�
 // Host install paths (DSH packages, its work tree, file URLs) become [host];
 // stack lines left pointing only at host or Node internals are dropped. A
 // user's own document path carries none of these markers and stays intact.
-const hostPath = /file:\/\/[^\s()'"`]+|\/[^\s()'"`]*?(?:node_modules|host-rc3|active-dsh)\b[^\s()'"`]*/g
+const hostPath = /file:\/\/[^\s()'"`]+|\/[^\s()'"`]*?(?:node_modules|\bdsh(?:-[a-z0-9-]+)?)\b[^\s()'"`]*/g
 const hostFrame = /^\s*at\s.*(?:\[host\]|node:internal)[^\n]*\n?/gm
 const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hostFrame, '')
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
