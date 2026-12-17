@@ -52,6 +52,7 @@ def set_list(doc, pars, ordered=True):
 
 def show(path):
     """Print what is on disk now: docx paragraphs with 粗/编号 marks, or xlsx rows with formula values."""
+    path = str(path)
     if path.endswith('.docx'):
         import docx
         for i, p in enumerate(docx.Document(path).paragraphs):

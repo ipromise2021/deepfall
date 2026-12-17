@@ -49,13 +49,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let blue = NSColor(srgbRed: 0.28, green: 0.87, blue: 1, alpha: 1)
     let title = NSButton(), gear = NSButton(), hide = NSButton(), stop = NSButton(), change = NSButton()
-    let send = NSButton(), copy = NSButton(), dismiss = NSButton()
+    let send = NSButton()
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
     var phase = "ready", detail = "", reply = "", shortcut = ""
     var blocked = [[String: String]]()
-    var hidden = false, showReply = false, error = false
-    var timer: Timer?
+    var hidden = false, showReply = false, error = false, finished = false
+    var animations: Bool?
+    var timer: Timer?, flash: Timer?
     var previous: NSRunningApplication?
     var front: NSRunningApplication?
     var hotkey: EventHotKeyRef?
@@ -126,8 +127,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         button(hide, "chevron.up", "收起或隐藏", #selector(collapse))
         button(send, "arrow.up.circle.fill", "发送，换行用 ⇧ 回车", #selector(submit), blue)
         send.symbolConfiguration = .init(pointSize: 21, weight: .medium)
-        button(copy, "doc.on.doc", "复制回复", #selector(copyReply))
-        button(dismiss, "xmark", "关闭回复", #selector(closeReply))
         for (scroll, text) in [(box, input as NSTextView), (transcript, caption)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -335,11 +334,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         else { hidden = true }
         render()
     }
-    @objc func copyReply() {
+    func copyReply() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(reply, forType: .string)
     }
-    @objc func closeReply() { showReply = false; render() }
+    func closeReply() { showReply = false; render() }
     @objc func menu(_ sender: NSButton) {
         let menu = NSMenu()
         func item(_ label: String, _ action: String) -> NSMenuItem {
@@ -349,11 +348,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             return row
         }
         _ = item("输入指令   " + shortcut, "edit")
-        if !reply.isEmpty { _ = item("查看最近回复", "reply") }
+        if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
         if phase == "paused" { _ = item("继续会话", "resume") }
         if phase == "active" { _ = item("停止当前任务", "stop") }
         menu.addItem(.separator())
         menu.addItem(blockMenu())
+        // DSH's own pointer setting, switched live by the host; off is the fast static pointer.
+        if let animations { item("光标飞行动画", animations ? "animations-off" : "animations-on").state = animations ? .on : .off }
         _ = item("检查系统授权", "permissions")
         _ = item("隐藏悬浮窗", "hide")
         menu.addItem(.separator())
@@ -424,6 +425,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         switch action {
         case "edit": edit()
         case "reply": hidden = false; showReply = true; render()
+        case "copy": copyReply()
         case "hide": finishEditing(); hidden = true; render()
         case "disable": finishEditing(); input.string = ""; showReply = false; render(); emit(action)
         // The host sees its pipe close and exits with the panel.
@@ -440,17 +442,32 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "status":
             phase = data["phase"] as? String ?? phase
             detail = data["detail"] as? String ?? ""
+            if phase != "ready" { finished = false }
         case "reply", "error":
             timer?.invalidate()
             error = type == "error"
             if error && detail == "连接 DeepSeek Flash…" { phase = "off" }
             reply = text
             showReply = !reply.isEmpty
+            finished = false
             if showReply {
                 timer = Timer.scheduledTimer(withTimeInterval: 24, repeats: false) { [weak self] _ in
                     self?.closeReply()
                 }
             }
+        case "done":
+            // A plain operation whose result is in the window: no bubble, the bar says so for two seconds.
+            timer?.invalidate()
+            flash?.invalidate()
+            error = false
+            reply = "已完成"
+            showReply = false
+            finished = true
+            flash = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+                self?.finished = false
+                self?.render()
+            }
+        case "animations": animations = data["on"] as? Bool; return
         case "blocklist":
             blocked = (data["apps"] as? [[String: Any]] ?? []).map { app in
                 var row = ["name": app["name"] as? String ?? ""]
@@ -481,7 +498,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let text = reply
         let width: CGFloat = editing || showText ? 486 : (running ? 352 : 274)
         let maxHeight: CGFloat = 154
-        let textWidth = width - 74
+        let textWidth = width - 40
         let changed = showText && caption.string != text
         var contentHeight: CGFloat = 0
         if showText, let layout = caption.layoutManager, let container = caption.textContainer {
@@ -502,9 +519,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         glass.layer?.cornerRadius = height > 44 ? 19 : 22
         let status = ["ready": shortcut.isEmpty ? "输入指令" : shortcut, "active": "执行中", "stopping": "正在停止",
                       "blocked": "请检查", "paused": "已暂停", "off": shortcut.isEmpty ? "输入指令" : shortcut]
-        let label = editing ? "输入指令" : (status[phase] ?? "已就绪")
+        let label = editing ? "输入指令" : finished ? "已完成" : (status[phase] ?? "已就绪")
         let tint: NSColor = phase == "blocked" ? .systemOrange : blue
-        let symbol = (["active": "waveform", "paused": "pause.circle.fill",
+        let symbol = finished ? "checkmark.circle.fill" : (["active": "waveform", "paused": "pause.circle.fill",
             "stopping": "hourglass", "blocked": "exclamationmark.circle.fill"][phase] ?? "water.waves")
         title.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         title.contentTintColor = tint
@@ -534,8 +551,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             send.frame = NSRect(x: width - 46, y: extra + 19, width: 36, height: 35)
         }
         transcript.isHidden = !showText
-        copy.isHidden = !showText
-        dismiss.isHidden = copy.isHidden
         if showText {
             transcript.frame = NSRect(x: 10, y: footer, width: textWidth + 20, height: captionHeight)
             caption.minSize = transcript.contentSize
@@ -543,8 +558,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             if changed {
                 caption.scroll(NSPoint(x: 0, y: max(0, contentHeight - captionHeight)))
             }
-            dismiss.frame = NSRect(x: width - 37, y: extra - 23, width: 23, height: 22)
-            copy.frame = NSRect(x: width - 37, y: extra - 46, width: 23, height: 22)
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }

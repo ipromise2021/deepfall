@@ -16,7 +16,8 @@ import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/
 import { discover, helpers, program, type Front } from './desktop.ts'
 import { instant, type Instant } from './instant.ts'
 import { refusal, type Blocklist } from './blocklist.ts'
-import { expLog } from './exp-log.ts'
+import { expLog, expOn } from './exp-log.ts'
+import { coordProbe } from './coord-probe.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap { 'deepfall-notice': { kind: 'deepfall-notice', form: 'notice', summary: string } }
@@ -102,6 +103,12 @@ const scanHeader = '本张截图像素坐标（树里有编号的先按编号点
 // user's own document path carries none of these markers and stays intact.
 const hostPath = /file:\/\/[^\s()'"`]+|\/[^\s()'"`]*?(?:node_modules|\bdsh(?:-[a-z0-9-]+)?)\b[^\s()'"`]*/g
 const hostFrame = /^\s*at\s.*(?:\[host\]|node:internal)[^\n]*\n?/gm
+// A plain operation whose result is in the window answers with exactly this
+// word; the panel then shows no bubble. Any other text is shown in full.
+const receipt = '已完成'
+const bare = (text: string) => text.replace(/[\s\p{P}]/gu, '')
+export const silent = (text: string) => bare(text) === receipt
+export const maybeSilent = (text: string) => receipt.startsWith(bare(text))
 const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hostFrame, '')
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
   return helpers + String.raw`
@@ -131,8 +138,9 @@ function isInput(op: CuaOperation) {
 
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>,
   desk: () => { frontmost?: Front, order: Front[] },
-  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string) => void) {
+  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, done?: boolean) => void) {
   let current: Control | undefined
+  const probe = expOn ? coordProbe() : undefined
 
   function status(agent: Agent): Status {
     if (current?.agent === agent) return { ...current.view }
@@ -142,7 +150,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   function show(s: Control, phase: Phase, detail: string) {
     if (s !== current) return
     s.view = { phase, detail }
-    notify(s.agent, s.view, phase === 'ready' ? s.failure ?? s.reply ?? s.outcome : undefined)
+    const reply = phase === 'ready' ? s.failure ?? s.reply ?? s.outcome : undefined
+    notify(s.agent, s.view, reply, !s.failure && !!reply && silent(reply))
   }
 
   function forget(s: Control) {
@@ -456,7 +465,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
           if (!step.generating && chunk.type === 'text-delta' && live()) {
             if (chunk.text.trim()) clearTimeout(timer)
             reply += chunk.text
-            notify(s.agent, s.view, reply)
+            // Still only the start of the silent receipt: no bubble to flash and vanish.
+            if (!maybeSilent(reply)) notify(s.agent, s.view, reply)
           }
           yield chunk
         }
@@ -669,6 +679,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (exec.name !== 'cua' || !exec.parent || !s.step.parents.has(exec.parent.token)) return
     const op = exec.arguments as CuaOperation
     const code = result.isError ? result.error.info?.code : undefined
+    probe?.(op, result.isError ? undefined : result.value, isInput(op))
     if (code === 'APP_ACCESS_TIMED_OUT') s.failure = '等待应用访问授权超时，本轮已停止。'
     if (code === 'SYSTEM_INPUT_APPROVAL_TIMED_OUT') s.failure = '等待系统键鼠操作授权超时，本轮已停止。'
     if (code === 'APP_ACCESS_DENIED' || code === 'APP_ACCESS_REVOKED' || code === 'SYSTEM_INPUT_DENIED' || code === 'SYSTEM_INPUT_APPROVAL_CANCELLED')

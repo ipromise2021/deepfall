@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-user-approval'
 
 const file = process.env.DEEPFALL_EXP_LOG
+export const expOn = !!file
 export function expLog(kind: string, data: Record<string, unknown> = {}) {
   if (!file) return
   try { appendFileSync(file, JSON.stringify({ k: kind, now: Date.now(), ...data }) + '\n') } catch { /* best effort */ }
