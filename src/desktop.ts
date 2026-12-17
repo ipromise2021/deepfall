@@ -56,6 +56,8 @@ var dfBrief = (tree, keywords, maxChars) => {
   for (const i of [...keep].sort((a, b) => a - b)) { out += (rows.slice(last + 1, i).some((_, k) => texty(last + 1 + k)) ? "…\n" : "") + rows[i] + "\n"; last = i }
   return out + note + (keep.size < order.size ? " 另有 " + (order.size - keep.size) + " 个控件未列出。" : "")
 }
+var dfFind = async (target, keywords, maxChars, options) =>
+  dfBrief(await target.getAccessibilityTree({ maxElements: 400, ...options }), keywords, maxChars)
 // The tree alone serves the first step when it came back whole and its content
 // (a browser's page, never its shell or the menu bar) shows the request: two of
 // its words beyond the app's own name in text rows, with most leaf rows
