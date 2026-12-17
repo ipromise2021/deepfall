@@ -37,7 +37,7 @@ Deepfall 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek
 
 需要 macOS 15.4 或更新版本、[Node.js](https://nodejs.org/)（24.22.3 至 24.x 或 26.13.1 及以上）、pnpm 和 DSH Web。安装包包含 Apple Silicon 和 Intel 两种架构，实机操作仅在 Apple Silicon 上验证过。
 
-以下步骤适用于**下载版 0.8.4**，需要 DSH `0.3.0-rc.2`。**当前源码 0.9.0** 需要 DSH `0.3.0-rc.3`。已有新版 DSH 的用户可直接按下方「从源码构建」操作，无需降级全局版本。
+以下步骤适用于**下载版 0.8.4**，需要 DSH `0.3.0-rc.2`。**当前源码 0.10.0** 需要 DSH `0.3.0-rc.3`。已有新版 DSH 的用户可直接按下方「从源码构建」操作，无需降级全局版本。
 
 **1. 准备 DSH**　已有匹配版本和 pnpm 的用户直接跳到第二步。首次安装可运行以下命令。
 
@@ -70,13 +70,13 @@ mkdir -p "$dir" && (
 - **模型配置不匹配**　使用官方服务地址，让会话标题和摘要跟随当前模型。第三方模型网关目前不支持。
 - **权限仍未生效**　按 macOS 的提示重启对应组件，再重新检查权限。预编译的悬浮窗只做了本地签名，未通过 Apple 公证。若系统阻止运行，可以在本机从源码构建。
 
-**从源码构建 0.9.0**　准备好 pnpm 和支持 macOS 15.4 的 Xcode 工具链，退出 DSH Web，在源码目录执行以下命令。`npm ci` 会在项目内安装匹配的 DSH。请保留生成的安装包。
+**从源码构建 0.10.0**　准备好 pnpm 和支持 macOS 15.4 的 Xcode 工具链，退出 DSH Web，在源码目录执行以下命令。`npm ci` 会在项目内安装匹配的 DSH。请保留生成的安装包。
 
 ```sh
 npm ci &&
 npm run build &&
 npm pack &&
-./node_modules/.bin/dsh plugin --profile web add "$PWD/dsh-flash-control-0.9.0.tgz" &&
+./node_modules/.bin/dsh plugin --profile web add "$PWD/dsh-flash-control-0.10.0.tgz" &&
 ./node_modules/.bin/dsh web
 ```
 
@@ -96,11 +96,14 @@ dsh plugin --profile web remove dsh-flash-control
 
 - 源码版只有一种授权方式：在 macOS 中允许辅助功能和屏幕录制后，Deepfall 默认可直接查看和操作所有应用，也可使用系统键鼠，不再逐个询问。0.8.4 下载版仍按原有的逐个询问处理。
 - 不想让它碰的应用，加入**禁止名单**：在小窗设置菜单的「禁止名单」里点正在运行的应用，或从应用程序文件夹选择；也可在插件设置页选择或输入应用名称、标识后添加。名单默认为空，保存在本机配置中，重启后仍有效。加入后立即生效，当前对话里已在操作的应用也会被拦下；移除后立即恢复。Deepfall 始终不操作自己的悬浮窗。
+- 小窗用的是独立的私密会话：只装配电脑操作所需的 DSH 官方部件，不带 DSH 普通聊天的提示、预设、规则文件和技能目录，也不读你项目里的 AGENTS.md。
 - 模型请求由 DSH 发出。你的指令、应用控件文字和目标窗口截图可能会发送给 DeepSeek。请勿在小窗里输入密码或验证码。涉及保存、发送或删除的操作，建议先让它停在确认前。
 
 ## 它怎么做决定
 
-明确的计算和启动应用可以走[本机快捷路径](src/instant.ts)。遇到陌生任务，[控制器](src/control.ts)会在查找应用或读取窗口时，让 Flash 并行拆解较长的请求。草案只作参考，来不及返回时不会让主流程等它。符合条件的请求会多一次模型调用。
+明确的计算和启动应用可以走[本机快捷路径](src/instant.ts)，其余任务交给 Flash 在[控制器](src/control.ts)里一步步完成。程序截图后，悬浮窗会用苹果原生文字识别在本机快速扫一遍这张图，把可点目标的像素坐标附给模型；扫描超时或失败时照常使用原结果。程序报错时，插件会去掉报错里的本机安装路径再交给模型。
+
+点名的 docx、xlsx、pptx 要批量修改时，如果你在本机准备了独立的办公 Python 环境 `~/.local/share/deepfall/office-venv`（装好 python-docx、openpyxl、python-pptx、lxml），Flash 会直接在文件层一次改完；没有这个环境时，仍在应用界面里操作。也可用环境变量 `DEEPFALL_OFFICE_PYTHON` 指向别的 Python。
 
 Flash 可以在一段 [DSH 原生电脑操作程序](https://api-docs.deepseek.com/zh-cn/guides/computer_use/)中串行执行多个动作。插件会检查窗口焦点，并在反复回到相同控件状态时提醒模型核对进度。当前还不能保证每次都能合批，也没有自动联网搜索攻略。
 

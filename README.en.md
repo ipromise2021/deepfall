@@ -37,7 +37,7 @@ The first example asks Calculator to multiply 38 by 12 and read the display. It 
 
 Use macOS 15.4 or later, [Node.js](https://nodejs.org/) 24.22.3 through 24.x or 26.13.1 and above, pnpm, and DSH Web. The panel includes both Apple Silicon and Intel binaries. Desktop operation has been tested on Apple Silicon only.
 
-The steps below install the **0.8.4 download**, which requires DSH `0.3.0-rc.2`. The **0.9.0 source build** requires DSH `0.3.0-rc.3`. If you already have a newer DSH, skip to the source build instructions below to keep your global installation unchanged.
+The steps below install the **0.8.4 download**, which requires DSH `0.3.0-rc.2`. The **0.10.0 source build** requires DSH `0.3.0-rc.3`. If you already have a newer DSH, skip to the source build instructions below to keep your global installation unchanged.
 
 **1. Set up DSH**　Skip this step if you already have the matching CLI and pnpm.
 
@@ -70,13 +70,13 @@ mkdir -p "$dir" && (
 - **Model configuration**　Use the official endpoint. Leave session titles and summaries on the current model. Third-party gateways are unsupported.
 - **Permissions**　Restart the component macOS names if prompted, then recheck permissions. The panel is ad hoc signed and has not been notarized by Apple. If macOS blocks the prebuilt panel, you can build from source.
 
-**Build 0.9.0 from source**　You need pnpm and an Xcode toolchain with a macOS 15.4 or newer SDK. Quit DSH Web, then run these commands from the source directory. `npm ci` installs the matching DSH locally. Keep the resulting archive in place.
+**Build 0.10.0 from source**　You need pnpm and an Xcode toolchain with a macOS 15.4 or newer SDK. Quit DSH Web, then run these commands from the source directory. `npm ci` installs the matching DSH locally. Keep the resulting archive in place.
 
 ```sh
 npm ci &&
 npm run build &&
 npm pack &&
-./node_modules/.bin/dsh plugin --profile web add "$PWD/dsh-flash-control-0.9.0.tgz" &&
+./node_modules/.bin/dsh plugin --profile web add "$PWD/dsh-flash-control-0.10.0.tgz" &&
 ./node_modules/.bin/dsh web
 ```
 
@@ -96,11 +96,14 @@ dsh plugin --profile web remove dsh-flash-control
 
 - The source build has a single consent mode. Once macOS grants Accessibility and Screen Recording, Deepfall may read and control any app and use system input without asking app by app. The 0.8.4 download still asks for each app.
 - To keep Deepfall away from an app, add it to the **block list** (禁止名单). In the panel's settings menu, pick a running app or choose one from the Applications folder. In the plugin settings page, pick or type an app name or bundle ID and click **添加**. The list starts empty, is saved in your local profile and survives restarts. Changes apply immediately, including to apps the current session already uses. Deepfall never operates its own panel.
+- The panel runs its own private session. It assembles only the official DSH parts needed for computer use, without the prompts, presets, rules files or skill folders of regular DSH chats, and does not read the AGENTS.md of your projects.
 - DSH handles model requests. Instructions, text from app controls and screenshots of target windows may be sent to DeepSeek. Keep passwords and verification codes out of the panel. For consequential actions, ask Deepfall to stop before saving, sending or deleting.
 
 ## Under the hood
 
-Some calculator and app-launch requests have [local shortcuts](src/instant.ts). For longer unfamiliar tasks, the [controller](src/control.ts) can ask Flash for a draft plan while DSH discovers apps or reads a window. The draft costs one additional model request. Execution never waits for it.
+Some calculator and app-launch requests have [local shortcuts](src/instant.ts). Everything else is carried out step by step by Flash through the [controller](src/control.ts). After a program takes a screenshot, the panel runs a quick local scan of that image with Apple's native text recognition and gives the model pixel coordinates of clickable targets. If the scan times out or fails, the original result is used as is. When a program fails, the plugin strips local install paths from the error before the model sees it.
+
+For batch edits to a named docx, xlsx or pptx, set up a separate office Python environment at `~/.local/share/deepfall/office-venv` with python-docx, openpyxl, python-pptx and lxml. Flash then edits the file directly in one pass. Without it, Deepfall works in the app window. Set `DEEPFALL_OFFICE_PYTHON` to use another Python.
 
 Flash can group actions in a short [native DSH Computer Use program](https://api-docs.deepseek.com/guides/computer_use/). The plugin checks window focus and can flag revisited control states. Batching is opportunistic. Deepfall does not automatically search the web for instructions.
 

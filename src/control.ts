@@ -97,6 +97,12 @@ const scanLimit = 800
 // Replaces DSH's generic checkpoint request in this session's summaries only.
 const brief = '请为接手的模型写一份桌面任务交接摘要，只输出摘要文字，不调用工具：用户原始目标（保留原话）、当前操作的应用与窗口、已完成项、待完成项、用户禁止或拒绝的事项、涉及的文件路径；已有摘要时合并其中仍成立的内容。丢弃过期的界面坐标、控件编号和已翻过页面的截图细节。'
 const scanHeader = '本张截图像素坐标（可直接 win.click([x,y])；点击后目标位置不变时，在一段程序里按顺序连点完再截一张图核对，只有弹窗、换页或布局变化时才中途停下重看）：'
+// Host install paths (DSH packages, its work tree, file URLs) become [host];
+// stack lines left pointing only at host or Node internals are dropped. A
+// user's own document path carries none of these markers and stays intact.
+const hostPath = /file:\/\/[^\s()'"`]+|\/[^\s()'"`]*?(?:node_modules|host-rc3|active-dsh)\b[^\s()'"`]*/g
+const hostFrame = /^\s*at\s.*(?:\[host\]|node:internal)[^\n]*\n?/gm
+const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hostFrame, '')
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
   return helpers + String.raw`
 await (async ({ selector, appHandle, windowId, limit, failed }) => {
@@ -322,8 +328,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     return decision
   }, { prepend: true })
 
-  // Keep the newest three screenshots. Unread ones reaching nine drop the
-  // oldest six at once, so the cached prefix breaks once per batch; a new task
+  // Keep the newest four screenshots. Only a long task reaching 24 unread ones
+  // drops the oldest 20 at once, so an ordinary 10-25 step task keeps its
+  // cached prefix intact and a long one breaks it once per batch; a new task
   // drops all earlier ones. Same durable event as dsh-compaction-image-offload.
   async function offload(agent: Agent, all: boolean) {
     const session = agent.session
@@ -336,7 +343,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       for (const block of session.deriveEventMessage(event)?.content ?? [])
         if (block.type === 'image') { if (!block.offloaded) live.push([seq, index]); index++ }
     }
-    const count = all ? live.length : live.length >= 9 ? live.length - 3 : 0
+    const count = all ? live.length : live.length >= 24 ? live.length - 4 : 0
     if (!count) return
     const targets = new Map<SessionSeq, number[]>()
     for (const [seq, index] of live.slice(0, count)) targets.set(seq, [...targets.get(seq) ?? [], index])
@@ -556,8 +563,23 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const run = runs.get(exec.token)
     if (run && !exec.parent) runs.delete(exec.token)
-    const decision = await next()
-    if (!run || decision.kind !== 'accept' || decision.value !== undefined) return decision
+    let decision = await next()
+    if (decision.kind !== 'accept' || decision.value !== undefined) return decision
+    // An error's host stack frames and install paths would carry the local
+    // user name into every later request; the model keeps the message and code.
+    if (result.isError && current?.agent === exec.agent) {
+      const before = decision.content ?? result.content
+      let changed = false
+      const after = before.map(c => {
+        if (c.type !== 'text') return c
+        const text = scrubHost(c.text)
+        if (text === c.text) return c
+        changed = true
+        return { ...c, text }
+      })
+      if (changed) decision = { ...decision, content: after }
+    }
+    if (!run) return decision
     const content = decision.content ?? result.content
     await run.refresh?.(content)
     const s = current
