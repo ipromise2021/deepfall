@@ -25,7 +25,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     if (process.platform !== 'darwin') throw Error('顶部悬浮窗仅适用于 Mac。')
     const env = Object.fromEntries(['HOME','PATH','TMPDIR','USER','LANG','LOGNAME','__CF_USER_TEXT_ENCODING']
       .map(key => [key, process.env[key]]))
-    const app = spawn(executable, [], { stdio: ['pipe', 'pipe', 'ignore'], env })
+    // Its own session: closing the terminal that started the host never hangs it up.
+    const app = spawn(executable, [], { stdio: ['pipe', 'pipe', 'ignore'], env, detached: true })
     child = app
     app.stdin.on('error', () => { if (child === app) app.kill() })
     app.once('error', e => ctx.logger.warn('Deepfall 面板未启动：%s', e.message))

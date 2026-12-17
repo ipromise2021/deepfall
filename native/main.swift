@@ -6,8 +6,8 @@ import Vision
 
 // A nonactivating panel borrows keyboard focus only for explicit text entry.
 final class Panel: NSPanel {
-    var editing = false
-    override var canBecomeKey: Bool { editing }
+    var editing = false, recording = false
+    override var canBecomeKey: Bool { editing || recording }
     override var canBecomeMain: Bool { false }
 }
 
@@ -61,6 +61,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var front: NSRunningApplication?
     var hotkey: EventHotKeyRef?
     var handler: EventHandlerRef?
+    var combo: (key: UInt32, mods: UInt32)?
+    var recorder: Any?, recordFrom: NSRunningApplication?
+    var notice = "", hint: Timer?
+    // The wake shortcut presets; the first that registers is the default.
+    let presets: [(key: UInt32, mods: UInt32, label: String)] = [
+        (UInt32(kVK_Space), UInt32(optionKey), "⌥ 空格"), (UInt32(kVK_Space), UInt32(optionKey | controlKey), "⌃⌥ 空格"),
+        (UInt32(kVK_Space), UInt32(cmdKey | shiftKey), "⌘⇧ 空格"), (UInt32(kVK_Space), UInt32(controlKey | cmdKey), "⌃⌘ 空格"),
+        (UInt32(kVK_ANSI_D), UInt32(optionKey), "⌥ D")]
 
     func emit(_ action: String, text: String? = nil, id: String? = nil) {
         var message = ["action": action]
@@ -165,6 +173,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         tray.button?.action = #selector(menu(_:))
         registerShortcut()
         tray.button?.toolTip = "Deepfall  " + shortcut
+        // A second open of Deepfall.app, from Finder or Spotlight, asks this panel for the input box.
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.deepfall.show"), object: nil, queue: .main) { [weak self] _ in self?.edit() }
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            if self?.recorder != nil { self?.endRecording(nil) }
+        }
         render()
         emit("ready")
         // Load both text models of `scan` off the main thread; a first load can take seconds.
@@ -272,13 +285,120 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             return noErr
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return }
-        for (flags, label) in [(optionKey, "⌥ 空格"), (optionKey | controlKey, "⌃⌥ 空格")] {
-            if RegisterEventHotKey(UInt32(kVK_Space), UInt32(flags), EventHotKeyID(signature: 0x44464C4C, id: 1),
-                                   GetApplicationEventTarget(), 0, &hotkey) == noErr {
-                shortcut = label
-                break
-            }
+        // The user's own choice first; without one, ⌥ 空格 then ⌃⌥ 空格.
+        let saved = UserDefaults.standard
+        if let key = saved.object(forKey: "hotkey.keyCode") as? Int, let mods = saved.object(forKey: "hotkey.modifiers") as? Int,
+           bind(UInt32(key), UInt32(mods), saved.string(forKey: "hotkey.label") ?? "") { return }
+        for preset in presets.prefix(2) where bind(preset.key, preset.mods, preset.label) { break }
+    }
+
+    // Register the new combination before letting go of the old one, so a
+    // combination another app holds leaves the current shortcut in place.
+    func bind(_ key: UInt32, _ mods: UInt32, _ label: String) -> Bool {
+        if let combo, combo.key == key, combo.mods == mods { return true }
+        var ref: EventHotKeyRef?
+        guard RegisterEventHotKey(key, mods, EventHotKeyID(signature: 0x44464C4C, id: 1),
+                                  GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { return false }
+        if let hotkey { UnregisterEventHotKey(hotkey) }
+        hotkey = ref
+        combo = (key, mods)
+        shortcut = label
+        tray.button?.toolTip = "Deepfall  " + shortcut
+        return true
+    }
+
+    func useHotkey(_ key: UInt32, _ mods: UInt32, _ label: String, save: Bool) {
+        guard handler != nil else { return }
+        if bind(key, mods, label) {
+            let saved = UserDefaults.standard
+            if save {
+                saved.set(Int(key), forKey: "hotkey.keyCode")
+                saved.set(Int(mods), forKey: "hotkey.modifiers")
+                saved.set(label, forKey: "hotkey.label")
+            } else { for k in ["hotkey.keyCode", "hotkey.modifiers", "hotkey.label"] { saved.removeObject(forKey: k) } }
+            say("唤醒快捷键已改为 " + shortcut)
+        } else { say("这个组合已被其他应用占用，已保留原快捷键") }
+    }
+
+    // A short line in the bar in place of the status; 0 seconds keeps it until cleared.
+    func say(_ text: String, seconds: Double = 3) {
+        hint?.invalidate()
+        notice = text
+        hidden = false
+        if seconds > 0 {
+            hint = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.notice = ""; self?.render() }
         }
+        render()
+    }
+
+    func hotkeyMenu() -> NSMenuItem {
+        let root = NSMenuItem(title: "唤醒快捷键", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        var known = false
+        for (i, preset) in presets.enumerated() {
+            let row = sub.addItem(withTitle: preset.label + (i == 0 ? "（默认）" : ""), action: #selector(pickHotkey(_:)), keyEquivalent: "")
+            row.target = self
+            row.representedObject = i
+            if let combo, combo.key == preset.key, combo.mods == preset.mods { row.state = .on; known = true }
+        }
+        if !known, combo != nil {
+            let row = sub.addItem(withTitle: shortcut, action: nil, keyEquivalent: "")
+            row.state = .on
+            row.isEnabled = false
+        }
+        sub.addItem(.separator())
+        for (title, action) in [("录制新快捷键…", #selector(recordHotkey)), ("恢复默认（⌥ 空格）", #selector(resetHotkey))] {
+            sub.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        root.submenu = sub
+        root.isEnabled = handler != nil
+        return root
+    }
+    @objc func pickHotkey(_ sender: NSMenuItem) {
+        guard let i = sender.representedObject as? Int else { return }
+        useHotkey(presets[i].key, presets[i].mods, presets[i].label, save: true)
+    }
+    @objc func resetHotkey() { useHotkey(presets[0].key, presets[0].mods, presets[0].label, save: false) }
+
+    // The next key press with at least one of ⌘ ⌃ ⌥ becomes the shortcut; Esc cancels.
+    @objc func recordHotkey() {
+        guard recorder == nil, handler != nil else { return }
+        if panel.editing { finishEditing() }
+        recordFrom = NSWorkspace.shared.frontmostApplication
+        say("请按下新的快捷键（需含 ⌘ ⌃ ⌥ 之一，Esc 取消）", seconds: 0)
+        panel.recording = true
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self else { return e }
+            if Int(e.keyCode) == kVK_Escape { self.endRecording(nil); return nil }
+            let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard !flags.isDisjoint(with: [.command, .control, .option]) else { NSSound.beep(); return nil }
+            var mods = 0, marks = ""
+            for (flag, carbon, mark) in [(NSEvent.ModifierFlags.control, controlKey, "⌃"), (.option, optionKey, "⌥"),
+                                         (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘")] where flags.contains(flag) {
+                mods |= carbon
+                marks += mark
+            }
+            let typed = (e.charactersIgnoringModifiers ?? "").uppercased()
+            let key = Int(e.keyCode) == kVK_Space ? "空格"
+                : !typed.isEmpty && typed.unicodeScalars.allSatisfy({ $0.value > 32 && !(0xF700...0xF8FF).contains($0.value) }) ? typed
+                : "键 \(e.keyCode)"
+            self.endRecording((UInt32(e.keyCode), UInt32(mods), marks + " " + key))
+            return nil
+        }
+    }
+    func endRecording(_ picked: (key: UInt32, mods: UInt32, label: String)?) {
+        guard let recorder else { return }
+        NSEvent.removeMonitor(recorder)
+        self.recorder = nil
+        panel.recording = false
+        if NSApp.isActive, let recordFrom, recordFrom.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            recordFrom.activate(options: [])
+        }
+        recordFrom = nil
+        if let picked { useHotkey(picked.key, picked.mods, picked.label, save: true) }
+        else { say("已取消，快捷键仍是 " + shortcut) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -289,7 +409,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     func applicationDidChangeScreenParameters(_ notification: Notification) { render() }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        edit()
+        return false
+    }
+
     @objc func edit() {
+        guard recorder == nil else { return }
         hidden = false
         if !panel.editing {
             if phase == "active" { emit("pause") }
@@ -348,6 +474,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             return row
         }
         _ = item("输入指令   " + shortcut, "edit")
+        menu.addItem(hotkeyMenu())
         if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
         if phase == "paused" { _ = item("继续会话", "resume") }
         if phase == "active" { _ = item("停止当前任务", "stop") }
@@ -496,7 +623,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let running = phase == "active" || phase == "stopping" || phase == "blocked"
         let showText = showReply
         let text = reply
-        let width: CGFloat = editing || showText ? 486 : (running ? 352 : 274)
+        let width: CGFloat = editing || showText || !notice.isEmpty ? 486 : (running ? 352 : 274)
         let maxHeight: CGFloat = 154
         let textWidth = width - 40
         let changed = showText && caption.string != text
@@ -519,7 +646,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         glass.layer?.cornerRadius = height > 44 ? 19 : 22
         let status = ["ready": shortcut.isEmpty ? "输入指令" : shortcut, "active": "执行中", "stopping": "正在停止",
                       "blocked": "请检查", "paused": "已暂停", "off": shortcut.isEmpty ? "输入指令" : shortcut]
-        let label = editing ? "输入指令" : finished ? "已完成" : (status[phase] ?? "已就绪")
+        let label = !notice.isEmpty ? notice : editing ? "输入指令" : finished ? "已完成" : (status[phase] ?? "已就绪")
         let tint: NSColor = phase == "blocked" ? .systemOrange : blue
         let symbol = finished ? "checkmark.circle.fill" : (["active": "waveform", "paused": "pause.circle.fill",
             "stopping": "hourglass", "blocked": "exclamationmark.circle.fill"][phase] ?? "water.waves")
@@ -793,6 +920,35 @@ func scan(_ path: String) -> String? {
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {
     guard let text = scan(CommandLine.arguments[2]) else { exit(2) }
     print(text)
+    exit(0)
+}
+
+// Started by the host, the panel's standard input is its pipe (a socket pair
+// from Node, or a FIFO). Opened as Deepfall.app from Finder or Spotlight, it
+// only wakes the running panel, or starts the host's login item, and leaves.
+var standardInput = stat()
+if fstat(0, &standardInput) != 0 || ![S_IFIFO, S_IFSOCK].contains(standardInput.st_mode & S_IFMT) {
+    let me = ProcessInfo.processInfo.processIdentifier
+    if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) {
+        DistributedNotificationCenter.default().postNotificationName(.init("app.deepfall.show"), object: nil, userInfo: nil, deliverImmediately: true)
+        exit(0)
+    }
+    let job = Process()
+    job.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    job.arguments = ["kickstart", "gui/\(getuid())/app.deepfall.host"]
+    job.standardOutput = FileHandle.nullDevice
+    job.standardError = FileHandle.nullDevice
+    var started = false
+    if (try? job.run()) != nil { job.waitUntilExit(); started = job.terminationStatus == 0 }
+    if !started {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Deepfall 还没有安装好"
+        alert.informativeText = "没有找到 Deepfall 的后台服务。请先运行一键安装脚本，或在终端执行 deepfall install。"
+        alert.runModal()
+        exit(1)
+    }
     exit(0)
 }
 
