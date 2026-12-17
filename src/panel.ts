@@ -63,6 +63,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       if (app !== child) return
       child = undefined
       void ended().catch(() => ctx.logger.warn('悬浮窗关闭后无法确认已停稳。'))
+      // The panel is this headless host's only surface: without it, exit cleanly.
+      process.kill(process.pid, 'SIGTERM')
     })
     return app
   }
@@ -95,15 +97,12 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       send({ type: 'scan', id, path })
     })
   }
-  ctx.inject(['webServer'], scope => {
-    if (process.platform !== 'darwin') return
-    start()
-    scope.effect(() => () => {
-      const app = child
-      send({ type: 'quit' })
-      child = undefined
-      app?.stdin.end()
-    }, 'deepfall: stop floating panel')
-  })
-  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, show: () => { if (!child) start(); send({type:'show'}) } }
+  if (process.platform === 'darwin') start()
+  ctx.effect(() => () => {
+    const app = child
+    send({ type: 'quit' })
+    child = undefined
+    app?.stdin.end()
+  }, 'deepfall: stop floating panel')
+  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan }
 }

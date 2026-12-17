@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Optional: start Deepfall at login. Replace both /PATH/TO values with absolute
+     paths (launchd expands neither ~ nor $HOME), then
+       cp app.deepfall.host.plist ~/Library/LaunchAgents/
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/app.deepfall.host.plist
+     Remove with: launchctl bootout gui/$(id -u)/app.deepfall.host
+     Runs once per login; a crashed host is not restarted. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>app.deepfall.host</string>
+<key>ProgramArguments</key><array>
+  <string>/PATH/TO/dsh-flash-control/bin/deepfall</string>
+  <string>start</string>
+</array>
+<key>EnvironmentVariables</key><dict>
+  <!-- The directory holding node. DEEPFALL_HOME, DEEPFALL_HOST, DAILY_DSH_HOME
+       and DEEPFALL_KEYCHAIN_SERVICE go here too when they differ from the defaults. -->
+  <key>DEEPFALL_NODE_DIR</key><string>/PATH/TO/node/bin</string>
+</dict>
+<key>RunAtLoad</key><true/>
+<!-- start returns at once; keep the host it leaves in the background. -->
+<key>AbandonProcessGroup</key><true/>
+</dict></plist>

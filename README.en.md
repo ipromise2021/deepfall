@@ -19,7 +19,7 @@
   <sub>Actual panel screenshots, illustrative timing　·　<a href="assets/ready.png">Ready</a> → <a href="assets/prompt.png">Ask</a> → <a href="assets/approval.png">Allow</a> → <a href="assets/answer.png">Result</a></sub>
 </p>
 
-Deepfall is an independent community plugin for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). Run DSH Web locally, then use the native macOS panel to give instructions and read replies without switching back to a chat tab. This is an **experimental release**. The panel labels and local command shortcuts are currently in Chinese.
+Deepfall is an independent community plugin for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). Use the native macOS panel to give instructions and read replies without switching to a chat tab. From the 0.11.0 source build on, Deepfall runs in its own background DSH process and no longer needs an open DSH Web page. The 0.8.4 download is still a plugin inside DSH Web. This is an **experimental release**. The panel labels and local command shortcuts are currently in Chinese.
 
 ## Try it
 
@@ -35,9 +35,9 @@ The first example asks Calculator to multiply 38 by 12 and read the display. It 
 
 ## Install
 
-Use macOS 15.4 or later, [Node.js](https://nodejs.org/) 24.22.3 through 24.x or 26.13.1 and above, pnpm, and DSH Web. The panel includes both Apple Silicon and Intel binaries. Desktop operation has been tested on Apple Silicon only.
+Use macOS 15.4 or later, [Node.js](https://nodejs.org/) 24.22.3 through 24.x or 26.13.1 and above, and pnpm. The 0.8.4 download also needs DSH Web. The panel includes both Apple Silicon and Intel binaries. Desktop operation has been tested on Apple Silicon only.
 
-The steps below install the **0.8.4 download**, which requires DSH `0.3.0-rc.2`. The **0.10.0 source build** requires DSH `0.3.0-rc.3`. If you already have a newer DSH, skip to the source build instructions below to keep your global installation unchanged.
+The four steps below install the **0.8.4 download**, which requires DSH `0.3.0-rc.2`. The **0.11.0 source build** runs as its own process with its own DSH `0.3.0-rc.3` and leaves your global DSH untouched. See [Source build 0.11.0](#source-build-0110-standalone-process) below.
 
 **1. Set up DSH**　Skip this step if you already have the matching CLI and pnpm.
 
@@ -64,25 +64,11 @@ mkdir -p "$dir" && (
 **4. Open the panel**　Keep DSH Web running. Press <kbd>⌥</kbd> + <kbd>Space</kbd> or click Deepfall at the top of the screen. Return sends, Shift + Return inserts a line break. If the shortcut is taken, try Control + Option + Space or **唤出 Deepfall** in settings.
 
 <details>
-<summary><strong>Troubleshooting, source builds and removal</strong></summary>
+<summary><strong>Troubleshooting and removal for the 0.8.4 download</strong></summary>
 
 - **Missing panel**　Run `dsh plugin --profile web list --depth 0` and look for `dsh-flash-control`. Confirm DSH Web is running on your Mac.
 - **Model configuration**　Use the official endpoint. Leave session titles and summaries on the current model. Third-party gateways are unsupported.
 - **Permissions**　Restart the component macOS names if prompted, then recheck permissions. The panel is ad hoc signed and has not been notarized by Apple. If macOS blocks the prebuilt panel, you can build from source.
-
-**Build 0.10.0 from source**　You need pnpm and an Xcode toolchain with a macOS 15.4 or newer SDK. Quit DSH Web, then run these commands from the source directory. `npm ci` installs the matching DSH locally. Keep the resulting archive in place.
-
-```sh
-npm ci &&
-npm run build &&
-npm pack &&
-./node_modules/.bin/dsh plugin --profile web add "$PWD/dsh-flash-control-0.10.0.tgz" &&
-./node_modules/.bin/dsh web
-```
-
-For later launches, run `./node_modules/.bin/dsh web` from the source directory. Use `./node_modules/.bin/dsh` in place of `dsh` for troubleshooting and removal too.
-
-The source build no longer shows the first-use notice or per-app access prompts. macOS still asks you to grant its own system permissions.
 
 To uninstall, end the panel session, quit DSH Web and run this command.
 
@@ -92,10 +78,36 @@ dsh plugin --profile web remove dsh-flash-control
 
 </details>
 
+### Source build 0.11.0 (standalone process)
+
+Deepfall runs in its own background DSH process with its own data directory, separate from your everyday DSH. You need pnpm and an Xcode toolchain with a macOS 15.4 or newer SDK. Run these commands from the source directory and keep the resulting archive in place.
+
+```sh
+app="$HOME/Library/Application Support/Deepfall"
+npm ci &&
+npm run build &&
+npm pack &&
+npm install --prefix "$app/host" @deepseek-ai/dsh@0.3.0-rc.3 &&
+DSH_HOME="$app/home" "$app/host/node_modules/.bin/dsh" plugin --profile deepfall add "$PWD/dsh-flash-control-0.11.0.tgz" &&
+bin/deepfall start
+```
+
+- **Start and stop**　`bin/deepfall start` starts it, `bin/deepfall stop` stops it and `bin/deepfall status` shows whether it is running. Then press <kbd>⌥</kbd> + <kbd>Space</kbd> to open the panel. **退出 Deepfall** in the panel menu also stops the background process.
+- **Model account**　By default Deepfall reuses the sign-in or key your everyday DSH has saved (`~/.dsh`), so sign in to an official DeepSeek account or enter an API key there first. You can also keep the key in the keychain and name the keychain item in `DEEPFALL_KEYCHAIN_SERVICE` before starting.
+- **System permissions**　Choose **检查系统授权** in the panel menu and grant Accessibility and Screen Recording in System Settings when asked. The source build no longer shows the first-use notice or per-app access prompts.
+- **Other paths**　`DEEPFALL_HOME`, `DEEPFALL_HOST`, `DAILY_DSH_HOME` and `DEEPFALL_NODE_DIR` override the data directory, the host directory, the everyday DSH directory and the directory that holds node.
+- **Start at login (optional)**　Follow the notes at the top of [`packaging/app.deepfall.host.plist`](packaging/app.deepfall.host.plist): fill in its two paths and place it in `~/Library/LaunchAgents`. It starts once per login and is not restarted after a crash.
+
+> While Deepfall is working, do not run computer-use tasks in your everyday DSH at the same time. Both share one keyboard and mouse and would interfere with each other.
+
+**Migrating from the old web plugin**　End the panel session, quit DSH Web and run `dsh plugin --profile web remove dsh-flash-control` to remove the old plugin, then follow the steps above. The plugin settings page is gone. Permission checks and the block list live in the panel menu. The block list is not carried over, so add your apps again.
+
+**Uninstall**　Run `bin/deepfall stop`. If you set up start at login, also run `launchctl bootout gui/$(id -u)/app.deepfall.host` and delete `~/Library/LaunchAgents/app.deepfall.host.plist`. Finally delete `~/Library/Application Support/Deepfall`.
+
 ## Permissions and data
 
 - The source build has a single consent mode. Once macOS grants Accessibility and Screen Recording, Deepfall may read and control any app and use system input without asking app by app. The 0.8.4 download still asks for each app.
-- To keep Deepfall away from an app, add it to the **block list** (禁止名单). In the panel's settings menu, pick a running app or choose one from the Applications folder. In the plugin settings page, pick or type an app name or bundle ID and click **添加**. The list starts empty, is saved in your local profile and survives restarts. Changes apply immediately, including to apps the current session already uses. Deepfall never operates its own panel.
+- To keep Deepfall away from an app, add it to the **block list** (禁止名单). In the panel's settings menu, pick a running app or choose one from the Applications folder. The 0.8.4 download can also add apps in the plugin settings page. The list starts empty, is saved in your local profile and survives restarts. Changes apply immediately, including to apps the current session already uses. Deepfall never operates its own panel.
 - The panel runs its own private session. It assembles only the official DSH parts needed for computer use, without the prompts, presets, rules files or skill folders of regular DSH chats, and does not read the AGENTS.md of your projects.
 - DSH handles model requests. Instructions, text from app controls and screenshots of target windows may be sent to DeepSeek. Keep passwords and verification codes out of the panel. For consequential actions, ask Deepfall to stop before saving, sending or deleting.
 

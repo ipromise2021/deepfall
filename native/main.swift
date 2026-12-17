@@ -296,14 +296,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             if phase == "active" { emit("pause") }
             previous = NSWorkspace.shared.frontmostApplication
             panel.editing = true
+            // Lets the plugin warm its session while the user types.
+            emit("shown")
         }
         render()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(input)
     }
 
-    func finishEditing() {
+    func finishEditing(submitted: Bool = false) {
         guard panel.editing else { return }
+        if !submitted { emit("hidden") }
         panel.makeFirstResponder(nil)
         panel.editing = false
         panel.orderOut(nil)
@@ -319,7 +322,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         input.string = ""
         input.undoManager?.removeAllActions()
         showReply = false
-        finishEditing()
+        finishEditing(submitted: true)
         render()
         context()
         emit("submit", text: text)
@@ -351,9 +354,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if phase == "active" { _ = item("停止当前任务", "stop") }
         menu.addItem(.separator())
         menu.addItem(blockMenu())
+        _ = item("检查系统授权", "permissions")
         _ = item("隐藏悬浮窗", "hide")
         menu.addItem(.separator())
         _ = item("结束对话", "disable")
+        _ = item("退出 Deepfall", "quit")
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 5 : -5), in: sender)
     }
 
@@ -421,6 +426,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "reply": hidden = false; showReply = true; render()
         case "hide": finishEditing(); hidden = true; render()
         case "disable": finishEditing(); input.string = ""; showReply = false; render(); emit(action)
+        // The host sees its pipe close and exits with the panel.
+        case "quit": NSApp.terminate(nil)
         default: emit(action)
         }
     }
@@ -433,7 +440,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "status":
             phase = data["phase"] as? String ?? phase
             detail = data["detail"] as? String ?? ""
-        case "show": edit(); return
         case "reply", "error":
             timer?.invalidate()
             error = type == "error"

@@ -1,0 +1,34 @@
+#!/bin/sh
+# Deepfall's own headless DSH host: start | stop | status.
+# Every path can be overridden from the environment.
+home="${DEEPFALL_HOME:-$HOME/Library/Application Support/Deepfall/home}"
+host="${DEEPFALL_HOST:-$HOME/Library/Application Support/Deepfall/host}"
+daily="${DAILY_DSH_HOME:-$HOME/.dsh}"
+node="${DEEPFALL_NODE_DIR:-$(dirname "$(command -v node)")}"
+bin="$host/node_modules/@deepseek-ai/dsh/lib/bin.js"
+pids() { pgrep -f "$bin --profile deepfall"; }
+
+case "$1" in
+start)
+  # Clean environment first: no Node runs before this line. The model key is
+  # read from the keychain after the wipe and never appears in an argument.
+  exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TMPDIR="$TMPDIR" LANG=zh_CN.UTF-8 \
+    PATH="$node:/usr/bin:/bin:/usr/sbin:/sbin" \
+    DSH_HOME="$home" DSH_AGENTS_HOME="$home/agents" DEEPFALL_CREDENTIALS_PATH="$daily/.credentials.yaml" \
+    /bin/sh -c 'pgrep -qf "$2 --profile deepfall" && { echo "Deepfall 已在运行。"; exit 0; }
+      mkdir -p "$DSH_AGENTS_HOME" || exit 1
+      [ -n "$1" ] && { DEEPSEEK_API_KEY="$(security find-generic-password -s "$1" -w)" && export DEEPSEEK_API_KEY || exit 1; }
+      nohup node "$2" --profile deepfall >>"$DSH_HOME/deepfall.log" 2>&1 &
+      echo "Deepfall 已启动，按 ⌥ 空格呼出小窗。"' sh "$DEEPFALL_KEYCHAIN_SERVICE" "$bin"
+  ;;
+stop)
+  p=$(pids) || { echo "Deepfall 没有在运行。"; exit 0; }
+  kill $p && echo "已通知 Deepfall 退出。"
+  ;;
+status)
+  p=$(pids) && echo "宿主：运行中（进程 $(echo $p)）" || echo "宿主：未运行"
+  pgrep -qf 'Deepfall/Contents/MacOS/Deepfall' && echo "小窗：运行中" || echo "小窗：未运行"
+  pgrep -qx dsh-cua-native && echo "电脑操作辅助进程：运行中" || echo "电脑操作辅助进程：未运行"
+  ;;
+*) echo "用法：deepfall start | stop | status" >&2; exit 2 ;;
+esac

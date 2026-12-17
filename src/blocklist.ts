@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-app-boot'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
@@ -27,10 +25,9 @@ export function installBlocklist(ctx: Context, catalog: () => readonly Known[], 
   let domain: { global: { get(): { apps: Blocked[] }, set(v: { apps: Blocked[] }): Promise<void> }, close(): Promise<void> } | undefined
   let queue: Promise<unknown> = Promise.resolve()
   const loaded = (async () => {
-    const storage = ctx.get('storageDomain'), dir = ctx.get('profileContext')?.dir
-    if (!storage || !dir) return ctx.logger.warn('Deepfall 禁止名单无法持久保存，本次仅在内存中生效。')
-    const name = 'deepfall_blocklist_' + createHash('sha256').update(await realpath(dir)).digest('hex').slice(0, 32)
-    const opened = await storage.open(defineDomain({ name, version: 1, tables: {}, global: {
+    const storage = ctx.get('storageDomain')
+    if (!storage) return ctx.logger.warn('Deepfall 禁止名单无法持久保存，本次仅在内存中生效。')
+    const opened = await storage.open(defineDomain({ name: 'deepfall_blocklist', version: 1, tables: {}, global: {
       // DSH validates with parse/safeParse only; the mini build keeps the bundle small.
       schema: z.object({ apps: z.array(entry) }) as unknown as ZodType<{ apps: Blocked[] }>, initial: { apps: [] } } }))
     domain = opened as unknown as typeof domain

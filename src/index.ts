@@ -2,9 +2,6 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import type {} from '@deepseek-ai/dsh-host-webserver'
-import type {} from '@deepseek-ai/dsh-client-connection'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-session-log-deepseek'
 import type {} from '@deepseek-ai/dsh-cua'
@@ -28,7 +25,7 @@ export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
 
 // Freefall 736c837, src/freefall/audio/utterance.py. Only the explicit control input is eligible.
 const stopPhrase = /^(停|停止|停下|别动|取消)(?:\s+\1){0,2}$/u
-const actions = ['submit', 'status', 'start', 'stop', 'pause', 'redirect', 'takeover', 'resume', 'disable', 'permissions'] as const
+const actions = ['submit', 'status', 'start', 'stop', 'pause', 'redirect', 'takeover', 'resume', 'disable'] as const
 type Action = typeof actions[number]
 type Input = { sessionId: SessionId; action: Action; text?: string }
 
@@ -178,8 +175,6 @@ export function apply(ctx: Context) {
     if (action === 'start') {
       if (enabled(agent) || starting.has(agent)) throw Error('本会话已开启或正在开启。')
       if (ctx.agents.turnBoundaryOf(agent.session).lastTurn !== 0) throw Error('请新建一个空白的标准会话。')
-      const preset = agent.ctx.get('agentPresets')?.composedPreset(agent.ctx)
-      if (preset && preset !== 'standard') throw Error('请在标准会话中开启 Flash 电脑操作。')
       const cua = ctx.get('cuaAccess')
       if (!cua || !ctx.get('cuaPrograms')) throw Error('请先在 DSH 内置插件中开启「自动电脑操作」。')
       starting.add(agent)
@@ -196,11 +191,6 @@ export function apply(ctx: Context) {
         try { await controller.command(agent, 'start') }
         catch (error) { if (original) agent.model.select(original); throw error }
       } finally { starting.delete(agent) }
-    } else if (action === 'permissions') {
-      if (!enabled(agent) || agent.status !== 'idle') throw Error('请在任务停稳后检查授权。')
-      const state = await setup('next', signal)
-      if (!state.enabled) throw Error('请先在 DSH 内置插件中开启「自动电脑操作」。')
-      updatePermissions(agent, state)
     } else if (action !== 'status') {
       starting.delete(agent)
       if (action === 'resume' || action === 'redirect' || action === 'submit') {
@@ -253,6 +243,12 @@ export function apply(ctx: Context) {
     await handle.close()
   }
   const onPanel = async ({ action, text }: { action: string, text?: string }) => {
+    // The input box opened: open and warm the private session while the user
+    // types, with no model request; a submit then awaits the same opening.
+    if (action === 'shown') {
+      if (!session && !opening) void activeAgent().then(() => expLog('prewarm', { ok: true }), () => expLog('prewarm', { ok: false }))
+      return
+    }
     if (action === 'ready') {
       const agent = session?.agent
       panel.send({type:'status', ...(agent ? controller.status(agent) : {phase:'off', detail:'随时开始'})})
@@ -267,6 +263,13 @@ export function apply(ctx: Context) {
       return
     }
     if (action === 'disable') { await end(); panel.send({type:'reply',text:''}); return }
+    if (action === 'permissions') {
+      const state = await setup('next', new AbortController().signal)
+      if (state.enabled && session) updatePermissions(session.agent, state)
+      const lacking = !state.enabled ? '电脑操作组件' : !state.accessibility ? '辅助功能' : !state.screenRecording ? '屏幕录制' : ''
+      panel.send(lacking ? { type:'error', text:'请在系统设置里开启「' + lacking + '」后再试。' } : { type:'reply', text:'系统授权已全部开启。' })
+      return
+    }
     if (!['submit','pause','stop','resume','takeover'].includes(action)) return
     const stop = ['stop','pause','takeover'].includes(action) ||
       (action === 'submit' && stopPhrase.test((text ?? '').normalize('NFKC').trim().replace(/[。！!.?？]+$/u,'')))
@@ -285,33 +288,4 @@ export function apply(ctx: Context) {
   installExpLog(ctx, text => void onPanel({ action: 'submit', text }).catch(() => expLog('submit-error')))
   ctx.effect(() => end, 'deepfall: dispose private session')
 
-  ctx.inject(['connection','webServer'], scope => {
-    scope.connection.rpc.handle('/flash-control', async (method, payload, signal, peer) => {
-      try {
-        if (peer.principal.kind !== 'owner') throw Error('仅当前用户能控制此会话。')
-        signal.throwIfAborted()
-        if (method === 'show') { panel.show(); return {ok:true,value:{}} }
-        if (method === 'setup') {
-          const input = payload as { permission?: unknown; sessionId?: SessionId }
-          const state = await setup(input?.permission, signal)
-          const agent = session?.agent
-          if (!agent || !enabled(agent)) return { ok: true, value: state }
-          if (state.enabled) updatePermissions(agent, state)
-          return { ok: true, value: { ...state, phase: controller.status(agent).phase } }
-        }
-        if (method === 'blocklist') {
-          const input = payload as { add?: unknown, id?: unknown, remove?: unknown }
-          await blocklist.ready
-          if (typeof input?.add === 'string') await blocklist.add(input.add, typeof input.id === 'string' ? input.id : undefined)
-          if (typeof input?.remove === 'string') await blocklist.remove(input.remove)
-          return { ok: true, value: { apps: blocklist.list(), catalog: panel.apps().map(({ id, name }) => ({ id, name })) } }
-        }
-        if (method !== 'command') throw Error('无法识别的电脑操作指令。')
-        throw Error('请从 Deepfall 悬浮窗发送操作要求。')
-      } catch (err) {
-        if (signal.aborted) throw err
-        return {ok:false, error:{code:'flash-control/error', message:err instanceof Error ? err.message : '电脑操作未能执行。', details:{}}}
-      }
-    })
-  })
 }

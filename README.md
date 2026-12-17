@@ -19,7 +19,7 @@
   <sub>真实窗口截图轮播，非实时录像　·　<a href="assets/ready.png">待机</a> → <a href="assets/prompt.png">输入</a> → <a href="assets/approval.png">授权</a> → <a href="assets/answer.png">回复</a></sub>
 </p>
 
-Deepfall 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的独立社区插件。DSH Web 在本机运行，日常操作从 macOS 原生悬浮窗发起，结果也显示在这里。当前是 **实验版**，界面和本机快捷指令以中文为主。
+Deepfall 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的独立社区插件。日常操作从 macOS 原生悬浮窗发起，结果也显示在这里。源码版 0.11.0 起 Deepfall 跑在自己的后台 DSH 进程里，不再依赖打开着的 DSH Web 网页；下载版 0.8.4 仍是 DSH Web 里的插件。当前是 **实验版**，界面和本机快捷指令以中文为主。
 
 ## 先试这三句话
 
@@ -35,9 +35,9 @@ Deepfall 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek
 
 ## 安装
 
-需要 macOS 15.4 或更新版本、[Node.js](https://nodejs.org/)（24.22.3 至 24.x 或 26.13.1 及以上）、pnpm 和 DSH Web。安装包包含 Apple Silicon 和 Intel 两种架构，实机操作仅在 Apple Silicon 上验证过。
+需要 macOS 15.4 或更新版本、[Node.js](https://nodejs.org/)（24.22.3 至 24.x 或 26.13.1 及以上）和 pnpm；下载版 0.8.4 还需要 DSH Web。安装包包含 Apple Silicon 和 Intel 两种架构，实机操作仅在 Apple Silicon 上验证过。
 
-以下步骤适用于**下载版 0.8.4**，需要 DSH `0.3.0-rc.2`。**当前源码 0.10.0** 需要 DSH `0.3.0-rc.3`。已有新版 DSH 的用户可直接按下方「从源码构建」操作，无需降级全局版本。
+以下四步适用于**下载版 0.8.4**，需要 DSH `0.3.0-rc.2`。**当前源码 0.11.0** 是独立进程形态，自带 DSH `0.3.0-rc.3`，不动你全局安装的 DSH，见下方「[源码版 0.11.0](#源码版-0110独立进程)」。
 
 **1. 准备 DSH**　已有匹配版本和 pnpm 的用户直接跳到第二步。首次安装可运行以下命令。
 
@@ -64,25 +64,11 @@ mkdir -p "$dir" && (
 **4. 唤出小窗**　保持 DSH Web 运行，按 <kbd>⌥</kbd> + <kbd>空格</kbd>，或点屏幕顶部的 Deepfall。回车发送，⇧ 回车换行。如果快捷键已被占用，试试 ⌃ ⌥ 空格，或在插件设置里点「唤出 Deepfall」。
 
 <details>
-<summary><strong>排查启动问题、从源码构建和卸载</strong></summary>
+<summary><strong>下载版 0.8.4 的启动排查和卸载</strong></summary>
 
 - **没有看到小窗**　确认安装到了 Web 配置。运行 `dsh plugin --profile web list --depth 0`，查找 `dsh-flash-control`。再检查 DSH Web 是否正在本机运行。
 - **模型配置不匹配**　使用官方服务地址，让会话标题和摘要跟随当前模型。第三方模型网关目前不支持。
 - **权限仍未生效**　按 macOS 的提示重启对应组件，再重新检查权限。预编译的悬浮窗只做了本地签名，未通过 Apple 公证。若系统阻止运行，可以在本机从源码构建。
-
-**从源码构建 0.10.0**　准备好 pnpm 和支持 macOS 15.4 的 Xcode 工具链，退出 DSH Web，在源码目录执行以下命令。`npm ci` 会在项目内安装匹配的 DSH。请保留生成的安装包。
-
-```sh
-npm ci &&
-npm run build &&
-npm pack &&
-./node_modules/.bin/dsh plugin --profile web add "$PWD/dsh-flash-control-0.10.0.tgz" &&
-./node_modules/.bin/dsh web
-```
-
-以后在源码目录用 `./node_modules/.bin/dsh web` 启动。排查和卸载时也将命令中的 `dsh` 换成 `./node_modules/.bin/dsh`。
-
-源码版不再弹出首次使用说明和应用授权，macOS 自身的系统权限仍需你在系统设置中允许。
 
 卸载前先结束悬浮窗对话并退出 DSH Web，再执行以下命令。
 
@@ -92,10 +78,36 @@ dsh plugin --profile web remove dsh-flash-control
 
 </details>
 
+### 源码版 0.11.0（独立进程）
+
+Deepfall 跑在自己的后台 DSH 进程里，有自己的数据目录，和你日常用的 DSH 互不影响。准备好 pnpm 和支持 macOS 15.4 的 Xcode 工具链，在源码目录执行以下命令。请保留生成的安装包。
+
+```sh
+app="$HOME/Library/Application Support/Deepfall"
+npm ci &&
+npm run build &&
+npm pack &&
+npm install --prefix "$app/host" @deepseek-ai/dsh@0.3.0-rc.3 &&
+DSH_HOME="$app/home" "$app/host/node_modules/.bin/dsh" plugin --profile deepfall add "$PWD/dsh-flash-control-0.11.0.tgz" &&
+bin/deepfall start
+```
+
+- **启动和停止**　`bin/deepfall start` 启动，`bin/deepfall stop` 停止，`bin/deepfall status` 查看是否在运行。启动后按 <kbd>⌥</kbd> + <kbd>空格</kbd> 呼出小窗；在小窗菜单里点「退出 Deepfall」也会一并停掉后台进程。
+- **模型账号**　默认沿用日常 DSH 已保存的登录或密钥（`~/.dsh`），所以请先在日常 DSH 里登录过官方 DeepSeek 账号或填过 API 密钥。也可以把密钥存进钥匙串，启动前用环境变量 `DEEPFALL_KEYCHAIN_SERVICE` 指明钥匙串条目名称。
+- **系统权限**　在小窗菜单里点「检查系统授权」，按提示在系统设置中允许辅助功能和屏幕录制。源码版不再弹出首次使用说明和逐个应用授权。
+- **换路径**　`DEEPFALL_HOME`、`DEEPFALL_HOST`、`DAILY_DSH_HOME`、`DEEPFALL_NODE_DIR` 可分别覆盖数据目录、宿主目录、日常 DSH 目录和 node 所在目录。
+- **开机自启（可选）**　按 [`packaging/app.deepfall.host.plist`](packaging/app.deepfall.host.plist) 开头的说明，填好两处路径后放进 `~/Library/LaunchAgents`。它每次登录启动一次，崩溃后不会自动重启。
+
+> Deepfall 干活时请不要同时在日常 DSH 里执行电脑操作，避免共用键鼠互相干扰。
+
+**从旧网页插件迁移**　先结束悬浮窗对话、退出 DSH Web，运行 `dsh plugin --profile web remove dsh-flash-control` 卸掉旧插件，再按上面的步骤安装。旧的插件设置页已取消，授权检查和禁止名单都在小窗菜单里；禁止名单不会自动带过来，请重新添加。
+
+**卸载**　运行 `bin/deepfall stop`；装过开机自启的，再运行 `launchctl bootout gui/$(id -u)/app.deepfall.host` 并删除 `~/Library/LaunchAgents/app.deepfall.host.plist`；最后删除 `~/Library/Application Support/Deepfall`。
+
 ## 权限和数据
 
 - 源码版只有一种授权方式：在 macOS 中允许辅助功能和屏幕录制后，Deepfall 默认可直接查看和操作所有应用，也可使用系统键鼠，不再逐个询问。0.8.4 下载版仍按原有的逐个询问处理。
-- 不想让它碰的应用，加入**禁止名单**：在小窗设置菜单的「禁止名单」里点正在运行的应用，或从应用程序文件夹选择；也可在插件设置页选择或输入应用名称、标识后添加。名单默认为空，保存在本机配置中，重启后仍有效。加入后立即生效，当前对话里已在操作的应用也会被拦下；移除后立即恢复。Deepfall 始终不操作自己的悬浮窗。
+- 不想让它碰的应用，加入**禁止名单**：在小窗设置菜单的「禁止名单」里点正在运行的应用，或从应用程序文件夹选择（0.8.4 下载版也可在插件设置页添加）。名单默认为空，保存在本机配置中，重启后仍有效。加入后立即生效，当前对话里已在操作的应用也会被拦下；移除后立即恢复。Deepfall 始终不操作自己的悬浮窗。
 - 小窗用的是独立的私密会话：只装配电脑操作所需的 DSH 官方部件，不带 DSH 普通聊天的提示、预设、规则文件和技能目录，也不读你项目里的 AGENTS.md。
 - 模型请求由 DSH 发出。你的指令、应用控件文字和目标窗口截图可能会发送给 DeepSeek。请勿在小窗里输入密码或验证码。涉及保存、发送或删除的操作，建议先让它停在确认前。
 

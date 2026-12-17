@@ -1,6 +1,6 @@
 {
   "name": "dsh-flash-control",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Deepfall · Mac 顶部悬浮窗，使用 DeepSeek Flash 操作电脑、随时改口和接管",
   "type": "module",
   "private": true,
@@ -9,9 +9,9 @@
   "main": "./lib/index.js",
   "exports": {
     ".": "./lib/index.js",
-    "./client": "./lib/client.js",
     "./package.json": "./package.json",
-    "./cordis.patch.yml": "./cordis.patch.yml"
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./cua.patch.yml": "./cua.patch.yml"
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
@@ -21,21 +21,16 @@
     "lib",
     "src",
     "cordis.patch.yml",
+    "cua.patch.yml",
+    "bin/deepfall",
+    "packaging/app.deepfall.host.plist",
     "third-party/LICENSE.Freefall",
     "third-party/LICENSE.DSH",
     "native"
   ],
   "dsh": {
     "bundle": {
-      "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-client-connection",
-        "@deepseek-ai/dsh-client-ui-session",
-        "@deepseek-ai/dsh-client-ui-plugin-manager"
-      ]
+      "patch": ["./cua.patch.yml", "./cordis.patch.yml"]
     }
   },
   "devDependencies": {
@@ -46,14 +41,13 @@
     "@deepseek-ai/dsh-session-data": "0.3.0-rc.3",
     "esbuild": "0.28.2",
     "typescript": "7.0.2",
-    "@types/react": "19.3.4",
     "@types/node": "26.6.12",
     "@deepseek-ai/dsh-llm": "0.3.0-rc.3",
     "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.3",
     "zod": "4.6.6"
   },
   "scripts": {
-    "build": "npm run panel --silent && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js && esbuild src/client.tsx --bundle --platform=browser --jsx=automatic --format=cjs --packages=external --outfile=lib/client.js --banner:js=\"window.__ModuleLoader__.load({id:'dsh-flash-control',factory:(require)=>{var module={exports:{}};var exports=module.exports;\" --footer:js=\"return module.exports;}});\"",
+    "build": "npm run panel --silent && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js",
     "panel": "mkdir -p lib/Deepfall/Contents/MacOS && cp native/Info.plist lib/Deepfall/Contents/ && for arch in arm64 x86_64; do swiftc -swift-version 5 -target $arch-apple-macosx15.4 -O native/main.swift -o lib/panel-$arch || exit 1; done && lipo -create lib/panel-arm64 lib/panel-x86_64 -output lib/Deepfall/Contents/MacOS/Deepfall && rm lib/panel-arm64 lib/panel-x86_64 && codesign --force --sign - lib/Deepfall"
   }
 }

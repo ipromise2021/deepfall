@@ -1,3 +1,31 @@
 - insert:
     - id: flash-control
       name: dsh-flash-control
+    # The two office rows live in DSH's web bundle, not in its base.
+    - id: office-kit
+      name: '@deepseek-ai/dsh-office-kit'
+      config:
+        outputDirectory: !!js dshHomePath('office-kit', 'outputs')
+    - id: skill-office
+      name: '@deepseek-ai/dsh-skill-office'
+      config:
+        pythonEnvironment: user
+# Reuse the everyday DSH's saved sign-in or key; unset, this home's own file.
+- id: credentials
+  config:
+    path: !!js process.env.DEEPFALL_CREDENTIALS_PATH || undefined
+- id: session-title-llm
+  disabled: true
+# Bound an idle model connection only; local actions and approvals are not timed.
+- id: llm-deepseek
+  config:
+    streamIdleTimeoutMs: 12000
+    retryPolicy:
+      mode: normal
+      maxRetries: 1
+- id: llm-deepseek-account
+  config:
+    streamIdleTimeoutMs: 12000
+    retryPolicy:
+      mode: normal
+      maxRetries: 1
