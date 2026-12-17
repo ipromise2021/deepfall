@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/06-panel-menu-settings.png" width="760" alt="Deepfall 悬浮输入小窗停在屏幕顶部，右侧展开顶栏的 Deepfall 设置菜单">
+  <img src="assets/09-hero-workspace.png" width="100%" alt="Deepfall 实拍：屏幕顶部的小窗显示“执行中”和红色“停止”按钮，下方浏览器正在自动搜索资料">
 </p>
 
 ```sh
@@ -47,6 +47,8 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.13
 | **待机**（188×34） | <img src="assets/01-panel-idle-standby.png" width="400" alt="待机小窗：蓝鲸图标、Deepfall、点击打字和右侧麦克风"> | 小窗展开、没在收音时的样子。点“点击打字”切到打字；点右侧麦克风开始收音，直接说，停顿约 1.5 秒自动成句并开始执行，可以一句接一句。 |
 | **打字**（232×34） | <img src="assets/02-panel-typing.png" width="400" alt="打字态：输入框里写着“算一下 19 乘 23”，右侧是发送按钮和麦克风"> | 点一下小窗就切到打字。回车或点蓝色箭头发送，<kbd>⇧</kbd> + 回车换行，<kbd>Esc</kbd> 退出。 |
 | **悬停收起** | <img src="assets/03-panel-hover-fold.png" width="400" alt="鼠标悬停时小窗左上角出现 × 按钮"> | 鼠标移上去，左上角出现 ×。点它或再按一次快捷键：收起并关麦，**正在做的任务不受影响**。 |
+| **执行中与一键停止** | <img src="assets/04-panel-running.png" width="400" alt="执行中：小窗左侧是跳动的声波和“执行中”，右侧是麦克风和红色“停止”按钮"> | 任务在跑的时候，左边声波跳动并显示“执行中”。想叫停就点右边红色的“停止”，或直接说“停”“停下”“取消”；中途改主意也可以直接说新要求。 |
+| **简洁回复气泡** | <img src="assets/05-panel-reply-bubble.png" width="400" alt="小窗下方展开回复气泡：19 乘 23 等于 437。"> | 问它一句，答案就展开在小窗下面，一句话说清，不占地方。图里是“算一下 19 乘 23”的回复。 |
 | **顶栏菜单** | <img src="assets/06-panel-menu-settings.png" width="400" alt="顶部菜单栏里展开的 Deepfall 菜单，左侧是小窗"> | 收起并关麦（或唤醒语音）、输入指令、唤醒快捷键、查看和复制最近回复、禁止名单、光标飞行动画、检查系统授权、结束对话、退出 Deepfall。 |
 | **换快捷键** | <img src="assets/07-panel-hotkey-submenu.png" width="400" alt="唤醒快捷键子菜单：五个预设、录制新快捷键和恢复默认"> | 五个预设任选，或“录制新快捷键…”按下自己的组合。立即生效，不用重启。 |
 | **回复气泡与授权检查** | <img src="assets/08-panel-perms-check.png" width="400" alt="小窗下方展开回复气泡：辅助功能和屏幕录制已开启。语音另需麦克风权限。"> | 答案和提示展开在小窗下面，24 秒后自动收起。图里是点了“检查系统授权”的结果，直接告诉你哪些已开启、还差哪一项。纯操作类任务不弹气泡，只亮 2 秒“已完成”。 |

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/06-panel-menu-settings.png" width="760" alt="The Deepfall input panel at the top of the screen, with the Deepfall settings menu open in the Mac menu bar">
+  <img src="assets/09-hero-workspace.png" width="100%" alt="Deepfall at work: the panel at the top of the screen shows 执行中 (working) with a red stop button while a browser below searches the web by itself">
 </p>
 
 ```sh
@@ -47,6 +47,8 @@ There is one small bar at the top centre of the screen. It never takes focus or 
 | **Standby** (188×34) | <img src="assets/01-panel-idle-standby.png" width="400" alt="The standby panel: whale icon, Deepfall, 点击打字 and a microphone on the right"> | The panel when it is open and not listening. Click 点击打字 (click to type) to type, or click the microphone on the right and just talk. About 1.5 seconds of silence ends a sentence and starts the work. Keep going sentence after sentence. |
 | **Typing** (232×34) | <img src="assets/02-panel-typing.png" width="400" alt="Typing: the input holds a short instruction, with a send button and the microphone on the right"> | Click the panel to type. Return or the blue arrow sends, <kbd>⇧</kbd> + Return adds a line, <kbd>Esc</kbd> leaves. |
 | **Hover to hide** | <img src="assets/03-panel-hover-fold.png" width="400" alt="A close button at the top left of the panel on hover"> | Hover and an × appears at the top left. Click it or press the shortcut again to hide the panel and turn the mic off. **Work in progress keeps going.** |
+| **Working, with one-click stop** | <img src="assets/04-panel-running.png" width="400" alt="Working: a moving waveform and 执行中 on the left, the microphone and a red 停止 button on the right"> | While a task runs, the waveform moves and the panel shows 执行中 (working). Click the red **停止** (stop) on the right, or say 停, 停下 or 取消, to stop. You can also just say what to change. |
+| **Short reply** | <img src="assets/05-panel-reply-bubble.png" width="400" alt="A reply expanded below the panel: 19 乘 23 等于 437."> | Ask a question and the answer opens right below the bar in one short line. This one answers “what is 19 times 23”. |
 | **Menu bar** | <img src="assets/06-panel-menu-settings.png" width="400" alt="The Deepfall menu open in the Mac menu bar, with the panel on the left"> | Hide and turn the mic off (or wake voice), type an instruction, wake shortcut, view and copy the latest reply, block list, pointer animation, permission check, end the conversation, quit Deepfall. |
 | **Change the shortcut** | <img src="assets/07-panel-hotkey-submenu.png" width="400" alt="The wake shortcut submenu: five presets, record a new shortcut and restore the default"> | Pick one of five presets, or choose 录制新快捷键… and press your own. It applies at once. |
 | **Reply and permission check** | <img src="assets/08-panel-perms-check.png" width="400" alt="A reply expanded below the panel saying Accessibility and Screen Recording are on and voice also needs the microphone"> | Answers and notices open below the bar, then close after 24 seconds. This one is the result of 检查系统授权 (check system permissions): it tells you what is already granted and what is still missing. A plain operation shows no bubble, only 已完成 (Done) for 2 seconds. |
