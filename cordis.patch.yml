@@ -20,12 +20,14 @@
 - id: llm-deepseek
   config:
     streamIdleTimeoutMs: 12000
+    modelsTimeoutMs: 1500
     retryPolicy:
       mode: normal
       maxRetries: 1
 - id: llm-deepseek-account
   config:
     streamIdleTimeoutMs: 12000
+    modelsTimeoutMs: 1500
     retryPolicy:
       mode: normal
       maxRetries: 1

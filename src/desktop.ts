@@ -19,40 +19,60 @@ const windowTargets = String.raw`
 `
 
 // Defined once per sandbox before the first program. dfFind reads at most 400
-// nodes and returns a bounded summary: header rows, focused and editable
-// controls with their values, keyword hits with one row of context, and the
-// tree size, so no observation ever floods the next request.
+// nodes and returns the whole tree, cleaned of per-row noise, whenever it fits.
+// Past the limit it keeps, in order: header rows, focused and editable controls,
+// rare keyword hits with their small container (a table row with its buttons),
+// named controls inside the content area, then window chrome.
 export const helpers = String.raw`
 var dfBrief = (tree, keywords, maxChars) => {
   const max = Math.max(600, Number(maxChars) || 4000)
   const words = [].concat(keywords ?? []).map(k => String(k).toLowerCase()).filter(Boolean)
-  const rows = String(tree).split("\n").filter(l => l.trim() && !/AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i.test(l))
-  const all = rows.map(l => l.trimEnd().slice(0, 240)).join("\n")
-  const cut = ${incomplete}.test(all)
-  if (all.length <= max && !words.length) return all
-  const keep = new Set([0, 1, 2]), named = new Set()
-  rows.forEach((l, i) => {
-    if (${incomplete}.test(l) || /\bfocused\b/.test(l) || /\bAX(?:TextField|SearchField|ComboBox|TextArea)\b/.test(l)) keep.add(i)
-    if (words.some(w => l.toLowerCase().includes(w))) { keep.add(i - 1); keep.add(i); keep.add(i + 1) }
-    else if (/^\s*- \[\d+\] AX(?:Button|Link|RadioButton|CheckBox|PopUpButton|MenuButton|MenuItem|Tab)\b[^\n]*? "[^"]+"/.test(l)) named.add(i)
-  })
-  if (!words.length) for (let i = Math.max(3, rows.length - 6); i < rows.length; i++) keep.add(i)
-  const note = "（全树 " + rows.length + " 行 " + all.length + " 字" + (cut ? "，读取已按节点上限截断" : "") + "）"
-  let out = "", last = -1, skipped = 0
-  for (const i of [...keep, ...named].filter(i => i >= 0 && i < rows.length).sort((a, b) => a - b)) {
-    const line = (i > last + 1 ? "…\n" : "") + rows[i].trim().slice(0, 200) + "\n"
-    // Named controls fill at most 70% of the budget, leaving room for keyword hits and the tail.
-    if (!keep.has(i) && out.length + line.length > max * 0.7) continue
-    if (out.length + line.length + note.length + 40 > max) { skipped++; continue }
-    out += line
-    last = i
+  const raw = String(tree).split("\n").filter(l => l.trim() && !/AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i.test(l))
+  const depth = raw.map(l => l.match(/^\s*/)[0].length >> 1)
+  const rows = raw.map((l, i) => " ".repeat(Math.min(depth[i], 10)) + l.trim()
+    .replace(/ (?:expanded=false|selection=\[\d+,\d+\]|(?:value|selection)Writable=true|subrole=AX(?:Landmark\w+|EmptyGroup)|url="[^"]*")/g, "").slice(0, 160))
+  const all = rows.join("\n")
+  if (all.length <= max) return all
+  const end = i => { let j = i + 1; while (j < rows.length && depth[j] > depth[i]) j++; return j }
+  const parent = i => { for (let j = i - 1; j >= 0; j--) if (depth[j] < depth[i]) return j; return -1 }
+  const texty = i => /"[^"]+"/.test(rows[i])
+  const order = new Set([0, 1])
+  rows.forEach((l, i) => { if (${incomplete}.test(l) || /\bfocused\b/.test(l) || /\bAX(?:TextField|SearchField|ComboBox|TextArea|PopUpButton|Slider|Incrementor)\b/.test(l)) order.add(i) })
+  const hits = words.map(w => rows.flatMap((l, i) => l.toLowerCase().includes(w) && i > 1 ? [i] : [])).filter(h => h.length).sort((a, b) => a.length - b.length)
+  for (const list of hits) for (const i of list) {
+    let top = i
+    for (let p = parent(top); p > 1 && end(p) - p <= 24; p = parent(p)) top = p
+    if (list.length <= 3 && end(top) - top <= 24) { for (let j = top; j < end(top); j++) if (texty(j)) order.add(j) } else order.add(i)
   }
-  return out + note + (skipped ? " 另有 " + skipped + " 行未列出，换更具体的关键词再查。" : "")
+  const content = Math.max(0, rows.findIndex(l => /\bAXWebArea\b/.test(l)))
+  const named = i => /^\s*- \[\d+\] AX(?:Button|Link|RadioButton|CheckBox|MenuButton|MenuItem|Tab)\b[^\n]*? "[^"]+"/.test(rows[i])
+  rows.forEach((_, i) => { if (i >= content && named(i)) order.add(i) })
+  rows.forEach((_, i) => { if (i < content && named(i)) order.add(i) })
+  const note = "（全树 " + rows.length + " 行" + (${incomplete}.test(all) ? "，读取已按节点上限截断" : "") + "）"
+  const keep = new Set()
+  let used = note.length + 40
+  for (const i of order) { const n = rows[i].length + 3; if (used + n <= max) { used += n; keep.add(i) } }
+  let out = "", last = -1
+  for (const i of [...keep].sort((a, b) => a - b)) { out += (rows.slice(last + 1, i).some((_, k) => texty(last + 1 + k)) ? "…\n" : "") + rows[i] + "\n"; last = i }
+  return out + note + (keep.size < order.size ? " 另有 " + (order.size - keep.size) + " 个控件未列出。" : "")
 }
-var dfFind = async (target, keywords, maxChars, options) =>
-  dfBrief(await target.getAccessibilityTree({ maxElements: 400, ...options }), keywords, maxChars)
-// The opening read: target app, its one window, a summary with the request's
-// words and named controls, and one screenshot the post-execute scan reuses.
+// The tree alone serves the first step when it came back whole and its content
+// (a browser's page, never its shell or the menu bar) shows the request: two of
+// its words beyond the app's own name in text rows, with most leaf rows
+// carrying text, or a focused field to type into and no blank leaf at all.
+// Self-drawn windows (a canvas, an office suite's document area) fail both.
+var dfEnough = (brief, words, appName) => {
+  if (/\n（全树 \d+ 行/.test(brief) || ${incomplete}.test(brief)) return false
+  const rows = brief.split("\n"), menu = rows.findIndex(l => /\bAXMenuBar/.test(l)), field = /\bAX(?:TextField|SearchField|ComboBox|TextArea)\b/
+  const body = rows.slice(Math.max(2, rows.findIndex(l => /\bAXWebArea\b/.test(l)) + 1), menu < 0 ? rows.length : menu)
+  const leaves = body.filter((l, i) => !(body[i + 1]?.search(/\S/) > l.search(/\S/)))
+  const blank = leaves.filter(l => !field.test(l) && (/\bAX(?:Unknown|Image)\b/.test(l) || !/(?: |description=)"[^"]/.test(l))).length
+  const text = body.filter(l => /\bAX(?:StaticText|TextArea|Link|Heading|Cell)\b/.test(l)).join("\n").toLowerCase()
+  return blank * 2 < leaves.length && words.filter(w => !appName.toLowerCase().includes(w.toLowerCase()) && text.includes(w.toLowerCase())).length >= 2 ||
+    !blank && body.some(l => field.test(l) && /\bfocused\b/.test(l))
+}
+// The opening read: target app, its one window and its tree with the request's
+// words; a screenshot the post-execute scan reuses only when the tree is not enough.
 var dfDiscover = async (head, aliases, front, order, words) => {
   const show = a => a.name + " | " + a.id + " | " + a.pid
   inspect("frontmost: " + (front ? show(front) : "未知") + "\nwindowOrder: " + JSON.stringify(order.map(show)))
@@ -76,9 +96,13 @@ var dfDiscover = async (head, aliases, front, order, words) => {
   const list = windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds])
   if (!pick) return inspect({ dfApp: match.displayName, windows: list }), { app }
   const win = await app.getWindow(pick.windowId)
-  inspect(targets.length === 1 ? { dfApp: match.displayName, dfWin: pick.windowId } : { dfApp: match.displayName, dfWin: pick.windowId,
-    note: "dfWin 是该应用最前面的窗口，下面只读了它；若用户原话指的是列表里的别的窗口，用 dfApp.getWindow(id) 切换。", windows: list }, await dfFind(win, words, 4000))
-  try { inspect(await win.getScreenshot()) } catch { /* The tree alone still serves the first step. */ }
+  const brief = await dfFind(win, words, 12000), shot = !dfEnough(brief, words, match.displayName)
+  inspect("dfApp = 应用「" + match.displayName + "」的对象，dfWin = 窗口 " + pick.windowId + " 的对象，均可直接调用。" + (targets.length === 1 ? "" :
+    "dfWin 是该应用最前面的窗口，下面只读了它；若用户原话指的是列表里的别的窗口，用 dfApp.getWindow(id) 切换：" + JSON.stringify(list)), brief)
+  if (shot) try { inspect(await win.getScreenshot()) } catch { /* The tree alone still serves the first step. */ }
+  inspect("现场已就绪：dfApp、dfWin 是可直接调用的应用和窗口对象（不是字符串），上面的编号来自刚读的控件树" + (shot ? "、坐标来自上面这张刚截的图" : "") +
+    "，现在就能用，例如 await dfWin.click(\"编号\")" + (shot ? " 或 await dfWin.click([x, y])" : "；这个窗口控件树齐全，按编号操作，遇到树里没有的自绘区域再截图") +
+    "。除 dfFind(dfWin, [关键词]) 外没有别的 df 助手函数。下一步直接操作，不要再截图、读树或检查变量。")
   return { app, win }
 }
 `
