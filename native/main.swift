@@ -4,6 +4,7 @@ import Carbon
 import CoreText
 import ImageIO
 import Vision
+import SoundAnalysis
 
 // A nonactivating panel borrows keyboard focus only for explicit text entry.
 final class Panel: NSPanel {
@@ -15,6 +16,14 @@ final class Panel: NSPanel {
 final class Entry: NSTextView {
     var submit: () -> Void = {}
     var cancel: () -> Void = {}
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if string.isEmpty && !hasMarkedText() {
+            ("输入指令…" as NSString).draw(at: NSPoint(x: 11, y: 4), withAttributes: [
+                .foregroundColor: NSColor.white.withAlphaComponent(0.5), .font: font ?? NSFont.systemFont(ofSize: 13)])
+        }
+    }
+    override func didChangeText() { super.didChangeText(); needsDisplay = true }
     override func keyDown(with e: NSEvent) {
         if !hasMarkedText() {
             switch Int(e.keyCode) {
@@ -50,7 +59,7 @@ final class Voice {
     static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     static let limit = 115 * 32000
     let engine = AVAudioEngine()
-    var pcm = Data()
+    let gate = SpeechGate()
 
     // The converter keeps its resampler state from one buffer to the next.
     static func convert(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter) -> Data {
@@ -65,7 +74,8 @@ final class Voice {
         }
         return out.int16ChannelData.map { Data(bytes: $0[0], count: Int(out.frameLength) * 2) } ?? Data()
     }
-    func start(full: @escaping () -> Void) throws {
+    func start() throws {
+        try gate.prepare()
         let input = engine.inputNode, source = input.outputFormat(forBus: 0)
         guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: Voice.format) else { throw CocoaError(.featureUnsupported) }
         converter.downmix = true
@@ -73,18 +83,15 @@ final class Voice {
             let data = Voice.convert(buffer, converter)
             DispatchQueue.main.async {
                 guard let self, self.engine.isRunning else { return }
-                self.pcm.append(data)
-                if self.pcm.count >= Voice.limit { full() }
+                self.gate.feed(data)
             }
         }
         engine.prepare()
         try engine.start()
     }
-    // Releases the microphone; nothing is written when discarded or under 0.3 s.
-    func stop(discard: Bool = false) -> String? {
+    func stop() {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        return discard || pcm.count < 9600 ? nil : Voice.write(pcm.prefix(Voice.limit))
     }
     static func write(_ pcm: Data) -> String? {
         var wav = Data()
@@ -97,18 +104,118 @@ final class Voice {
     }
 }
 
+// SoundAnalysis classifies speech locally. Keep only a short lead-in while
+// waiting, and hand complete utterances to the existing DeepSeek transcriber.
+final class SpeechGate: NSObject, SNResultsObserving {
+    private let analyzer = SNAudioStreamAnalyzer(format: Voice.format)
+    private let work = DispatchQueue(label: "app.deepfall.speech")
+    private var pcm = Data()
+    private var frames: Int64 = 0, lastSpeech: Int64 = 0, lastCandidate: Int64 = -16000
+    private var speaking = false
+    var utterance: (Data) -> Void = { _ in }
+    var failure: () -> Void = {}
+
+    func prepare() throws {
+        let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+        request.windowDuration = CMTime(value: 1, timescale: 2)
+        request.overlapFactor = 0.75
+        try analyzer.add(request, withObserver: self)
+    }
+    func feed(_ data: Data) {
+        let count = data.count / 2
+        guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: Voice.format, frameCapacity: AVAudioFrameCount(count)),
+              let samples = buffer.int16ChannelData else { return }
+        buffer.frameLength = buffer.frameCapacity
+        data.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples[0], count: data.count))
+        let start = frames
+        frames += Int64(count)
+        pcm.append(data)
+        guard pcm.count <= Voice.limit else { failure(); return }
+        work.async { [weak self] in self?.analyzer.analyze(buffer, atAudioFramePosition: start) }
+    }
+    func request(_ request: SNRequest, didProduce result: SNResult) {
+        guard let result = result as? SNClassificationResult else { return }
+        let end = Int64((result.timeRange.end.seconds * 16000).rounded())
+        let confidence = result.classifications.first(where: { $0.identifier == "speech" })?.confidence ?? 0
+        DispatchQueue.main.async { [weak self] in self?.observe(end, confidence) }
+    }
+    func request(_ request: SNRequest, didFailWithError error: Error) {
+        DispatchQueue.main.async { [weak self] in self?.failure() }
+    }
+    private func observe(_ end: Int64, _ score: Double) {
+        // Overlapping windows of quiet background noise can score above 0.35.
+        // Require clearer speech to start than to keep a soft ending.
+        if score >= (speaking ? 0.50 : 0.60) {
+            if end - lastCandidate <= 6000 { speaking = true }
+            lastCandidate = end
+            lastSpeech = end
+        }
+        if speaking && end - lastSpeech >= 24000 {
+            let cut = pcm.count - Int(max(0, frames - lastSpeech - 4000)) * 2
+            guard cut > 0 else { return }
+            let segment = Data(pcm.prefix(cut))
+            pcm.removeFirst(cut)
+            speaking = false
+            utterance(segment)
+        }
+        if !speaking {
+            let keep = Int(max(0, frames - end) + 20000) * 2
+            if pcm.count > keep { pcm.removeFirst(pcm.count - keep) }
+        }
+    }
+}
+
+// Let the dismiss button straddle the corner without clipping it or
+// losing hover when the pointer crosses the rounded edge of the glass.
+final class CloseButton: NSButton {
+    override func draw(_ dirtyRect: NSRect) {
+        let c = NSPoint(x: bounds.midX, y: bounds.midY)
+        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 3, dy: 3))
+        NSColor(white: isHighlighted ? 0.17 : 0.29, alpha: 1).setFill()
+        circle.fill()
+        NSColor.white.withAlphaComponent(0.36).setStroke()
+        circle.lineWidth = 0.75
+        circle.stroke()
+        let cross = NSBezierPath()
+        for d in [-2.6, 2.6] {
+            cross.move(to: NSPoint(x: c.x - 2.6, y: c.y - d))
+            cross.line(to: NSPoint(x: c.x + 2.6, y: c.y + d))
+        }
+        NSColor.white.setStroke()
+        cross.lineCapStyle = .round
+        cross.lineWidth = 1.4
+        cross.stroke()
+    }
+}
+
+final class Surface: NSView {
+    var hover: (Bool) -> Void = { _ in }
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+        if let window { hover(bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))) }
+    }
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+    override func mouseExited(with event: NSEvent) { hover(false) }
+}
+
 final class Deepfall: NSObject, NSApplicationDelegate {
     let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    let glass = NSVisualEffectView()
+    let surface = Surface(), glass = NSVisualEffectView()
     let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let blue = NSColor(srgbRed: 0.28, green: 0.87, blue: 1, alpha: 1)
-    let title = NSButton(), gear = NSButton(), hide = NSButton(), stop = NSButton(), change = NSButton()
+    let title = NSButton(), closeButton = CloseButton(), stop = NSButton()
     let send = NSButton(), mic = NSButton()
+    let whale = NSImageView()
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
     var phase = "ready", detail = "", reply = "", shortcut = ""
     var blocked = [[String: String]]()
-    var hidden = false, showReply = false, error = false, finished = false
+    var hidden = true, showReply = false, error = false, finished = false
     var animations: Bool?
     var timer: Timer?, flash: Timer?
     var previous: NSRunningApplication?
@@ -118,9 +225,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var combo: (key: UInt32, mods: UInt32)?
     var recorder: Any?, recordFrom: NSRunningApplication?
     var notice = "", hint: Timer?
-    // Speech: offered by the host; one recording or one transcription at a time.
-    var speech = false, holding = false, transcribing = false
-    var voice: Voice?, hold: Timer?, escapes = [EventHotKeyRef]()
+    var speech = false, keyHeld = false, awaitingPermission = false
+    var voice: Voice?, escapes = [EventHotKeyRef]()
+    var queue = [Data](), pending: String?
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
         (UInt32(kVK_Space), UInt32(optionKey), "⌥ 空格"), (UInt32(kVK_Space), UInt32(optionKey | controlKey), "⌃⌥ 空格"),
@@ -145,7 +252,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
-        panel.contentView = glass
+        panel.contentView = surface
+        surface.addSubview(glass)
         glass.appearance = NSAppearance(named: .darkAqua)
         glass.state = .active
         glass.blendingMode = .behindWindow
@@ -165,7 +273,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         func button(_ b: NSButton, _ icon: String?, _ label: String, _ action: Selector, _ tint: NSColor = .white) {
             b.isBordered = false
             b.focusRingType = .none
-            b.font = .systemFont(ofSize: 13, weight: .medium)
+            b.font = .systemFont(ofSize: 12, weight: .medium)
             b.contentTintColor = tint
             b.target = self
             b.action = action
@@ -180,20 +288,25 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 b.layer?.backgroundColor = tint.withAlphaComponent(0.13).cgColor
                 b.layer?.cornerRadius = 12
             }
-            glass.addSubview(b)
+            if b === closeButton { surface.addSubview(b) } else { glass.addSubview(b) }
         }
         button(title, "waveform", "输入指令", #selector(edit), blue)
-        title.symbolConfiguration = .init(pointSize: 16, weight: .semibold)
+        title.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
+        if let url = Bundle.main.url(forResource: "Whale", withExtension: "svg") {
+            whale.image = NSImage(contentsOf: url)
+        }
+        whale.setAccessibilityElement(false)
+        glass.addSubview(whale)
         title.imagePosition = .imageLeading
         title.alignment = .left
-        button(change, nil, "改口", #selector(edit), blue)
         button(stop, nil, "停止", #selector(stopNow), .systemRed)
-        button(gear, "slider.horizontal.3", "设置", #selector(menu(_:)))
-        button(hide, "chevron.up", "收起或隐藏", #selector(collapse))
+        button(closeButton, "xmark.circle.fill", "收起并关麦", #selector(collapse))
+        closeButton.isHidden = true
+        surface.hover = { [weak self] inside in self?.closeButton.isHidden = !inside }
         button(send, "arrow.up.circle.fill", "发送，换行用 ⇧ 回车", #selector(submit), blue)
-        send.symbolConfiguration = .init(pointSize: 21, weight: .medium)
-        button(mic, "mic", "说话：点一下开始，再点一下发送；也可以按住唤醒快捷键说话", #selector(toggleVoice), blue)
-        mic.symbolConfiguration = .init(pointSize: 17, weight: .medium)
+        send.symbolConfiguration = .init(pointSize: 17, weight: .medium)
+        button(mic, "mic", "开启连续语音", #selector(toggleVoice), blue)
+        mic.symbolConfiguration = .init(pointSize: 14, weight: .medium)
         for (scroll, text) in [(box, input as NSTextView), (transcript, caption)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -207,8 +320,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             text.textContainer?.widthTracksTextView = true
             text.drawsBackground = false
             text.textColor = .white
-            text.font = .systemFont(ofSize: 15)
-            text.textContainerInset = NSSize(width: 5, height: 6)
+            text.font = .systemFont(ofSize: 13)
+            text.textContainerInset = NSSize(width: 5, height: 4)
             scroll.documentView = text
             glass.addSubview(scroll)
         }
@@ -237,6 +350,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
             if self?.recorder != nil { self?.endRecording(nil) }
         }
+        for event in [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in self?.suspendForLock() }
+        }
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in self?.suspendForLock() }
         render()
         emit("ready")
         // Load both text models of `scan` off the main thread; a first load can take seconds.
@@ -341,7 +458,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             guard id.signature == 0x44464C4C else { return OSStatus(eventNotHandledErr) }
             let controller = Unmanaged<Deepfall>.fromOpaque(data).takeUnretainedValue()
             let down = GetEventKind(event) == UInt32(kEventHotKeyPressed), wake = id.id == 1
-            DispatchQueue.main.async { if wake { controller.hotkey(down) } else if down { controller.cancelVoice() } }
+            DispatchQueue.main.async { if wake { controller.hotkey(down) } else if down { controller.cancelVoice(); controller.render() } }
             return noErr
         }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return }
@@ -424,6 +541,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     @objc func recordHotkey() {
         guard recorder == nil, handler != nil else { return }
         if panel.editing { finishEditing() }
+        cancelVoice()
         recordFrom = NSWorkspace.shared.frontmostApplication
         say("请按下新的快捷键（需含 ⌘ ⌃ ⌥ 之一，Esc 取消）", seconds: 0)
         panel.recording = true
@@ -461,69 +579,152 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         else { say("已取消，快捷键仍是 " + shortcut) }
     }
 
-    // A short press opens the input box; held past 0.35 s it records until released.
-    func hotkey(_ down: Bool) {
-        if down {
-            guard hold == nil, !holding else { return }
-            if voice != nil { holding = true; finishVoice(); return }
-            guard speech, recorder == nil, !transcribing else { edit(); return }
-            hold = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
-                self?.hold = nil
-                self?.holding = true
-                self?.startVoice()
-            }
-        } else if let hold {
-            hold.invalidate()
-            self.hold = nil
-            edit()
-        } else if holding {
-            holding = false
-            finishVoice()
+    // Hardware idle times carry no key values. Ignore the input that started
+    // the task, movement inside the bar and sub-threshold pointer jitter.
+    private var activityTimer: Timer?
+    private var sampleTime = 0.0, lastActivity = 0.0, pointerTime = 0.0
+    private var pointer = NSPoint.zero
+    private var waitingForHost = false
+    private var yieldId: String?
+
+    private func trackInput(_ id: String?) {
+        let running = phase == "active"
+        if !running && id == nil {
+            trackInputOff()
+            return
+        }
+        if activityTimer != nil && id == yieldId { return }
+        yieldId = id
+        waitingForHost = false
+        sampleTime = ProcessInfo.processInfo.systemUptime
+        lastActivity = sampleTime
+        pointerTime = sampleTime
+        pointer = NSEvent.mouseLocation
+        if activityTimer == nil {
+            let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in self?.checkInput() }
+            RunLoop.main.add(timer, forMode: .common)
+            activityTimer = timer
         }
     }
-    @objc func toggleVoice() {
-        if voice != nil { finishVoice() } else if !transcribing { startVoice() }
+
+    private func checkInput() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = now - sampleTime
+        sampleTime = now
+        guard !waitingForHost, !panel.editing, recorder == nil else { lastActivity = now; return }
+        let point = NSEvent.mouseLocation
+        let overBar = panel.isVisible && panel.frame.contains(point)
+        let changed = { (type: CGEventType) -> Bool in
+            let age = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type)
+            return age.isFinite && age >= 0 && age < dt
+        }
+        let moved = changed(.mouseMoved) && hypot(point.x - pointer.x, point.y - pointer.y) > 24
+        if now - pointerTime >= 0.5 || moved || overBar { pointerTime = now; pointer = point }
+        let hit = changed(.keyDown) || (!overBar && (moved || changed(.leftMouseDown) || changed(.rightMouseDown)
+            || changed(.otherMouseDown) || changed(.scrollWheel) || changed(.leftMouseDragged) || changed(.rightMouseDragged)))
+        if let id = yieldId {
+            if hit || NSEvent.pressedMouseButtons != 0 { lastActivity = now }
+            if now - lastActivity >= 3 {
+                waitingForHost = true
+                emit("idle", id: id)
+            }
+        } else if hit && phase == "active" {
+            waitingForHost = true
+            emit("activity")
+        }
     }
-    // Records only with the grant in place; the first use asks once and records next time.
+
+    private func suspendForLock() {
+        if phase == "active" || phase == "stopping" || yieldId != nil { emit("pause") }
+        activityTimer?.invalidate()
+        activityTimer = nil
+        collapse()
+    }
+    private func trackInputOff() {
+        activityTimer?.invalidate()
+        activityTimer = nil
+        waitingForHost = false
+        yieldId = nil
+    }
+    // One keystroke, one toggle. Starting the host never opens the microphone.
+    func hotkey(_ down: Bool) {
+        if !down { keyHeld = false; return }
+        guard !keyHeld, recorder == nil else { return }
+        keyHeld = true
+        if !hidden { collapse(); return }
+        hidden = false
+        showReply = false
+        render()
+        startVoice()
+    }
+    @objc func toggleVoice() {
+        if voice != nil || awaitingPermission { cancelVoice(); render(); return }
+        if panel.editing { finishEditing() }
+        startVoice()
+    }
     func startVoice() {
-        let denied = "请到系统设置 → 隐私与安全性 → 麦克风 中允许 Deepfall"
+        guard !hidden, recorder == nil, voice == nil, !awaitingPermission else { return }
+        guard speech else { say("语音服务尚未就绪，请稍后点击麦克风"); return }
+        let denied = "请在系统设置的麦克风权限中允许 Deepfall"
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
         case .notDetermined:
+            awaitingPermission = true
+            say("等待麦克风授权…", seconds: 0)
             AVCaptureDevice.requestAccess(for: .audio) { ok in
-                DispatchQueue.main.async { self.say(ok ? "已允许使用麦克风，请再说一次" : denied, seconds: 6) }
+                DispatchQueue.main.async {
+                    guard self.awaitingPermission else { return }
+                    self.awaitingPermission = false
+                    if ok { self.startVoice() } else { self.say(denied, seconds: 6) }
+                }
             }
             return
         default: say(denied, seconds: 6); return
         }
-        let voice = Voice()
-        do { try voice.start { [weak self] in self?.finishVoice() } } catch { say("没有找到可用的麦克风"); return }
-        self.voice = voice
-        // Esc, alone or with the shortcut still held, cancels anywhere while this lasts.
+        let session = Voice()
+        session.gate.utterance = { [weak self, weak session] audio in
+            guard let self, let session, self.voice === session, !self.hidden else { return }
+            guard self.queue.count < 2 else {
+                self.cancelVoice(); self.say("识别跟不上，已关麦，未执行的语音已取消"); return
+            }
+            self.queue.append(audio)
+            self.transcribeNext()
+        }
+        session.gate.failure = { [weak self, weak session] in
+            guard let self, let session, self.voice === session else { return }
+            self.cancelVoice()
+            self.say("声音检测中断或单段过长，已关麦，请重试")
+        }
+        do { try session.start() } catch { say("无法启动麦克风或声音检测"); return }
+        voice = session
+        notice = ""
+        hint?.invalidate()
         for mods in Set([0, combo?.mods ?? 0]) {
             var ref: EventHotKeyRef?
             if RegisterEventHotKey(UInt32(kVK_Escape), mods, EventHotKeyID(signature: 0x44464C4C, id: 2),
                                    GetApplicationEventTarget(), 0, &ref) == noErr, let ref { escapes.append(ref) }
         }
-        say("正在听… " + (holding ? "松开发送" : "再点麦克风发送") + "，Esc 取消", seconds: 0)
+        emit("shown")
+        render()
     }
-    func finishVoice() {
-        guard let voice else { return }
-        self.voice = nil
-        guard let path = voice.stop() else { releaseEscape(); say("没有录到声音，请再说一次"); return }
-        if panel.editing { finishEditing(submitted: true) }
-        transcribing = true
-        say("识别中…", seconds: 0)
-        context()
-        emit("voice", text: path)
+    func transcribeNext() {
+        guard voice != nil, !hidden, pending == nil, !queue.isEmpty else { return }
+        guard let path = Voice.write(queue.removeFirst()) else {
+            cancelVoice(); say("无法准备录音，已关麦"); return
+        }
+        let id = UUID().uuidString
+        pending = id
+        render()
+        emit("voice", text: path, id: id)
     }
     func cancelVoice() {
-        if let voice { self.voice = nil; _ = voice.stop(discard: true) }
-        else if transcribing { transcribing = false; emit("voiceCancel") }
-        else { return }
-        holding = false
+        awaitingPermission = false
+        voice?.stop()
+        voice = nil
+        queue.removeAll()
+        if pending != nil { pending = nil; emit("voiceCancel") }
         releaseEscape()
-        say("已取消，没有发送")
+        notice = ""
     }
     func releaseEscape() {
         for ref in escapes { UnregisterEventHotKey(ref) }
@@ -531,7 +732,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        _ = voice?.stop(discard: true)
+        trackInputOff()
+        cancelVoice()
         releaseEscape()
         if let hotkey { UnregisterEventHotKey(hotkey) }
         if let handler { RemoveEventHandler(handler) }
@@ -549,7 +751,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         guard recorder == nil else { return }
         hidden = false
         if !panel.editing {
-            if phase == "active" { emit("pause") }
+            cancelVoice()
+            if phase == "active" || yieldId != nil { emit("pause") }
             previous = NSWorkspace.shared.frontmostApplication
             panel.editing = true
             // Lets the plugin warm its session while the user types.
@@ -586,12 +789,16 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     @objc func stopNow() {
         cancelVoice()
+        render()
         emit("stop")
     }
     @objc func collapse() {
-        if panel.editing { finishEditing() }
-        else if showReply { showReply = false }
-        else { hidden = true }
+        hidden = true
+        if recorder != nil { endRecording(nil); hidden = true }
+        cancelVoice()
+        finishEditing()
+        showReply = false
+        closeButton.isHidden = true
         render()
     }
     func copyReply() {
@@ -607,17 +814,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             row.target = self
             return row
         }
-        _ = item("输入指令   " + shortcut, "edit")
+        _ = item((hidden ? "唤醒语音   " : "收起并关麦   ") + shortcut, "toggle")
+        _ = item("输入指令", "edit")
         menu.addItem(hotkeyMenu())
         if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
-        if phase == "paused" { _ = item("继续会话", "resume") }
-        if phase == "active" { _ = item("停止当前任务", "stop") }
+        if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
+        if phase == "active" || yieldId != nil { _ = item("停止当前任务", "stop") }
         menu.addItem(.separator())
         menu.addItem(blockMenu())
         // DSH's own pointer setting, switched live by the host; off is the fast static pointer.
         if let animations { item("光标飞行动画", animations ? "animations-off" : "animations-on").state = animations ? .on : .off }
         _ = item("检查系统授权", "permissions")
-        _ = item("隐藏悬浮窗", "hide")
         menu.addItem(.separator())
         _ = item("结束对话", "disable")
         _ = item("退出 Deepfall", "quit")
@@ -684,11 +891,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     @objc func choose(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? String else { return }
         switch action {
+        case "permissions":
+            hidden = false
+            render()
+            emit(action)
         case "edit": edit()
         case "reply": hidden = false; showReply = true; render()
         case "copy": copyReply()
-        case "hide": finishEditing(); hidden = true; render()
-        case "disable": finishEditing(); input.string = ""; showReply = false; render(); emit(action)
+        case "toggle":
+            if hidden { hidden = false; render(); startVoice() } else { collapse() }
+        case "stop": stopNow()
+        case "disable": cancelVoice(); finishEditing(); input.string = ""; showReply = false; render(); emit(action)
         // The host sees its pipe close and exits with the panel.
         case "quit": NSApp.terminate(nil)
         default: emit(action)
@@ -699,18 +912,37 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         guard let data = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               var type = data["type"] as? String else { return }
         let text = data["text"] as? String ?? ""
-        // What was heard shows in the bar and goes on as a typed instruction; a failure shows as an error.
+        // A close, cancel or new session invalidates every late recognition.
         if type == "voice" {
-            guard transcribing else { return }
-            transcribing = false
-            releaseEscape()
-            if data["error"] as? Bool != true { say("已听清：" + text); return }
-            notice = ""
-            type = "error"
+            guard let id = data["id"] as? String, id == pending, voice != nil, !hidden else { return }
+            pending = nil
+            if data["error"] as? Bool == true {
+                cancelVoice()
+                type = "error"
+            } else {
+                if text.isEmpty {
+                    render()
+                } else {
+                    context()
+                    emit("submit", text: text)
+                    say("已听清：" + text)
+                }
+                transcribeNext()
+                return
+            }
         }
         switch type {
         case "status":
+            let wasYielding = yieldId != nil
             phase = data["phase"] as? String ?? phase
+            trackInput(data["yieldId"] as? String)
+            if wasYielding != (yieldId != nil) {
+                tray.length = yieldId == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+                tray.button?.imagePosition = .imageLeading
+                tray.button?.title = yieldId == nil ? "" : " 已暂停"
+                tray.button?.toolTip = yieldId == nil ? "Deepfall  " + shortcut : "你在操作电脑，空闲 3 秒后继续"
+            }
+            if wasYielding && phase == "ready" && !hidden { say("键鼠已空闲，继续任务", seconds: 1.6) }
             detail = data["detail"] as? String ?? ""
             if phase != "ready" { finished = false }
         case "reply", "error":
@@ -738,7 +970,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 self?.render()
             }
         case "animations": animations = data["on"] as? Bool; return
-        case "speech": speech = data["on"] as? Bool ?? false; render(); return
+        case "speech":
+            speech = data["on"] as? Bool ?? false
+            if !speech { cancelVoice() }
+            render()
+            return
         case "blocklist":
             blocked = (data["apps"] as? [[String: Any]] ?? []).map { app in
                 var row = ["name": app["name"] as? String ?? ""]
@@ -764,11 +1000,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     func render() {
         guard !hidden, let screen = panel.screen ?? NSScreen.main else { panel.orderOut(nil); return }
         let editing = panel.editing
-        let running = phase == "active" || phase == "stopping" || phase == "blocked"
+        let running = yieldId != nil || phase == "active" || phase == "stopping" || phase == "blocked"
         let showText = showReply
         let text = reply
-        let width: CGFloat = editing || showText || !notice.isEmpty ? 486 : (running ? 352 : 274)
-        let maxHeight: CGFloat = 154
+        let compact: CGFloat = editing ? (running ? 270 : 232) : (running ? 232 : 188)
+        let width: CGFloat = showText ? 306 : yieldId != nil ? 276 : !notice.isEmpty ? 292 : compact
+        let maxHeight: CGFloat = 104
         let textWidth = width - 40
         let changed = showText && caption.string != text
         var contentHeight: CGFloat = 0
@@ -777,53 +1014,58 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             if changed { caption.string = text }
             caption.textColor = error ? .systemOrange : .white
             layout.ensureLayout(for: container)
-            contentHeight = ceil(layout.usedRect(for: container).height) + 16
+            contentHeight = ceil(layout.usedRect(for: container).height) + 12
         }
-        let captionHeight = showText ? max(44, min(maxHeight, contentHeight)) : 0
+        let captionHeight = showText ? max(30, min(maxHeight, contentHeight)) : 0
         let footer: CGFloat = 6
         let extra: CGFloat = showText ? captionHeight + footer : 0
-        let inputHeight: CGFloat = editing ? 65 : 0
-        let height = 44 + inputHeight + extra
+        let height = 34 + extra
         let safeTop = min(screen.frame.maxY - screen.safeAreaInsets.top, screen.visibleFrame.maxY)
-        let frame = NSRect(x: round(screen.frame.midX - width / 2), y: safeTop - 9 - height, width: width, height: height)
+        let frame = NSRect(x: round(screen.frame.midX - width / 2) - 7, y: safeTop - 8 - height, width: width + 14, height: height + 7)
         if frame != panel.frame { panel.setFrame(frame, display: false) }
-        glass.layer?.cornerRadius = height > 44 ? 19 : 22
-        let status = ["ready": shortcut.isEmpty ? "输入指令" : shortcut, "active": "执行中", "stopping": "正在停止",
-                      "blocked": "请检查", "paused": "已暂停", "off": shortcut.isEmpty ? "输入指令" : shortcut]
-        let label = !notice.isEmpty ? notice : editing ? "输入指令" : finished ? "已完成" : (status[phase] ?? "已就绪")
-        let tint: NSColor = phase == "blocked" ? .systemOrange : blue
-        let symbol = finished ? "checkmark.circle.fill" : (["active": "waveform", "paused": "pause.circle.fill",
-            "stopping": "hourglass", "blocked": "exclamationmark.circle.fill"][phase] ?? "water.waves")
-        title.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        title.contentTintColor = tint
-        let heading = NSMutableAttributedString(string: "  Deepfall", attributes: [
-            .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.white])
+        glass.frame = NSRect(x: 7, y: 0, width: width, height: height)
+        glass.layer?.cornerRadius = 17
+        let listening = voice != nil
+        let status = ["active": "执行中", "stopping": "正在停止", "blocked": "请检查", "paused": "已暂停"]
+        let state = finished ? "已完成" : status[phase] ?? "Deepfall"
+        let prompt = pending != nil ? "识别中" : listening ? "正在听" : "点击打字"
+        let label = yieldId != nil ? "空闲 3 秒后继续" : notice.isEmpty ? prompt : notice
+        if !finished && !running && !listening, let logo = whale.image {
+            title.image = logo
+        } else {
+            title.image = NSImage(systemSymbolName: finished ? "checkmark.circle.fill" : "waveform", accessibilityDescription: nil)
+        }
+        title.lineBreakMode = .byTruncatingTail
+        let heading = NSMutableAttributedString(string: "  " + state, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
         heading.append(NSAttributedString(string: "   " + label, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: running ? tint : NSColor.white.withAlphaComponent(0.83)]))
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white.withAlphaComponent(0.83)]))
         title.attributedTitle = heading
-        title.setAccessibilityLabel("输入指令")
-        title.toolTip = detail.isEmpty ? "输入指令  " + shortcut : detail
-        gear.contentTintColor = NSColor.white.withAlphaComponent(0.88)
-        gear.toolTip = blocked.isEmpty ? "设置" : "设置 · 禁止名单 \(blocked.count) 个应用"
-        let y = height - 36
-        title.frame = NSRect(x: 15, y: y, width: width - (running || transcribing ? 196 : 88), height: 28)
-        gear.frame = NSRect(x: width - 64, y: y, width: 28, height: 28)
-        hide.frame = NSRect(x: width - 36, y: y, width: 28, height: 28)
-        change.isHidden = !running || editing
-        stop.isHidden = !running && !transcribing
-        change.frame = NSRect(x: width - 174, y: y + 1, width: 48, height: 26)
-        stop.frame = NSRect(x: width - 120, y: y + 1, width: 48, height: 26)
+        title.setAccessibilityLabel(state + "，" + label)
+        title.toolTip = !notice.isEmpty ? notice : detail.isEmpty ? "输入指令" : detail
+        let y = height - 31
+        let right = width - (running ? 81 : 36)
+        title.frame = NSRect(x: 14, y: y, width: right - 15, height: 28)
+        title.isHidden = editing
+        closeButton.frame = NSRect(x: 1, y: height - 16, width: 22, height: 22)
+        stop.isHidden = !running
+        stop.frame = NSRect(x: width - 49, y: y + 2, width: 42, height: 24)
+        whale.isHidden = !editing
+        whale.frame = NSRect(x: 14, y: y + 8, width: 16, height: 12)
         box.isHidden = !editing
         send.isHidden = !editing
-        mic.isHidden = !editing || !speech
-        mic.image = NSImage(systemSymbolName: voice == nil ? "mic" : "mic.fill", accessibilityDescription: voice == nil ? "说话" : "发送录音")
-        mic.contentTintColor = voice == nil ? blue : .systemRed
+        let micLabel = listening || awaitingPermission ? "关闭麦克风" : "开启连续语音"
+        mic.image = NSImage(systemSymbolName: listening ? "mic.fill" : "mic", accessibilityDescription: micLabel)
+        mic.setAccessibilityLabel(micLabel)
+        mic.toolTip = micLabel
+        mic.contentTintColor = listening ? .systemRed : blue
+        mic.frame = NSRect(x: right, y: y, width: 28, height: 28)
         if editing {
-            mic.frame = NSRect(x: width - 80, y: extra + 19, width: 32, height: 35)
-            box.frame = NSRect(x: 10, y: extra + 9, width: width - (speech ? 93 : 61), height: 55)
+            let left: CGFloat = whale.image == nil ? 12 : whale.frame.maxX - 4
+            box.frame = NSRect(x: left, y: y + 1, width: right - 30 - left, height: 26)
             input.minSize = box.contentSize
             input.setFrameSize(NSSize(width: box.contentSize.width, height: max(input.frame.height, box.contentSize.height)))
-            send.frame = NSRect(x: width - 46, y: extra + 19, width: 36, height: 35)
+            send.frame = NSRect(x: right - 29, y: y, width: 28, height: 28)
         }
         transcript.isHidden = !showText
         if showText {

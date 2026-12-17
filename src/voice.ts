@@ -40,7 +40,9 @@ export async function hear(speech: Context['speechToText'] | undefined, path: st
   if (!speech) return { error: '语音识别没有启用。' }
   try {
     const { text } = await speech.transcribe(speech.resolve({ audio }), signal)
-    return text.trim() ? { text: text.trim() } : { error: '没听清，请再说一次。' }
+    // Empty transcripts are normal during continuous listening. Acknowledge
+    // the recording so the panel can advance its queue without submitting.
+    return { text: text.trim() }
   } catch (error) {
     const code = (error as { name?: string, code?: string })?.name === 'SpeechTranscriptionError' ? (error as { code: string }).code : ''
     return { error: failures[code] ?? '语音识别没有完成，请再说一次。' }
