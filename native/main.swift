@@ -226,7 +226,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var recorder: Any?, recordFrom: NSRunningApplication?
     var notice = "", hint: Timer?
     var speech = false, keyHeld = false, awaitingPermission = false
-    var voice: Voice?, escapes = [EventHotKeyRef]()
+    var voice: Voice?
     var queue = [Data](), pending: String?
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
@@ -236,6 +236,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     func emit(_ action: String, text: String? = nil, id: String? = nil) {
         var message = ["action": action]
+        if action == "submit" { lockPaused = false }
         message["text"] = text
         message["id"] = id
         guard var data = try? JSONSerialization.data(withJSONObject: message) else { return }
@@ -354,6 +355,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.notificationCenter.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in self?.suspendForLock() }
         }
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in self?.suspendForLock() }
+        // Back from a lock that paused a task: say so once, never continue by itself.
+        let unlocked = { [weak self] (_: Notification) in if self?.lockPaused == true { self?.lockPaused = false; self?.say("锁屏时已暂停，任务未完成", seconds: 6) } }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main, using: unlocked)
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: unlocked)
         render()
         emit("ready")
         // Load both text models of `scan` off the main thread; a first load can take seconds.
@@ -458,7 +463,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             guard id.signature == 0x44464C4C else { return OSStatus(eventNotHandledErr) }
             let controller = Unmanaged<Deepfall>.fromOpaque(data).takeUnretainedValue()
             let down = GetEventKind(event) == UInt32(kEventHotKeyPressed), wake = id.id == 1
-            DispatchQueue.main.async { if wake { controller.hotkey(down) } else if down { controller.cancelVoice(); controller.render() } }
+            if wake { DispatchQueue.main.async { controller.hotkey(down) } }
             return noErr
         }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return }
@@ -586,6 +591,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     private var pointer = NSPoint.zero
     private var waitingForHost = false
     private var yieldId: String?
+    // Back-to-back handoffs with no dispatched input between: wait 3, 6, 12 s, then for a click.
+    private var yields = 0
+    private var quiet: Double { 3 * Double(1 << max(0, min(yields, 3) - 1)) }
+    var idleLabel: String { yields >= 4 ? "等你忙完点继续" : "空闲 \(Int(quiet)) 秒后继续" }
 
     private func trackInput(_ id: String?) {
         let running = phase == "active"
@@ -593,9 +602,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             trackInputOff()
             return
         }
-        if activityTimer != nil && id == yieldId { return }
-        yieldId = id
+        // Every host answer clears the wait, even one that ignored the signal;
+        // an ignored idle then waits a full quiet period before asking again.
         waitingForHost = false
+        if activityTimer != nil && id == yieldId { lastActivity = sampleTime; return }
+        yieldId = id
         sampleTime = ProcessInfo.processInfo.systemUptime
         lastActivity = sampleTime
         pointerTime = sampleTime
@@ -624,7 +635,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             || changed(.otherMouseDown) || changed(.scrollWheel) || changed(.leftMouseDragged) || changed(.rightMouseDragged)))
         if let id = yieldId {
             if hit || NSEvent.pressedMouseButtons != 0 { lastActivity = now }
-            if now - lastActivity >= 3 {
+            if yields < 4 && now - lastActivity >= quiet {
                 waitingForHost = true
                 emit("idle", id: id)
             }
@@ -634,8 +645,15 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var lockPaused = false, awake: NSObjectProtocol?
+    // Keep the display awake only while a task runs: synthetic input does not reset the idle timer.
+    private func keepAwake(_ on: Bool) {
+        if on, awake == nil { awake = ProcessInfo.processInfo.beginActivity(options: .idleDisplaySleepDisabled, reason: "Deepfall 任务执行中") }
+        else if !on, let awake { ProcessInfo.processInfo.endActivity(awake); self.awake = nil }
+    }
     private func suspendForLock() {
-        if phase == "active" || phase == "stopping" || yieldId != nil { emit("pause") }
+        if phase == "active" || phase == "stopping" || yieldId != nil { emit("pause"); lockPaused = true }
+        keepAwake(false)
         activityTimer?.invalidate()
         activityTimer = nil
         collapse()
@@ -699,11 +717,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         voice = session
         notice = ""
         hint?.invalidate()
-        for mods in Set([0, combo?.mods ?? 0]) {
-            var ref: EventHotKeyRef?
-            if RegisterEventHotKey(UInt32(kVK_Escape), mods, EventHotKeyID(signature: 0x44464C4C, id: 2),
-                                   GetApplicationEventTarget(), 0, &ref) == noErr, let ref { escapes.append(ref) }
-        }
         emit("shown")
         render()
     }
@@ -723,18 +736,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         voice = nil
         queue.removeAll()
         if pending != nil { pending = nil; emit("voiceCancel") }
-        releaseEscape()
         notice = ""
-    }
-    func releaseEscape() {
-        for ref in escapes { UnregisterEventHotKey(ref) }
-        escapes = []
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         trackInputOff()
         cancelVoice()
-        releaseEscape()
         if let hotkey { UnregisterEventHotKey(hotkey) }
         if let handler { RemoveEventHandler(handler) }
         NSStatusBar.system.removeStatusItem(tray)
@@ -819,6 +826,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         menu.addItem(hotkeyMenu())
         if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
         if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
+        if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
         if phase == "active" || yieldId != nil { _ = item("停止当前任务", "stop") }
         menu.addItem(.separator())
         menu.addItem(blockMenu())
@@ -901,6 +909,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "toggle":
             if hidden { hidden = false; render(); startVoice() } else { collapse() }
         case "stop": stopNow()
+        case "continue": emit("idle", id: yieldId)
         case "disable": cancelVoice(); finishEditing(); input.string = ""; showReply = false; render(); emit(action)
         // The host sees its pipe close and exits with the panel.
         case "quit": NSApp.terminate(nil)
@@ -931,17 +940,21 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 return
             }
         }
+        // The heard line must not sit on top of the answer to it.
+        if type == "done" || (type == "reply" || type == "error") && !text.isEmpty, notice.hasPrefix("已听清") { hint?.invalidate(); notice = "" }
         switch type {
         case "status":
             let wasYielding = yieldId != nil
             phase = data["phase"] as? String ?? phase
+            yields = data["yields"] as? Int ?? 0
             trackInput(data["yieldId"] as? String)
+            keepAwake(phase == "active")
             if wasYielding != (yieldId != nil) {
                 tray.length = yieldId == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
                 tray.button?.imagePosition = .imageLeading
-                tray.button?.title = yieldId == nil ? "" : " 已暂停"
-                tray.button?.toolTip = yieldId == nil ? "Deepfall  " + shortcut : "你在操作电脑，空闲 3 秒后继续"
             }
+            tray.button?.title = yieldId == nil ? "" : yields >= 4 ? " 等你忙完点继续" : " 已暂停"
+            tray.button?.toolTip = yieldId == nil ? "Deepfall  " + shortcut : "你在操作电脑，" + idleLabel
             if wasYielding && phase == "ready" && !hidden { say("键鼠已空闲，继续任务", seconds: 1.6) }
             detail = data["detail"] as? String ?? ""
             if phase != "ready" { finished = false }
@@ -1029,7 +1042,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let status = ["active": "执行中", "stopping": "正在停止", "blocked": "请检查", "paused": "已暂停"]
         let state = finished ? "已完成" : status[phase] ?? "Deepfall"
         let prompt = pending != nil ? "识别中" : listening ? "正在听" : "点击打字"
-        let label = yieldId != nil ? "空闲 3 秒后继续" : notice.isEmpty ? prompt : notice
+        let label = yieldId != nil ? idleLabel : notice.isEmpty ? prompt : notice
         if !finished && !running && !listening, let logo = whale.image {
             title.image = logo
         } else {

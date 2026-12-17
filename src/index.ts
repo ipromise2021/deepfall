@@ -62,15 +62,15 @@ export function apply(ctx: Context) {
   let epoch = 0
   let listening: AbortController | undefined
   const blocklist = installBlocklist(ctx, () => panel.apps(), apps => panel.send({ type:'blocklist', apps }))
-  const controller = installControl(ctx, () => panel.names(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply, done) => {
+  const controller = installControl(ctx, () => panel.names(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply, kind) => {
     if (session?.agent !== agent) return
     if (reply === undefined || view.phase !== 'active') {
-      panel.send({ type:'status', phase:view.phase, yieldId:view.yieldId, detail:notices.get(agent) ?? (reply ? '就绪' : view.detail) })
+      panel.send({ type:'status', phase:view.phase, yieldId:view.yieldId, yields:view.yields, detail:notices.get(agent) ?? (reply ? '就绪' : view.detail) })
     }
     if (view.phase === 'blocked' || (view.phase === 'paused' && !view.detail.startsWith('已暂停'))) panel.send({type:'error',text:view.detail})
     // The model's bare receipt for a plain operation: the bar says so, no bubble.
-    if (done) panel.send({ type:'done' })
-    else if (reply) panel.send({ type:'reply', text:reply.replace(/^本机操作 · /, '') })
+    if (kind === 'done') panel.send({ type:'done' })
+    else if (reply) panel.send({ type:kind ?? 'reply', text:reply.replace(/^本机操作 · /, '') })
   })
   const notices = new WeakMap<Agent, string>()
   const missing = new WeakMap<Agent, 'accessibility' | 'screenRecording'>()
@@ -260,14 +260,18 @@ export function apply(ctx: Context) {
       return
     }
     if (action === 'activity' || action === 'idle') {
-      if (!session) return
-      if (action === 'activity') controller.yieldInput(session.agent)
-      else {
-        const model = session.agent.model.current()
-        if (!model) return
-        checkRoutes(ctx, model)
-        controller.idle(session.agent, id)
-      }
+      const agent = session?.agent
+      if (!agent) return
+      try {
+        if (action === 'activity') controller.yieldInput(agent)
+        else {
+          const model = agent.model.current()
+          if (!model) return
+          checkRoutes(ctx, model)
+          controller.idle(agent, id)
+        }
+      // Answer even an ignored signal, so the panel never waits on the host for good.
+      } finally { if (session?.agent === agent) panel.send({ type:'status', ...controller.status(agent) }) }
       return
     }
     if (action === 'ready') {
