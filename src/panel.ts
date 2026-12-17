@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { constants, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { closeSync, constants, createReadStream, mkdtempSync, openSync, rmSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,17 +30,20 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     if (process.platform !== 'darwin') throw Error('顶部悬浮窗仅适用于 Mac。')
     // Launch Services starts Deepfall.app as its own responsible process, so the
     // microphone grant is Deepfall's, never node's or a terminal's. Two named
-    // pipes in a private 0700 folder carry the JSON lines; their read-write ends
-    // never block or see EOF, and `open -W` returns when the panel exits.
+    // pipes in a private 0700 folder carry the JSON lines.
     const dir = mkdtempSync(join(tmpdir(), 'deepfall-panel-')), pipes = [join(dir, 'in'), join(dir, 'out')]
     execFileSync('/usr/bin/mkfifo', ['-m', '600', ...pipes])
-    const [stdin, stdout] = pipes.map((path, i) => new Socket({ fd: openSync(path, constants.O_RDWR), readable: i === 1, writable: i === 0 }))
+    const stdin = new Socket({ fd: openSync(pipes[0], constants.O_RDWR), readable: false, writable: true })
+    // On macOS a large panel write can fill the FIFO before a socket read
+    // event fires. Keep a file read pending so the writer can finish the line.
+    const stdout = createReadStream(pipes[1])
     // Its own session: closing the terminal that started the host never hangs it up.
     const app = Object.assign(spawn('/usr/bin/open', ['-n', '-W', '-a', bundle, '--stdin', pipes[0], '--stdout', pipes[1]],
       { stdio: 'ignore', detached: true }), { stdin, stdout })
     child = app
     app.once('error', e => ctx.logger.warn('Deepfall 面板未启动：%s', e.message))
     const lines = createInterface({ input: stdout, crlfDelay: Infinity })
+    lines.once('error', () => ctx.logger.warn('Deepfall 面板通信中断。'))
     lines.on('line', line => {
       if (child !== app) return
       let msg: Message
@@ -71,6 +74,10 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     app.once('close', () => {
       lines.close()
       stdin.destroy()
+      // Unblock a pending FIFO open if Launch Services failed before a writer attached.
+      if (stdout.pending) {
+        try { closeSync(openSync(pipes[1], constants.O_RDWR)) } catch {}
+      }
       stdout.destroy()
       rmSync(dir, { recursive: true, force: true })
       for (const done of scans.values()) done()
