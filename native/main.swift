@@ -77,7 +77,7 @@ final class Voice {
     func start() throws {
         try gate.prepare()
         let input = engine.inputNode, source = input.outputFormat(forBus: 0)
-        guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: Voice.format) else { throw CocoaError(.featureUnsupported) }
+        guard source.sampleRate > 0, source.channelCount > 0, let converter = AVAudioConverter(from: source, to: Voice.format) else { throw CocoaError(.featureUnsupported) }
         converter.downmix = true
         input.installTap(onBus: 0, bufferSize: 4096, format: source) { [weak self] buffer, _ in
             let data = Voice.convert(buffer, converter)
@@ -683,6 +683,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     func startVoice() {
         guard !hidden, recorder == nil, voice == nil, !awaitingPermission else { return }
         guard speech else { say("语音服务尚未就绪，请稍后点击麦克风"); return }
+        // With no input device the engine still reports a phantom format and installTap raises an uncatchable format-mismatch exception; fall back to typing.
+        guard AVCaptureDevice.default(for: .audio) != nil else { edit(); say("未检测到可用麦克风，请直接打字输入", seconds: 6); return }
         let denied = "请在系统设置的麦克风权限中允许 Deepfall"
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
