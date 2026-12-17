@@ -24,7 +24,7 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 
 type Phase = 'off' | 'ready' | 'active' | 'stopping' | 'paused' | 'blocked'
-type Status = { phase: Phase, detail: string }
+type Status = { phase: Phase, detail: string, yieldId?: string }
 type Step = {
   tools: ToolStep
   signal: AbortSignal
@@ -41,7 +41,8 @@ type Step = {
 // the order of its child results: n counts them, input and shot mark the last
 // dispatched input and the last screenshot.
 type Target = { appHandle: string, windowId?: string }
-type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number,
+type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number, tree?: string, read?: Target,
+  scrolls?: { target: string, count: number },
   refresh?: (content: readonly { type: string }[]) => Promise<void> }
 type Control = {
   agent: Agent
@@ -50,7 +51,10 @@ type Control = {
   cleanup?: Promise<void>
   step?: Step
   progress?: {
-    seen: Set<string>, repeats: number, warned?: boolean
+    seen: Set<string>, repeats: number, reads: number, since: number, recent: string[]
+    pointing?: { target: string, count: number }
+    lastFrame?: { id: string, table: string }
+    anchor?: { target: string, labels: Set<string>, digest: string }
     input?: { appHandle: string, windowId?: string, digest: string }
   }
   userText?: string
@@ -59,6 +63,9 @@ type Control = {
   failure?: string
   deadline?: string
   redirectId?: string
+  yieldId?: string
+  continuation?: string
+  needsRead?: boolean
   focus: Map<string, { windowId?: string, focusedWindowId?: string }>
   selectors: Map<string, string>
   helpers?: boolean
@@ -97,7 +104,7 @@ const refreshLimit = 3500
 const scanLimit = 800
 // Replaces DSH's generic checkpoint request in this session's summaries only.
 const brief = '请为接手的模型写一份桌面任务交接摘要，只输出摘要文字，不调用工具：用户原始目标（保留原话）、当前操作的应用与窗口、已完成项、待完成项、用户禁止或拒绝的事项、涉及的文件路径；已有摘要时合并其中仍成立的内容。丢弃过期的界面坐标、控件编号和已翻过页面的截图细节。'
-const scanHeader = '本张截图像素坐标（树里有编号的先按编号点，自绘目标再用 win.click([x,y])；点击后目标位置不变时，在一段程序里按顺序连点完再截一张图核对，只有弹窗、换页或布局变化时才中途停下重看）：'
+const scanHeader = '本图像素坐标（优先控件编号，已知操作合批，末尾只核对一次）：'
 // Host install paths (DSH packages, its work tree, file URLs) become [host];
 // stack lines left pointing only at host or Node internals are dropped. A
 // user's own document path carries none of these markers and stays intact.
@@ -150,6 +157,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   function show(s: Control, phase: Phase, detail: string) {
     if (s !== current) return
     s.view = { phase, detail }
+    if (phase === 'paused' && s.yieldId && !queued(s.agent) && !s.deadline)
+      s.view = { phase, detail: '已暂停，正在让出键鼠。空闲 3 秒后继续。', yieldId: s.yieldId }
     const reply = phase === 'ready' ? s.failure ?? s.reply ?? s.outcome : undefined
     notify(s.agent, s.view, reply, !s.failure && !!reply && silent(reply))
   }
@@ -208,6 +217,35 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
   }
 
+  // A temporary handoff uses exactly the stop path, including draining the
+  // old worker. Only a matching idle signal can continue this particular task.
+  function yieldInput(agent: Agent) {
+    const s = current
+    if (!s || s.agent !== agent || s.view.phase !== 'active' || !s.step || s.failure || s.cleanup) return
+    s.yieldId = randomUUID()
+    s.revision++
+    expLog('input-yield')
+    void halt(s)
+  }
+
+  function idle(agent: Agent, id?: string) {
+    const s = current
+    if (!s || s.agent !== agent || !id || id !== s.yieldId || id !== s.view.yieldId ||
+        s.view.phase !== 'paused' || s.cleanup || s.deadline || s.failure || queued(agent)) return
+    delete s.yieldId
+    checkReady(agent)
+    // The original request is already in the session. Do not send it twice or
+    // turn a suspended program (and its stale coordinates) into a new action.
+    const message = createUserMessage({
+      source: { kind: 'deepfall-notice', form: 'notice', summary: '临时让出控制后继续' },
+      content: [{ type: 'text', text: '键鼠已空闲，继续刚才未完成的任务。先重新读取目标窗口，再按原要求处理剩余部分。上一步可能已生效，不重放输入。保留用户改动，目标不明或存在冲突时停下说明。' }],
+    })
+    s.continuation = message.id
+    show(s, 'ready', '键鼠已空闲，正在重新核对目标窗口。')
+    expLog('input-resume')
+    agent.followup(message)
+  }
+
   async function command(agent: Agent, action: string, text?: string): Promise<Status> {
     if (action === 'start') {
       if (current) throw new Error('请先关闭已开启的电脑控制。')
@@ -218,6 +256,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     const s = current
     if (!s || s.agent !== agent) throw new Error('当前会话未开启电脑控制。')
+    if (s.yieldId) {
+      delete s.yieldId
+      if (s.view.yieldId) show(s, 'paused', '已暂停，键鼠已释放。')
+    }
     if (action === 'submit' && s.view.phase === 'ready') {
       if (!text?.trim()) throw Error('请输入操作要求。')
       checkReady(agent)
@@ -281,13 +323,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('agent/pre-step', async ({ agent, signal, messages, turn, step, modelSelection }, next) => {
     const s = current
     if (!s || s.agent !== agent) return next()
-    const fresh = messages.findLast(message => message.source.kind === 'user')
+    const fresh = messages.findLast(message => message.source.kind === 'user' || (!!s.continuation && message.id === s.continuation))
     if (s.step?.signal !== signal || signal.aborted || !flash(modelSelection) || (step === 1 && !fresh)) {
       void halt(s)
       return Promise.resolve({ kind: 'reject' as const })
     }
     if (fresh) {
-      s.progress = { seen: new Set(), repeats: 0 }
+      s.progress = { seen: new Set(), repeats: 0, reads: 0, since: 0, recent: [] }
       s.focus.clear()
       delete s.failure
       delete s.deadline
@@ -295,7 +337,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       delete s.reply
       // DSH preserves message identity through the inbox. Never quote the
       // redirect wrapper, injected instructions, tools or earlier messages.
-      const blocks = fresh.id === s.redirectId ? fresh.content.slice(1) : fresh.content
+      s.needsRead = fresh.id === s.continuation
+      const blocks = fresh.id === s.continuation ? [] : fresh.id === s.redirectId ? fresh.content.slice(1) : fresh.content
+      delete s.continuation
       s.userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text : undefined
       if (s.userText && messages.filter(m => m.source.kind === 'user').length === 1) {
         const apps = names()
@@ -317,20 +361,29 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     show(s, 'active', !s.step.local ? 'Flash 正在处理当前指令。' : s.step.local.summary ? '本机正在处理明确指令。' : '正在读取目标窗口。')
     let decision = await next()
     if (decision.kind !== 'reject') {
-      await offload(agent, !!fresh)
+      await offload(agent, !!fresh && !s.needsRead)
       // The panel's rules name its one skill; DSH's catalog lists unrelated ones.
       decision = { ...decision, messages: decision.messages.filter(m => m.source.kind !== 'skill-catalog') }
     }
     const progress = s.progress
-    if (decision.kind !== 'reject' && progress && progress.repeats >= 2 && !progress.warned &&
+    // A changed coordinate, a transient menu or a screenshot-only program used
+    // to evade exact input/tree matching. Evidence here only prompts a replan.
+    const pointing = progress?.pointing?.count ?? 0
+    const stalled = progress && (pointing >= 7 || progress.repeats >= 2 || progress.reads >= 5 ||
+      (progress.recent.length >= 5 && new Set(progress.recent).size <= 2))
+    if (decision.kind !== 'reject' && progress && progress.since >= (stalled ? 6 : 16) &&
         s.step?.signal === signal && !signal.aborted && !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply) {
-      progress.warned = true
-      expLog('notice', { turn, repeats: progress.repeats })
+      expLog('notice', { turn, pointing, repeats: progress.repeats, reads: progress.reads, rounds: progress.since, stalled: !!stalled })
+      progress.since = progress.reads = progress.repeats = progress.recent.length = 0
+      delete progress.anchor
+      delete progress.pointing
+      const goal = s.userText && s.userText.length <= 640 ? '本次指令（仅供核对，已完成的不要重做）' + s.userText + '\n' : ''
+      const reason = pointing >= 7 ? '已在同一窗口连续点击或拖动多次。若是可选调整，立即跳过，转到下一项。若属于必做步骤但无效，换用原生批量操作或其他控件。' : stalled ? '近期反复停在相似界面。若用户要求的结果没有实质进展，立即放下当前局部调整，先完成其余必需项；仅当它挡住后续步骤才换路径。不要重放已发出的操作。' : '任务已进行多轮，先核对还缺哪项必需结果。'
       // Loop requests are frozen. Admit the reminder once, as a non-user
       // notice scoped to the ongoing task in the panel's in-memory log.
       const notice = createUserMessage({
-        source: { kind: 'deepfall-notice', form: 'notice', summary: '本轮重复提醒' },
-        content: [{ type: 'text', text: '同样的操作重复后，画面未确认有变化。请换一种界面路径，或重新截图核对后再操作；不要为达到终点跳过用户指定的操作，无法确认时停下报告。' }],
+        source: { kind: 'deepfall-notice', form: 'notice', summary: '任务进度提醒' },
+        content: [{ type: 'text', text: goal + reason + '遵守指定的操作方式。按原话，下一步直接做尚缺的必需项，能成组完成的不要拆开。已满足就核实交付并结束，不追加修改。换路仍无进展就报告卡点。' }],
       })
       return { ...decision, messages: [...decision.messages, notice] }
     }
@@ -543,6 +596,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       // The program already showed a screenshot taken after its last input:
       // that is the newest view, so no second wait and read of the same window.
       if (!failed && run.shot > run.input && content.some(c => c.type === 'image')) return void expLog('refresh', { skipped: 'shown' })
+      // Re-reading an already displayed AX tree adds latency and can invalidate
+      // the element numbers Flash is about to use. Keep the fallback for hidden
+      // reads, failed operations and cross-window transitions.
+      if (!failed && run.read?.appHandle === target.appHandle && run.read.windowId === target.windowId &&
+          content.some(c => c.type === 'text' && 'text' in c && typeof c.text === 'string' && /\[\d+\] AX\w+/.test(c.text)))
+        return void expLog('refresh', { skipped: 'tree' })
       const t0 = Date.now()
       try {
         await wait(150, undefined, { signal: exec.signal })
@@ -563,12 +622,23 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const path = image && ctx.get('attachments')?.imageHostPath(image.attachment)
     if (!path || signal.aborted) return void expLog('scan', { scanStatus: 'skipped' })
     const t0 = Date.now()
+    // DSH stores immutable image objects by hash. Reuse OCR for an exact
+    // duplicate only, still returning the actual screenshot and its coordinates.
+    const progress = current?.progress
+    const id = digest(path)
+    if (progress?.lastFrame?.id === id) {
+      expLog('scan', { scanStatus: 'reused' })
+      return progress.lastFrame.table
+    }
     const stdout = await scanImage(path, signal, scanLimit)
     const scanMs = Date.now() - t0
     if (stdout === undefined) return void expLog('scan', { scanStatus: signal.aborted ? 'stopped' : scanMs >= scanLimit ? 'timeout' : 'error', scanMs })
     const table = stdout.trim().slice(0, 2500 - scanHeader.length - 1)
     expLog('scan', { scanStatus: 'ok', scanMs, scanItems: table ? table.split('\n').length : 0 })
-    return table && !signal.aborted ? `${scanHeader}\n${table}` : undefined
+    if (!table || signal.aborted) return
+    const result = `${scanHeader}\n${table}`
+    if (progress) progress.lastFrame = { id, table: result }
+    return result
   }
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const run = runs.get(exec.token)
@@ -595,6 +665,32 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     const table = !result.isError && s && s.agent === exec.agent && s.view.phase === 'active' && !s.failure
       ? await scan(content, exec.signal) : undefined
+    // Reuse the existing read. No extra screenshots or tool calls, and no
+    // screen text retained. Compare the visible labels without pixel jitter.
+    const progress = s?.progress
+    if (s && progress && s.agent === exec.agent && s.step?.tools === exec.toolStep && !exec.signal.aborted) {
+      progress.since++
+      progress.reads = run.input ? 0 : progress.reads + 1
+      const labels = Array.from((table ?? "").matchAll(/「([^」]+)」/gu), m => m[1]).sort()
+      let view = run.tree
+      if (labels?.length) {
+        const target = digest(run.seen?.appHandle, run.seen?.windowId)
+        const words = new Set(labels.map(word => digest(word)))
+        const anchor = progress.anchor
+        // Minor edits and cursor movement change OCR output without leaving
+        // the same screen. Compare to a fixed anchor to avoid gradual drift.
+        const common = anchor?.target === target ? [...words].filter(word => anchor.labels.has(word)).length : 0
+        if (anchor && common >= 0.8 * Math.max(words.size, anchor.labels.size)) view = anchor.digest
+        else {
+          view = digest(target, labels)
+          progress.anchor = { target, labels: words, digest: view }
+        }
+      }
+      if (view) {
+        progress.recent.push(view)
+        if (progress.recent.length > 6) progress.recent.shift()
+      } else progress.recent.length = 0
+    }
     const extra = [run.extra, table].filter((t): t is string => !!t).map(text => ({ type: 'text' as const, text }))
     return extra.length ? { ...decision, content: [...content, ...extra] } : decision
   })
@@ -632,11 +728,21 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       return '本会话仅允许电脑操作程序、文件、命令行、网页和办公文档工具。'
     }
     const op = exec.arguments as CuaOperation
+    if (s.needsRead && isInput(op)) return '接管后须先重新读取目标窗口，不可沿用之前的坐标或控件。'
     // The user's block list applies at once, to new and already granted handles.
     const refused = blocklist.check(op)
     if (refused) {
       s.failure = refused
       return refused
+    }
+    // A long loop can consume the entire program before the next model
+    // turn. DSH accepts multi-line deltas and can observe in the same program.
+    const run = runs.get(exec.parent.token)
+    if (run && op.method === 'scroll') {
+      const target = digest(op.params.appHandle, op.params.windowId)
+      const count = run.scrolls?.target === target ? run.scrolls.count + 1 : 1
+      if (count > 12) return '已连续滚动多次。请先看目标窗口当前内容，用一次合适的行数滚动或直接定位，勿重放循环。'
+      run.scrolls = { target, count }
     }
     // Mac keys are sent to the focused window of the app. Keep DSH's
     // native control and snapshot checks, and reject a known focus conflict
@@ -680,6 +786,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const op = exec.arguments as CuaOperation
     const code = result.isError ? result.error.info?.code : undefined
     probe?.(op, result.isError ? undefined : result.value, isInput(op))
+    if (code === 'USER_ACTIVE') { yieldInput(s.agent); return }
     if (code === 'APP_ACCESS_TIMED_OUT') s.failure = '等待应用访问授权超时，本轮已停止。'
     if (code === 'SYSTEM_INPUT_APPROVAL_TIMED_OUT') s.failure = '等待系统键鼠操作授权超时，本轮已停止。'
     if (code === 'APP_ACCESS_DENIED' || code === 'APP_ACCESS_REVOKED' || code === 'SYSTEM_INPUT_DENIED' || code === 'SYSTEM_INPUT_APPROVAL_CANCELLED')
@@ -691,10 +798,16 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       show(s, 'active', s.failure ?? '本次操作未确认，请先核对窗口。')
       return
     }
+    if (op.method === 'getState' || op.method === 'screenshot') delete s.needsRead
     blocklist.record(op, result.value)
     const run = runs.get(exec.parent.token)
     const value = result.value
-    if (run) { run.n++; if (op.method === 'screenshot') run.shot = run.n }
+    if (run) {
+      run.n++
+      if (op.method === 'screenshot') run.shot = run.n
+      if ((op.method === 'getState' || op.method === 'screenshot') &&
+          run.scrolls?.target === digest(op.params.appHandle, op.params.windowId)) delete run.scrolls
+    }
     if (op.method === 'getApp' && value && typeof value === 'object' && 'appHandle' in value && typeof value.appHandle === 'string') {
       s.selectors.set(value.appHandle, op.params.selector)
       if (run) run.seen = { appHandle: value.appHandle }
@@ -709,6 +822,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       // Pair each dispatched batch with just its first read of the same target.
       // Only the same input reaching the same state again counts as a repeat:
       // an unchanged tree alone proves nothing for a canvas or a picture.
+      if (run && state && typeof state === 'object' && 'tree' in state && typeof state.tree === 'string' && state.tree)
+        run.tree = digest(op.params.appHandle, op.params.windowId, state.tree.replace(/\[\d+\] AX/g, 'AX'))
+      if (run && run.tree && state && typeof state === 'object' && 'tree' in state && state.tree &&
+          !('truncated' in state && state.truncated)) run.read = run.seen
       const progress = s.progress
       const input = progress?.input
       const diff = op.params.showDiff === true
@@ -720,7 +837,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const key = digest(input.digest, op.params.windowId, diff, state.tree)
         progress.repeats = progress.seen.has(key) ? progress.repeats + 1 : 0
         progress.seen.add(key)
-        if (!progress.repeats) progress.warned = false
       }
     }
     if (op.method === 'getState' || op.method === 'screenshot') {
@@ -734,6 +850,14 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
           // Include earlier inputs in the batch, even if every batch ends with the same key.
           const { appHandle } = op.params
           const windowId = 'windowId' in op.params ? op.params.windowId : undefined
+          // Menus and selection handles can completely change the visible
+          // labels. A long run of pointer actions is a cue to check the goal,
+          // never evidence that an action succeeded or permission to retry it.
+          if (op.method === 'click' || op.method === 'drag') {
+            const target = digest(appHandle, windowId)
+            const last = s.progress.pointing
+            s.progress.pointing = { target, count: last?.target === target ? last.count + 1 : 1 }
+          } else if (op.method !== 'mouseMove') delete s.progress.pointing
           const previous = s.progress.input
           const same = previous?.appHandle === appHandle && (!windowId || !previous.windowId || previous.windowId === windowId)
           s.progress.input = {
@@ -741,7 +865,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
             digest: digest(same ? previous.digest : undefined, op.method, { ...op.params, snapshotId: undefined }),
           }
         }
-        if (run) run.input = run.n
+        if (run) { run.input = run.n; delete run.read }
         if (run && 'appHandle' in op.params) {
           run.last = { appHandle: op.params.appHandle, windowId: 'windowId' in op.params ? op.params.windowId : undefined }
         }
@@ -811,5 +935,5 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   function refuse(agent: Agent, text: string) {
     if (current?.agent === agent) current.failure ??= text
   }
-  return { status, command, settled, refuse }
+  return { status, command, settled, refuse, yieldInput, idle }
 }
