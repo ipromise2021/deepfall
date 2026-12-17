@@ -87,6 +87,9 @@ var dfDiscover = async (head, aliases, front, order, words) => {
     a.displayName.length > 1 && head.includes(a.displayName.toLowerCase())).map(({id,pid,displayName})=>({id,pid,displayName}))
   inspect({candidates, running:apps.map(({id,pid,displayName})=>displayName + " | " + id + (pid ? " | " + pid : ""))})
   const named = apps.filter(a => a.pid && (aliases.some(([,id]) => id === a.id) || candidates.some(c => c.id === a.id)))
+  // A stopped target or a short alias is not a reason to inspect another
+  // application's document. Let Flash resolve the target from the app list.
+  if (!named.length && (aliases.length || /打开|启动|切换到|进入|\b(?:open|launch|start|switch to)\b/iu.test(head))) return
   const match = named.length ? (named.length === 1 ? named[0] : undefined) : front && apps.find(a => a.pid === front.pid)
   if (!match || /deepfall/i.test(match.displayName + " " + match.id)) return
   const app = await cua.getApp(String(match.pid))
