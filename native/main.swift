@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon
 import CoreText
 import ImageIO
@@ -43,13 +44,66 @@ final class Entry: NSTextView {
     }
 }
 
+// One recording held in memory as 16 kHz mono 16-bit PCM, the canonical WAV
+// DSH's speech service accepts; written to a 0600 temp file only when sent.
+final class Voice {
+    static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
+    static let limit = 115 * 32000
+    let engine = AVAudioEngine()
+    var pcm = Data()
+
+    // The converter keeps its resampler state from one buffer to the next.
+    static func convert(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter) -> Data {
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return Data() }
+        var fed = false
+        _ = converter.convert(to: out, error: nil) { _, status in
+            if fed { status.pointee = .noDataNow; return nil }
+            fed = true
+            status.pointee = .haveData
+            return buffer
+        }
+        return out.int16ChannelData.map { Data(bytes: $0[0], count: Int(out.frameLength) * 2) } ?? Data()
+    }
+    func start(full: @escaping () -> Void) throws {
+        let input = engine.inputNode, source = input.outputFormat(forBus: 0)
+        guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: Voice.format) else { throw CocoaError(.featureUnsupported) }
+        converter.downmix = true
+        input.installTap(onBus: 0, bufferSize: 4096, format: source) { [weak self] buffer, _ in
+            let data = Voice.convert(buffer, converter)
+            DispatchQueue.main.async {
+                guard let self, self.engine.isRunning else { return }
+                self.pcm.append(data)
+                if self.pcm.count >= Voice.limit { full() }
+            }
+        }
+        engine.prepare()
+        try engine.start()
+    }
+    // Releases the microphone; nothing is written when discarded or under 0.3 s.
+    func stop(discard: Bool = false) -> String? {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        return discard || pcm.count < 9600 ? nil : Voice.write(pcm.prefix(Voice.limit))
+    }
+    static func write(_ pcm: Data) -> String? {
+        var wav = Data()
+        func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { wav.append(contentsOf: $0) } }
+        wav.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36 + pcm.count)); wav.append(contentsOf: Array("WAVEfmt ".utf8))
+        put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(16000)); put(UInt32(32000)); put(UInt16(2)); put(UInt16(16))
+        wav.append(contentsOf: Array("data".utf8)); put(UInt32(pcm.count))
+        let path = NSTemporaryDirectory() + "deepfall-voice-\(UUID().uuidString).wav"
+        return FileManager.default.createFile(atPath: path, contents: wav + pcm, attributes: [.posixPermissions: 0o600]) ? path : nil
+    }
+}
+
 final class Deepfall: NSObject, NSApplicationDelegate {
     let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     let glass = NSVisualEffectView()
     let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let blue = NSColor(srgbRed: 0.28, green: 0.87, blue: 1, alpha: 1)
     let title = NSButton(), gear = NSButton(), hide = NSButton(), stop = NSButton(), change = NSButton()
-    let send = NSButton()
+    let send = NSButton(), mic = NSButton()
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
     var phase = "ready", detail = "", reply = "", shortcut = ""
@@ -64,6 +118,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var combo: (key: UInt32, mods: UInt32)?
     var recorder: Any?, recordFrom: NSRunningApplication?
     var notice = "", hint: Timer?
+    // Speech: offered by the host; one recording or one transcription at a time.
+    var speech = false, holding = false, transcribing = false
+    var voice: Voice?, hold: Timer?, escapes = [EventHotKeyRef]()
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
         (UInt32(kVK_Space), UInt32(optionKey), "⌥ 空格"), (UInt32(kVK_Space), UInt32(optionKey | controlKey), "⌃⌥ 空格"),
@@ -135,6 +192,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         button(hide, "chevron.up", "收起或隐藏", #selector(collapse))
         button(send, "arrow.up.circle.fill", "发送，换行用 ⇧ 回车", #selector(submit), blue)
         send.symbolConfiguration = .init(pointSize: 21, weight: .medium)
+        button(mic, "mic", "说话：点一下开始，再点一下发送；也可以按住唤醒快捷键说话", #selector(toggleVoice), blue)
+        mic.symbolConfiguration = .init(pointSize: 17, weight: .medium)
         for (scroll, text) in [(box, input as NSTextView), (transcript, caption)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -273,7 +332,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     func registerShortcut() {
-        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var events = [kEventHotKeyPressed, kEventHotKeyReleased].map { EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0)) }
         let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, data in
             guard let event, let data else { return OSStatus(eventNotHandledErr) }
             var id = EventHotKeyID()
@@ -281,9 +340,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
             guard id.signature == 0x44464C4C else { return OSStatus(eventNotHandledErr) }
             let controller = Unmanaged<Deepfall>.fromOpaque(data).takeUnretainedValue()
-            DispatchQueue.main.async { controller.edit() }
+            let down = GetEventKind(event) == UInt32(kEventHotKeyPressed), wake = id.id == 1
+            DispatchQueue.main.async { if wake { controller.hotkey(down) } else if down { controller.cancelVoice() } }
             return noErr
-        }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return }
         // The user's own choice first; without one, ⌥ 空格 then ⌃⌥ 空格.
         let saved = UserDefaults.standard
@@ -401,7 +461,78 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         else { say("已取消，快捷键仍是 " + shortcut) }
     }
 
+    // A short press opens the input box; held past 0.35 s it records until released.
+    func hotkey(_ down: Bool) {
+        if down {
+            guard hold == nil, !holding else { return }
+            if voice != nil { holding = true; finishVoice(); return }
+            guard speech, recorder == nil, !transcribing else { edit(); return }
+            hold = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+                self?.hold = nil
+                self?.holding = true
+                self?.startVoice()
+            }
+        } else if let hold {
+            hold.invalidate()
+            self.hold = nil
+            edit()
+        } else if holding {
+            holding = false
+            finishVoice()
+        }
+    }
+    @objc func toggleVoice() {
+        if voice != nil { finishVoice() } else if !transcribing { startVoice() }
+    }
+    // Records only with the grant in place; the first use asks once and records next time.
+    func startVoice() {
+        let denied = "请到系统设置 → 隐私与安全性 → 麦克风 中允许 Deepfall"
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: break
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { ok in
+                DispatchQueue.main.async { self.say(ok ? "已允许使用麦克风，请再说一次" : denied, seconds: 6) }
+            }
+            return
+        default: say(denied, seconds: 6); return
+        }
+        let voice = Voice()
+        do { try voice.start { [weak self] in self?.finishVoice() } } catch { say("没有找到可用的麦克风"); return }
+        self.voice = voice
+        // Esc, alone or with the shortcut still held, cancels anywhere while this lasts.
+        for mods in Set([0, combo?.mods ?? 0]) {
+            var ref: EventHotKeyRef?
+            if RegisterEventHotKey(UInt32(kVK_Escape), mods, EventHotKeyID(signature: 0x44464C4C, id: 2),
+                                   GetApplicationEventTarget(), 0, &ref) == noErr, let ref { escapes.append(ref) }
+        }
+        say("正在听… " + (holding ? "松开发送" : "再点麦克风发送") + "，Esc 取消", seconds: 0)
+    }
+    func finishVoice() {
+        guard let voice else { return }
+        self.voice = nil
+        guard let path = voice.stop() else { releaseEscape(); say("没有录到声音，请再说一次"); return }
+        if panel.editing { finishEditing(submitted: true) }
+        transcribing = true
+        say("识别中…", seconds: 0)
+        context()
+        emit("voice", text: path)
+    }
+    func cancelVoice() {
+        if let voice { self.voice = nil; _ = voice.stop(discard: true) }
+        else if transcribing { transcribing = false; emit("voiceCancel") }
+        else { return }
+        holding = false
+        releaseEscape()
+        say("已取消，没有发送")
+    }
+    func releaseEscape() {
+        for ref in escapes { UnregisterEventHotKey(ref) }
+        escapes = []
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        _ = voice?.stop(discard: true)
+        releaseEscape()
         if let hotkey { UnregisterEventHotKey(hotkey) }
         if let handler { RemoveEventHandler(handler) }
         NSStatusBar.system.removeStatusItem(tray)
@@ -453,7 +584,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         emit("submit", text: text)
     }
 
-    @objc func stopNow() { emit("stop") }
+    @objc func stopNow() {
+        cancelVoice()
+        emit("stop")
+    }
     @objc func collapse() {
         if panel.editing { finishEditing() }
         else if showReply { showReply = false }
@@ -563,8 +697,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     func receive(_ line: String) {
         guard let data = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-              let type = data["type"] as? String else { return }
+              var type = data["type"] as? String else { return }
         let text = data["text"] as? String ?? ""
+        // What was heard shows in the bar and goes on as a typed instruction; a failure shows as an error.
+        if type == "voice" {
+            guard transcribing else { return }
+            transcribing = false
+            releaseEscape()
+            if data["error"] as? Bool != true { say("已听清：" + text); return }
+            notice = ""
+            type = "error"
+        }
         switch type {
         case "status":
             phase = data["phase"] as? String ?? phase
@@ -595,6 +738,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 self?.render()
             }
         case "animations": animations = data["on"] as? Bool; return
+        case "speech": speech = data["on"] as? Bool ?? false; render(); return
         case "blocklist":
             blocked = (data["apps"] as? [[String: Any]] ?? []).map { app in
                 var row = ["name": app["name"] as? String ?? ""]
@@ -662,17 +806,21 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         gear.contentTintColor = NSColor.white.withAlphaComponent(0.88)
         gear.toolTip = blocked.isEmpty ? "设置" : "设置 · 禁止名单 \(blocked.count) 个应用"
         let y = height - 36
-        title.frame = NSRect(x: 15, y: y, width: width - (running ? 196 : 88), height: 28)
+        title.frame = NSRect(x: 15, y: y, width: width - (running || transcribing ? 196 : 88), height: 28)
         gear.frame = NSRect(x: width - 64, y: y, width: 28, height: 28)
         hide.frame = NSRect(x: width - 36, y: y, width: 28, height: 28)
         change.isHidden = !running || editing
-        stop.isHidden = !running
+        stop.isHidden = !running && !transcribing
         change.frame = NSRect(x: width - 174, y: y + 1, width: 48, height: 26)
         stop.frame = NSRect(x: width - 120, y: y + 1, width: 48, height: 26)
         box.isHidden = !editing
         send.isHidden = !editing
+        mic.isHidden = !editing || !speech
+        mic.image = NSImage(systemSymbolName: voice == nil ? "mic" : "mic.fill", accessibilityDescription: voice == nil ? "说话" : "发送录音")
+        mic.contentTintColor = voice == nil ? blue : .systemRed
         if editing {
-            box.frame = NSRect(x: 10, y: extra + 9, width: width - 61, height: 55)
+            mic.frame = NSRect(x: width - 80, y: extra + 19, width: 32, height: 35)
+            box.frame = NSRect(x: 10, y: extra + 9, width: width - (speech ? 93 : 61), height: 55)
             input.minSize = box.contentSize
             input.setFrameSize(NSSize(width: box.contentSize.width, height: max(input.frame.height, box.contentSize.height)))
             send.frame = NSRect(x: width - 46, y: extra + 19, width: 36, height: 35)
@@ -915,6 +1063,20 @@ func scan(_ path: String) -> String? {
     if rest > 0 { notes.append("另有 \(rest) 条文字未列出。") }
     let out = lines.enumerated().map { "\($0.offset + 1). \($0.element)" } + notes
     return out.joined(separator: "\n")
+}
+
+// `wav <audio file>` runs a file through the recorder's own conversion and WAV
+// writer and prints the temp path: an offline check that needs no microphone.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "wav" {
+    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: CommandLine.arguments[2])),
+          let converter = AVAudioConverter(from: file.processingFormat, to: Voice.format),
+          let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else { exit(2) }
+    converter.downmix = true
+    var pcm = Data()
+    while (try? file.read(into: buffer)) != nil, buffer.frameLength > 0 { pcm.append(Voice.convert(buffer, converter)) }
+    guard let path = Voice.write(pcm.prefix(Voice.limit)) else { exit(2) }
+    print(path)
+    exit(0)
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {

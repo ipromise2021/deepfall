@@ -1,5 +1,9 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { constants, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -7,7 +11,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Known } from './blocklist.ts'
 import { expLog } from './exp-log.ts'
 
-export const executable = fileURLToPath(new URL('./Deepfall/Contents/MacOS/Deepfall', import.meta.url))
+const bundle = fileURLToPath(new URL('./Deepfall.app', import.meta.url))
+export const executable = join(bundle, 'Contents/MacOS/Deepfall')
 type Message = { action: string, id?: string, text?: string }
 export type Front = { name: string, id: string, pid: number }
 // The user's foreground app and front-to-back windows, excluding Deepfall and
@@ -23,14 +28,19 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   const scans = new Map<string, (text?: string) => void>()
   function start() {
     if (process.platform !== 'darwin') throw Error('顶部悬浮窗仅适用于 Mac。')
-    const env = Object.fromEntries(['HOME','PATH','TMPDIR','USER','LANG','LOGNAME','__CF_USER_TEXT_ENCODING']
-      .map(key => [key, process.env[key]]))
+    // Launch Services starts Deepfall.app as its own responsible process, so the
+    // microphone grant is Deepfall's, never node's or a terminal's. Two named
+    // pipes in a private 0700 folder carry the JSON lines; their read-write ends
+    // never block or see EOF, and `open -W` returns when the panel exits.
+    const dir = mkdtempSync(join(tmpdir(), 'deepfall-panel-')), pipes = [join(dir, 'in'), join(dir, 'out')]
+    execFileSync('/usr/bin/mkfifo', ['-m', '600', ...pipes])
+    const [stdin, stdout] = pipes.map((path, i) => new Socket({ fd: openSync(path, constants.O_RDWR), readable: i === 1, writable: i === 0 }))
     // Its own session: closing the terminal that started the host never hangs it up.
-    const app = spawn(executable, [], { stdio: ['pipe', 'pipe', 'ignore'], env, detached: true })
+    const app = Object.assign(spawn('/usr/bin/open', ['-n', '-W', '-a', bundle, '--stdin', pipes[0], '--stdout', pipes[1]],
+      { stdio: 'ignore', detached: true }), { stdin, stdout })
     child = app
-    app.stdin.on('error', () => { if (child === app) app.kill() })
     app.once('error', e => ctx.logger.warn('Deepfall 面板未启动：%s', e.message))
-    const lines = createInterface({ input: app.stdout, crlfDelay: Infinity })
+    const lines = createInterface({ input: stdout, crlfDelay: Infinity })
     lines.on('line', line => {
       if (child !== app) return
       let msg: Message
@@ -60,6 +70,9 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     })
     app.once('close', () => {
       lines.close()
+      stdin.destroy()
+      stdout.destroy()
+      rmSync(dir, { recursive: true, force: true })
       for (const done of scans.values()) done()
       if (app !== child) return
       child = undefined

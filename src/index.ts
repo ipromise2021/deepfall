@@ -21,6 +21,7 @@ import { openPanelSession } from './session.ts'
 import { installControl } from './control.ts'
 import { installBlocklist, refusal } from './blocklist.ts'
 import { expLog, installExpLog } from './exp-log.ts'
+import { hear } from './voice.ts'
 
 export const name = 'flash-control'
 export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
@@ -58,6 +59,7 @@ export function apply(ctx: Context) {
   let session: Awaited<ReturnType<typeof openPanelSession>> | undefined
   let opening: Promise<Agent> | undefined
   let epoch = 0
+  let listening: AbortController | undefined
   const blocklist = installBlocklist(ctx, () => panel.apps(), apps => panel.send({ type:'blocklist', apps }))
   const controller = installControl(ctx, () => panel.names(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply, done) => {
     if (session?.agent !== agent) return
@@ -261,6 +263,21 @@ export function apply(ctx: Context) {
       panel.send({type:'status', ...(agent ? controller.status(agent) : {phase:'off', detail:'随时开始'})})
       panel.send({type:'blocklist', apps:blocklist.list()})
       animations()
+      speech()
+      return
+    }
+    // A finished recording: transcribe it, show what was heard and send it as
+    // typed text, so idle starts a task and busy or paused redirects it.
+    if (action === 'voice' || action === 'voiceCancel') {
+      listening?.abort()
+      if (action === 'voiceCancel') return
+      const run = listening = new AbortController()
+      const heard = await hear(ctx.get('speechToText'), text ?? '', run.signal)
+      if (run.signal.aborted) return
+      listening = undefined
+      if ('error' in heard) return void panel.send({ type:'voice', error:true, text:heard.error })
+      panel.send({ type:'voice', text:heard.text })
+      await onPanel({ action:'submit', text:heard.text })
       return
     }
     if (action === 'animations-on' || action === 'animations-off') {
@@ -288,6 +305,8 @@ export function apply(ctx: Context) {
       return
     }
     if (!['submit','pause','stop','resume','takeover'].includes(action)) return
+    // The stop button also drops a transcription the panel has already given up.
+    if (action === 'stop') listening?.abort()
     const stop = ['stop','pause','takeover'].includes(action) ||
       (action === 'submit' && stopPhrase.test((text ?? '').normalize('NFKC').trim().replace(/[。！!.?？]+$/u,'')))
     if (stop && !opening && !session) return
@@ -306,6 +325,9 @@ export function apply(ctx: Context) {
     const preference = ctx.get('cuaAnimationPreference')
     if (preference) panel.send({ type:'animations', on:!preference.blocked.get() })
   }
+  // DSH's speech rows are optional: without them the panel shows no microphone.
+  const speech = () => panel.send({ type:'speech', on:!!ctx.get('speechToText') })
+  ctx.inject(['speechToText'], speech)
   ctx.inject(['cuaAnimationPreference'], scope => {
     animations()
     scope.effect(() => scope.cuaAnimationPreference.onChange(animations))

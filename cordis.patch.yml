@@ -10,6 +10,12 @@
       name: '@deepseek-ai/dsh-skill-office'
       config:
         pythonEnvironment: user
+    # DSH's own speech rows, DeepSeek cloud only: no local model, no listening port.
+    - id: speech-to-text
+      name: '@deepseek-ai/dsh-experimental-speech-to-text'
+      config: { defaultProvider: auto, autoOrder: [deepseek-asr] }
+    - id: speech-to-text-deepseek
+      name: '@deepseek-ai/dsh-speech-to-text-deepseek'
 # Reuse the everyday DSH's saved sign-in or key; unset, this home's own file.
 - id: credentials
   config:

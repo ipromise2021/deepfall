@@ -70,7 +70,7 @@ pkg="$DEEPFALL_HOME/profiles/deepfall/node_modules/dsh-flash-control"
 # 4. Deepfall.app for Finder and Spotlight, then the login item, which starts the host.
 mkdir -p "$apps"
 rm -rf "$apps/Deepfall.app"
-ditto "$pkg/lib/Deepfall" "$apps/Deepfall.app"
+ditto "$pkg/lib/Deepfall.app" "$apps/Deepfall.app"
 "$pkg/bin/deepfall" stop >/dev/null
 i=0; while "$pkg/bin/deepfall" status | grep -q '^宿主：运行中' && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 "$pkg/bin/deepfall" install

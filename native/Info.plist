@@ -10,5 +10,6 @@
 <key>CFBundleShortVersionString</key><string>0.11.0</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>按住快捷键或点击麦克风说话时录音，经 DeepSeek 转成文字后执行指令。</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
