@@ -6,6 +6,10 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImageBlock, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type {} from '@deepseek-ai/dsh-cua'
 import type {} from '@deepseek-ai/dsh-attachment'
+import type {} from '@deepseek-ai/dsh-compaction-basic'
+import type {} from '@deepseek-ai/dsh-compaction-image-offload/projection'
+import type {} from '@deepseek-ai/dsh-tool-skill'
+import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
@@ -40,7 +44,6 @@ type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: num
   refresh?: (content: readonly { type: string }[]) => Promise<void> }
 type Control = {
   agent: Agent
-  unmask: () => void
   view: Status
   revision: number
   cleanup?: Promise<void>
@@ -74,9 +77,9 @@ const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringi
 // DSH's native sandbox and approval. File search and editing tools, agents,
 // teams, schedules, workflows, goals, todos, plan mode and session control
 // stay hidden: they only give a no-thinking Flash more ways to pick the wrong
-// tool. Office tools appear after the office skill loads. job_output and
-// job_kill reach a command DSH moved to the background after its timeout.
-export const open = new Set(['read', 'bash', 'job_output', 'job_kill',
+// tool. Office tools appear after the office skill loads. The job tools
+// reach a command DSH moved to the background after its timeout.
+export const open = new Set(['read', 'bash', 'job_output', 'job_list', 'job_kill',
   'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate'])
 // A bash call without its own timeoutMs ends here instead of DSH's 120 s
 // default: one stuck command must not consume the whole task.
@@ -91,6 +94,8 @@ const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
 // summary of the same window from dfFind. Never more than the limit.
 const refreshLimit = 3500
 const scanLimit = 800
+// Replaces DSH's generic checkpoint request in this session's summaries only.
+const brief = '请为接手的模型写一份桌面任务交接摘要，只输出摘要文字，不调用工具：用户原始目标（保留原话）、当前操作的应用与窗口、已完成项、待完成项、用户禁止或拒绝的事项、涉及的文件路径；已有摘要时合并其中仍成立的内容。丢弃过期的界面坐标、控件编号和已翻过页面的截图细节。'
 const scanHeader = '本张截图像素坐标（可直接 win.click([x,y])；点击后目标位置不变时，在一段程序里按顺序连点完再截一张图核对，只有弹窗、换页或布局变化时才中途停下重看）：'
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
   return helpers + String.raw`
@@ -137,7 +142,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   function forget(s: Control) {
     if (s !== current) return
     current = undefined
-    s.unmask()
     notify(s.agent, status(s.agent))
   }
 
@@ -193,12 +197,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (action === 'start') {
       if (current) throw new Error('请先关闭已开启的电脑控制。')
       checkReady(agent)
-      // restrict() rejects run_code and any allow name not yet inherited
-      // (office tools load later), so hide the rest by name instead.
-      const deny = ctx.tools.getAll(agent).map(t => t.name)
-        .filter(name => ![program, 'cua', 'run_code', ...open].includes(name))
-      const unmask = deny.length ? agent.ctx.tools.restrict({ deny }) : () => {}
-      current = { agent, unmask, revision: 0, focus: new Map(), selectors: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
+      current = { agent, revision: 0, focus: new Map(), selectors: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
       notify(agent, current.view)
       return status(agent)
     }
@@ -301,7 +300,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (fresh.id === s.redirectId) delete s.redirectId
     }
     show(s, 'active', !s.step.local ? 'Flash 正在处理当前指令。' : s.step.local.summary ? '本机正在处理明确指令。' : '正在读取目标窗口。')
-    const decision = await next()
+    let decision = await next()
+    if (decision.kind !== 'reject') {
+      await offload(agent, !!fresh)
+      // The panel's rules name its one skill; DSH's catalog lists unrelated ones.
+      decision = { ...decision, messages: decision.messages.filter(m => m.source.kind !== 'skill-catalog') }
+    }
     const progress = s.progress
     if (decision.kind !== 'reject' && progress && progress.repeats >= 2 && !progress.warned &&
         s.step?.signal === signal && !signal.aborted && !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply) {
@@ -318,11 +322,41 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     return decision
   }, { prepend: true })
 
+  // Keep the newest three screenshots. Unread ones reaching nine drop the
+  // oldest six at once, so the cached prefix breaks once per batch; a new task
+  // drops all earlier ones. Same durable event as dsh-compaction-image-offload.
+  async function offload(agent: Agent, all: boolean) {
+    const session = agent.session
+    const events = new Map((await session.readEvents()).map(e => [e.seq, e]))
+    const live: [SessionSeq, number][] = []
+    for (const seq of session.surface.nodes) {
+      const event = events.get(seq)
+      if (event?.type !== 'user/message' && event?.type !== 'tool/result') continue
+      let index = 0
+      for (const block of session.deriveEventMessage(event)?.content ?? [])
+        if (block.type === 'image') { if (!block.offloaded) live.push([seq, index]); index++ }
+    }
+    const count = all ? live.length : live.length >= 9 ? live.length - 3 : 0
+    if (!count) return
+    const targets = new Map<SessionSeq, number[]>()
+    for (const [seq, index] of live.slice(0, count)) targets.set(seq, [...targets.get(seq) ?? [], index])
+    try {
+      session.append('image/offload', { targets: [...targets].map(([seq, imageIndexes]) => ({ seq, imageIndexes })) })
+      expLog('offload', { count, reason: all ? 'task' : 'batch' })
+    } catch { expLog('offload', { count: 0, reason: 'failed' }) }
+  }
+
   // Use the native stream routing point. Only this turn's exact session and
   // abort signal may consume a local decision. The normal agent loop owns
   // history, application approval, each child dispatch, and cancellation.
   ctx.on('llm/stream', async function* (options, next): AsyncGenerator<StreamChunk> {
     const s = current, step = s?.step
+    if (s && options.purpose === 'compaction' && options.sessionId === s.agent.session.id) {
+      const last = options.messages.at(-1)
+      return yield* last?.role === 'user' && !(last.content[0]?.type === 'text' && last.content[0].text === brief)
+        ? ctx.llm.stream({ ...options, messages: [...options.messages.slice(0, -1), { role: 'user', content: [{ type: 'text', text: brief }] }] })
+        : next()
+    }
     if (!s || !step || options.sessionId !== s.agent.session.id || options.signal !== step.signal ||
         options.purpose || !flash(options)) return yield* next()
     step.signal.throwIfAborted()

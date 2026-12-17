@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
+import type {} from '@deepseek-ai/dsh-session-title'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { buildSessionHeader, checkSessionLog, type SessionId } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
@@ -21,31 +22,50 @@ const identity = '你是 Deepfall，在用户的 Mac 上替用户操作桌面应
 // withdraws them; restricted tools already drop their own guidance.
 const kept = new Set(['harness:identity', persona, 'computer-use:dsh-cua', 'flash-control:desktop', 'tools:ptc-only', 'tools:sdk',
   'tool:jobs', ...[program, ...open].map(name => `tool:${name}`)])
+// Runtime context kept: the working directory and the sandbox and approval
+// policies. Host URLs, source paths and other plugins' command lines go.
+const contexts = new Set(['working-directory:current', 'sandbox:policy', 'approval:policy'])
+// No preset: the official parts this panel needs, taken by name from the host
+// loader (the copies DSH already runs, never bundled). No rules files,
+// persona, skill folders, agents, schedules or plugin tools; file tools only read.
+const parts: [string, object?][] = [['tool-bash'], ['tool-fs', { write: false, edit: false }], ['tool-jobs'],
+  ['tool-web', { fetch: true, searchTimeoutMs: 60000 }], ['tool-skill'], ['tool-document']]
+const compaction: [string, object?][] = [['compaction-basic'],
+  ['compaction-tool-result-pruner', { thresholdChars: 8192, headChars: 4096, tailChars: 1024 }]]
 
 export async function openPanelSession(ctx: Context): Promise<{ agent: Agent, close: () => Promise<void> }> {
-  const presets = ctx.get('agentPresets')
+  const loader = ctx.get('loader')
   const defaults = ctx.get('agentDefaultModel')
   const service = ctx.get('sessionData')
-  if (!presets || !defaults || !service) throw Error('DSH 标准会话服务尚未就绪，请稍后再试。')
+  if (!loader || !defaults || !service) throw Error('DSH 标准会话服务尚未就绪，请稍后再试。')
+  const load = async (scope: Context, list: [string, object?][]) => {
+    for (const [name, config] of list) scope.plugin(loader.unwrapExports(await loader.import(`@deepseek-ai/dsh-${name}`)), config)
+  }
 
   // Give the panel's log no persistent writer.
   const id = brandString<SessionId>(`deepfall-${randomUUID()}`)
-  const { id: agentPreset } = await presets.resolve('standard')
   mkdirSync(cwd, { recursive: true })
-  const header = buildSessionHeader(id, { cwd, agentPreset, origin: 'side' })
+  const header = buildSessionHeader(id, { cwd, origin: 'side' })
   const data = new ArraySessionData(checkSessionLog(id, header, undefined, undefined, 'snapshot'), service)
   const handle = await ctx.agents.createFromData(data, {
     mode: 'create',
     // The existing start command pins Flash before the first turn. No model-switch notices.
     agentOptions: defaults.currentSelection(),
     async setup(agentCtx) {
-      await presets.mount(agentCtx, agentPreset)
+      await load(agentCtx, parts)
+      await load(agentCtx.isolate('compaction').isolate('toolResultPruner'), compaction)
+      // Host-level tools (MCP servers, other plugins), also ones that connect
+      // later, stay out; this session's own tools and cua_run_code remain.
+      agentCtx.tools.restrict({ allow: [] })
       agentCtx.systemPrompt.section({ name: persona, order: agentCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), text: identity })
       agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
         const assembly = await next()
-        return { ...assembly, sections: assembly.sections.map(s => kept.has(s.name) || s.retire ? s : { ...s, text: '' }) }
+        return { ...assembly, sections: assembly.sections.map(s => kept.has(s.name) || s.retire ? s : { ...s, text: '' }),
+          contexts: assembly.contexts.filter(c => contexts.has(c.name)) }
       })
     },
   })
+  // A fixed title before the first message: no title model request.
+  try { ctx.get('sessionTitle')?.rename(handle.agent.session, 'Deepfall') } catch {}
   return { agent: handle.agent, close: () => handle.dispose() }
 }

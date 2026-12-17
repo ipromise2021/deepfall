@@ -33,10 +33,9 @@ export function checkRoutes(ctx: Context, selection: Readonly<ModelSelection>) {
       if (new URL(url).origin !== 'https://api.deepseek.com') throw Error('请选择 DeepSeek 官方服务地址。')
       found = true
     }
-    const summarize = name === '@deepseek-ai/dsh-compaction-basic'
-    if (!summarize && !/^@deepseek-ai\/dsh-session-title-.*-llm$/.test(name)) continue
-    const target = field(config, summarize ? 'summarizationModel' : 'model')
-    const source = field(config, summarize ? 'summarizationProvider' : 'provider')
+    // The panel mounts its own summarizer, which follows the session's model.
+    if (!/^@deepseek-ai\/dsh-session-title-.*-llm$/.test(name)) continue
+    const target = field(config, 'model'), source = field(config, 'provider')
     if ((target || source) && (target !== model || source !== provider)) {
       throw Error('标题或摘要另设了其他模型，请改为跟随当前会话。')
     }
