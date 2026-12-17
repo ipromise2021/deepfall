@@ -19,12 +19,16 @@ env_row() { [ -n "$2" ] && printf '  <key>%s</key><string>%s</string>\n' "$1" "$
 
 case "$1" in
 run)
+  # DSH prioritizes stored credentials over the environment. Keep a dedicated
+  # Keychain choice independent of both the daily API key and the ASR account.
+  credentials="$daily/.credentials.yaml"
+  [ -z "$DEEPFALL_KEYCHAIN_SERVICE" ] || credentials="$home/.credentials.yaml"
   # Foreground, for launchd. Clean environment first: no Node runs before this
   # line. The model key is read from the keychain after the wipe and never
   # appears in an argument.
   exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TMPDIR="$TMPDIR" LANG=zh_CN.UTF-8 \
     PATH="$node:/usr/bin:/bin:/usr/sbin:/sbin" \
-    DSH_HOME="$home" DSH_AGENTS_HOME="$home/agents" DEEPFALL_CREDENTIALS_PATH="$daily/.credentials.yaml" \
+    DSH_HOME="$home" DSH_AGENTS_HOME="$home/agents" DEEPFALL_CREDENTIALS_PATH="$credentials" \
     /bin/sh -c 'pgrep -qf "$2 --profile deepfall" && { echo "Deepfall 已在运行。"; exit 0; }
       mkdir -p "$DSH_AGENTS_HOME" || exit 1
       [ -n "$1" ] && { DEEPSEEK_API_KEY="$(security find-generic-password -s "$1" -w)" && export DEEPSEEK_API_KEY || exit 1; }
@@ -72,7 +76,7 @@ start)
     nohup "$self" run </dev/null >>"$log" 2>&1 &
     echo "（没有安装开机自启，已在后台启动；运行 deepfall install 可交给系统托管。）"
   fi
-  echo "Deepfall 已启动，按唤醒快捷键（默认 ⌥ 空格，可在小窗菜单里更改）呼出小窗。"
+  echo "Deepfall 已启动，按唤醒快捷键（默认 ⌥ 空格，可在顶部菜单栏更改）唤醒语音，再按收起并关麦。"
   ;;
 stop)
   if loaded && pids >/dev/null && launchctl kill SIGTERM "$domain/$label" 2>/dev/null; then echo "已通知 Deepfall 退出。"

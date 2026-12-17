@@ -2,6 +2,7 @@
 # Deepfall one-step installer for macOS; no administrator rights needed.
 #   curl -fsSL <release>/install.sh | sh                 the latest release
 #   DEEPFALL_VERSION=x.y.z sh install.sh                  one release
+#   curl -fsSL <release>/install.sh | sh -s -- --setup-key    set or replace the private API key
 #   sh install.sh --tgz <dsh-flash-control-x.y.z.tgz>     a local package (checked
 #                                                         against a SHA256SUMS beside it, if any)
 # DEEPFALL_KEYCHAIN_SERVICE, when set, names the keychain item holding the model
@@ -14,11 +15,13 @@ root="$HOME/Library/Application Support/Deepfall"
 export DEEPFALL_HOME="${DEEPFALL_HOME:-$root/home}" DEEPFALL_HOST="${DEEPFALL_HOST:-$root/host}"
 apps="${DEEPFALL_APPS_DIR:-$HOME/Applications}"
 tgz=""
+setup_key=no
 while [ $# -gt 0 ]; do
   case "$1" in
   --tgz) tgz="${2:?}"; shift 2 ;;
   --version) DEEPFALL_VERSION="${2:?}"; shift 2 ;;
-  *) echo "用法：install.sh [--version x.y.z | --tgz <安装包>]" >&2; exit 2 ;;
+  --setup-key) setup_key=yes; shift ;;
+  *) echo "用法：install.sh [--version x.y.z | --tgz <安装包>] [--setup-key]" >&2; exit 2 ;;
   esac
 done
 fail() { echo "安装中止：$*" >&2; exit 1; }
@@ -27,17 +30,36 @@ fail() { echo "安装中止：$*" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || fail "Deepfall 只支持 macOS。"
 os=$(sw_vers -productVersion); major=${os%%.*}; minor=${os#*.}; minor=${minor%%.*}
 [ "$major" -gt 15 ] || { [ "$major" -eq 15 ] && [ "$minor" -ge 4 ]; } || fail "需要 macOS 15.4 或更新版本（当前 ${os}）。"
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 node=""
-for n in "${DEEPFALL_NODE_DIR:+$DEEPFALL_NODE_DIR/node}" "$(command -v node || true)" \
+version=26.15.0
+runtime="$root/node-v$version"
+for n in "${DEEPFALL_NODE_DIR:+$DEEPFALL_NODE_DIR/node}" "$runtime/bin/node" "$(command -v node || true)" \
          /opt/homebrew/opt/node@26/bin/node /usr/local/opt/node@26/bin/node; do
-  [ -n "$n" ] && [ -x "$n" ] && "$n" -e 'const [a,b,c]=process.versions.node.split(".").map(Number)
+  [ -n "$n" ] && [ -x "$n" ] && { [ -x "$(dirname "$n")/npm" ] || command -v npm >/dev/null; } &&
+    "$n" -e 'const [a,b,c]=process.versions.node.split(".").map(Number)
     process.exit(a===24&&(b>22||b===22&&c>=3)||a>26||a===26&&(b>13||b===13&&c>=1)?0:1)' && { node="$n"; break; }
 done
-[ -n "$node" ] || fail "需要 Node 26.13.1 或更新（或 24.22.3 以上的 24.x）。可运行：brew install node@26"
-export DEEPFALL_NODE_DIR="$(dirname "$node")" PATH="$(dirname "$node"):$DEEPFALL_HOST/node_modules/.bin:$PATH"
+if [ -z "$node" ]; then
+  # Node's published SHASUMS256.txt. Keep this private runtime off the user's PATH.
+  case $(uname -m) in
+    arm64) arch=arm64; sha=6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406 ;;
+    x86_64) arch=x64; sha=4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06 ;;
+    *) fail "不支持的 Mac 架构。" ;;
+  esac
+  echo "正在为 Deepfall 安装独立 Node.js $version（含 npm）…"
+  curl -fsSL "https://nodejs.org/dist/v$version/node-v$version-darwin-$arch.tar.gz" -o "$work/node.tgz" ||
+    fail "无法下载 Node.js，可从 nodejs.org 安装 Node.js $version 后重试。"
+  (cd "$work" && echo "$sha  node.tgz" | shasum -a 256 -c -) || fail "Node.js 校验失败。"
+  mkdir -p "$root" "$work/node"
+  tar -xzf "$work/node.tgz" --strip-components 1 -C "$work/node"
+  [ ! -e "$runtime" ] || fail "已有的运行时无法使用，请检查 $runtime。"
+  mv "$work/node" "$runtime"
+  node="$runtime/bin/node"
+fi
+export DEEPFALL_NODE_DIR="$(dirname "$node")" PATH="$(dirname "$node"):$PATH"
 
 # 2. The package, checked against the release's SHA256SUMS. Kept: the profile installs from it.
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 if [ -z "$tgz" ]; then
   if [ -n "${DEEPFALL_VERSION:-}" ]; then url="$repo/releases/download/v$DEEPFALL_VERSION"; else url="$repo/releases/latest/download"; fi
   echo "下载 Deepfall 安装包…"
@@ -61,13 +83,36 @@ cp "$tgz" "$DEEPFALL_HOME/packages/$name"; tgz="$DEEPFALL_HOME/packages/$name"
 tar -xzf "$tgz" -C "$work" package/package.json
 dsh=$(node -p 'require(process.argv[1]).engines.dsh' "$work/package/package.json")
 echo "安装 DSH 宿主 ${dsh}…"
-npm install --silent --no-fund --no-audit --prefix "$DEEPFALL_HOST" "@deepseek-ai/dsh@$dsh" pnpm@11.25.0 </dev/null
+npm install --loglevel=error --no-update-notifier --no-fund --no-audit --prefix "$DEEPFALL_HOST" "@deepseek-ai/dsh@$dsh" pnpm@11.25.0 </dev/null
 echo "安装 Deepfall 插件…"
-DSH_HOME="$DEEPFALL_HOME" dsh plugin --profile deepfall add "$tgz" </dev/null
+PATH="$DEEPFALL_HOST/node_modules/.bin:$PATH" DSH_HOME="$DEEPFALL_HOME" \
+  dsh plugin --profile deepfall add "$tgz" --config.update-notifier=false </dev/null
 pkg="$DEEPFALL_HOME/profiles/deepfall/node_modules/dsh-flash-control"
 [ -x "$pkg/bin/deepfall" ] || fail "插件没有装好：$pkg"
 
-# 4. Deepfall.app for Finder and Spotlight, then the login item, which starts the host.
+# 4. Preserve a previous choice on upgrades. Only the OS prompt sees the key.
+plist="${LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/app.deepfall.host.plist"
+if [ -z "${DEEPFALL_KEYCHAIN_SERVICE+x}" ] && [ -f "$plist" ] &&
+   [ "$(plutil -extract EnvironmentVariables.DEEPFALL_HOME raw -o - "$plist" 2>/dev/null || true)" = "$DEEPFALL_HOME" ]; then
+  DEEPFALL_KEYCHAIN_SERVICE=$(plutil -extract EnvironmentVariables.DEEPFALL_KEYCHAIN_SERVICE raw -o - "$plist" 2>/dev/null || true)
+fi
+if [ "$setup_key" = no ] && [ -z "${DEEPFALL_KEYCHAIN_SERVICE:-}" ] && [ ! -s "${DAILY_DSH_HOME:-$HOME/.dsh}/.credentials.yaml" ]; then
+  echo "未发现日常 DSH 凭据。可在 https://platform.deepseek.com/api_keys 获取 API Key，或以后重跑安装器并加 --setup-key。"
+  if [ -t 1 ] && ( : </dev/tty ) 2>/dev/null; then
+    printf '现在将 DeepSeek API Key 存入本机钥匙串？[y/N] ' >/dev/tty
+    IFS= read -r answer </dev/tty || answer=
+    case "$answer" in y|Y|yes|YES) setup_key=yes ;; esac
+  fi
+fi
+if [ "$setup_key" = yes ]; then
+  echo "请在钥匙串提示中输入 DeepSeek API Key，输入时不会显示字符。"
+  DEEPFALL_KEYCHAIN_SERVICE=app.deepfall.api-key
+  /usr/bin/security add-generic-password -U -a Deepfall -s "$DEEPFALL_KEYCHAIN_SERVICE" -w </dev/tty ||
+    fail "未能保存密钥。请在终端重跑安装器并加 --setup-key。"
+fi
+export DEEPFALL_KEYCHAIN_SERVICE
+
+# 5. Deepfall.app for Finder and Spotlight, then the login item, which starts the host.
 mkdir -p "$apps"
 rm -rf "$apps/Deepfall.app"
 ditto "$pkg/lib/Deepfall.app" "$apps/Deepfall.app"
@@ -75,6 +120,6 @@ ditto "$pkg/lib/Deepfall.app" "$apps/Deepfall.app"
 i=0; while "$pkg/bin/deepfall" status | grep -q '^宿主：运行中' && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 "$pkg/bin/deepfall" install
 "$pkg/bin/deepfall" start
-echo "安装完成。也可以双击“应用程序”里的 Deepfall 呼出小窗；首次使用请在小窗菜单点“检查系统授权”。"
+echo "安装完成。也可以双击“应用程序”里的 Deepfall 呼出小窗；首次使用请在顶部菜单栏点“检查系统授权”。"
 }
 main "$@"

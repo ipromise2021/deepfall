@@ -3,6 +3,9 @@ import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-launch-environment'
 import type {} from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-deepseek-account'
+import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const model = 'deepseek-flash'
 const native = new Map([
@@ -43,13 +46,23 @@ export function checkRoutes(ctx: Context, selection: Readonly<ModelSelection>) {
   if (!found) throw Error('当前环境没有启用官方 Flash 模型服务。')
 }
 
+// The isolated profile defaults to the API route even for account-only users.
+// Check presence through DSH, never read a token or switch on a request error.
+export async function flashProvider(ctx: Context) {
+  const key = brandString<CredentialRef>('DEEPSEEK_API_KEY')
+  if ((await ctx.get('credentials')?.describe(key))?.configured) return 'deepseek-official'
+  if ((await ctx.get('deepseekAccount')?.getState())?.status === 'credential-stored') return 'deepseek-account'
+  return undefined
+}
+
 export async function prepareFlash(ctx: Context, agent: Agent, signal: AbortSignal) {
-  const current = agent.model.current()
-  const provider = current?.provider ?? 'deepseek-official'
+  const current = agent.model.current()?.provider
+  const provider = !current || current === 'deepseek-official' ? await flashProvider(ctx) : current
+  if (!provider) throw Error('请用安装器的 --setup-key 设置 DeepSeek API Key，或先在 DSH 登录官方账号。')
   const target: ModelSelection = { provider, model }
   checkRoutes(ctx, target)
   const listed = await ctx.llm.listModels(provider)
-  if (!listed.some(m => m.id === model)) throw Error('未找到 Flash，请先在 DSH 配置官方账号或密钥。')
+  if (!listed.some(m => m.id === model)) throw Error('未找到 Flash，请检查 DeepSeek 账号、API Key 和网络。')
   const info = await ctx.llm.resolveModelInfo(provider, model, signal)
   if (!info.inputModalities?.includes('image')) throw Error('当前 Flash 配置未提供图像输入。')
   const efforts = info.reasoning?.efforts ?? []
