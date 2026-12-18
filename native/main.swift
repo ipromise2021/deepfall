@@ -217,11 +217,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let box = NSScrollView(), transcript = NSScrollView()
     // The live drawer under the bar: the code Flash is writing and each step, off until the user opens it.
     let drawer = NSScrollView(), log = NSTextView(), peek = NSButton()
-    var beat = "", traceOn = UserDefaults.standard.bool(forKey: "trace.open"), drawerWas = false
-    var phase = "ready", detail = "", reply = "", shortcut = ""
-    var blocked = [[String: String]]()
+    var beat = "", drawerWas = false
+    var traceOn = UserDefaults.standard.bool(forKey: "trace.open") { didSet { settings.changed() } }
+    var phase = "ready", detail = "", reply = ""
+    var shortcut = "" { didSet { onboarding.setup.hotkey = shortcut } }
+    var blocked = [[String: String]]() { didSet { settings.changed() } }
     var hidden = true, showReply = false, error = false, finished = false
-    var animations: Bool?
+    var animations: Bool? { didSet { settings.changed() } }
     var timer: Timer?, flash: Timer?
     var previous: NSRunningApplication?
     var front: NSRunningApplication?
@@ -234,6 +236,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var voice: Voice?
     var queue = [Data](), pending: String?
     lazy var onboarding = Onboarding(setup: Setup(bridged: true))
+    lazy var settings = Settings(app: self)
     var clipSaved: [[NSPasteboard.PasteboardType: Data]]?, clipOwned = 0, clipTimer: Timer?
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
@@ -364,15 +367,18 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let setup = onboarding.setup
         setup.emit = { [weak self] action, text in self?.emit(action, text: text) }
         setup.hotkeys = presets.map { $0.label }
-        setup.hotkey = shortcut
         setup.pickHotkey = { [weak self] i in
             guard let self else { return }
             self.useHotkey(self.presets[i].key, self.presets[i].mods, self.presets[i].label, save: true)
-            setup.hotkey = self.shortcut
         }
         setup.tryPrompt = { [weak self] text in self?.tryPrompt(text) }
         onboarding.finished = { [weak self] in self?.say("按 " + (self?.shortcut ?? "") + " 唤醒语音，随时开始") }
         if !OnboardingFlow.done { onboarding.show() }
+        // Back from an account change that restarted the host: the same pane again.
+        if let pane = UserDefaults.standard.object(forKey: "settings.reopen") as? Int {
+            UserDefaults.standard.removeObject(forKey: "settings.reopen")
+            settings.show(Pane(rawValue: pane))
+        }
         // A second open of Deepfall.app, from Finder or Spotlight, asks this panel for the input box.
         DistributedNotificationCenter.default().addObserver(forName: .init("app.deepfall.show"), object: nil, queue: .main) { [weak self] _ in self?.reopen() }
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
@@ -540,33 +546,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         render()
     }
 
-    func hotkeyMenu() -> NSMenuItem {
-        let root = NSMenuItem(title: "唤醒快捷键", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        var known = false
-        for (i, preset) in presets.enumerated() {
-            let row = sub.addItem(withTitle: preset.label + (i == 0 ? "（默认）" : ""), action: #selector(pickHotkey(_:)), keyEquivalent: "")
-            row.target = self
-            row.representedObject = i
-            if let combo, combo.key == preset.key, combo.mods == preset.mods { row.state = .on; known = true }
-        }
-        if !known, combo != nil {
-            let row = sub.addItem(withTitle: shortcut, action: nil, keyEquivalent: "")
-            row.state = .on
-            row.isEnabled = false
-        }
-        sub.addItem(.separator())
-        for (title, action) in [("录制新快捷键…", #selector(recordHotkey)), ("恢复默认（⌥ 空格）", #selector(resetHotkey))] {
-            sub.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
-        }
-        root.submenu = sub
-        root.isEnabled = handler != nil
-        return root
-    }
-    @objc func pickHotkey(_ sender: NSMenuItem) {
-        guard let i = sender.representedObject as? Int else { return }
-        useHotkey(presets[i].key, presets[i].mods, presets[i].label, save: true)
-    }
     @objc func resetHotkey() { useHotkey(presets[0].key, presets[0].mods, presets[0].label, save: false) }
 
     // The next key press with at least one of ⌘ ⌃ ⌥ becomes the shortcut; Esc cancels.
@@ -711,7 +690,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         guard !hidden, recorder == nil, voice == nil, !awaitingPermission else { return }
         guard speech else { say("语音服务尚未就绪，请稍后点击麦克风"); return }
         // With no input device the engine still reports a phantom format and installTap raises an uncatchable format-mismatch exception; fall back to typing.
-        guard AVCaptureDevice.default(for: .audio) != nil else { edit(); say("未检测到可用麦克风，请直接打字输入", seconds: 6); return }
+        guard AVCaptureDevice.default(for: .audio) != nil else {
+            edit()
+            if UserDefaults.standard.object(forKey: "hint.noMic") as? Bool ?? true { say("未检测到可用麦克风，请直接打字输入", seconds: 6) }
+            return
+        }
         let denied = "请在系统设置的麦克风权限中允许 Deepfall"
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
@@ -870,59 +853,28 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         _ = item((hidden ? "唤醒语音   " : "收起并关麦   ") + shortcut, "toggle")
         _ = item("输入指令", "edit")
-        menu.addItem(hotkeyMenu())
         if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
         if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
         if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
         if phase == "active" || yieldId != nil { _ = item("停止当前任务", "stop") }
         menu.addItem(.separator())
-        menu.addItem(blockMenu())
-        // DSH's own pointer setting, switched live by the host; off is the fast static pointer.
-        if let animations { item("光标飞行动画", animations ? "animations-off" : "animations-on").state = animations ? .on : .off }
         item("实时查看操作与代码", "trace").state = traceOn ? .on : .off
+        // Shortcut, block list, pointer animation and onboarding live in the settings window.
+        item("设置…", "settings").keyEquivalent = ","
         _ = item("检查系统授权", "permissions")
-        _ = item("重新运行新手引导…", "onboarding")
         menu.addItem(.separator())
         _ = item("结束对话", "disable")
         _ = item("退出 Deepfall", "quit")
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 5 : -5), in: sender)
     }
 
-    // The user's own block list. Empty means every application may be operated.
-    func blockMenu() -> NSMenuItem {
-        let root = NSMenuItem(title: blocked.isEmpty ? "禁止名单" : "禁止名单（\(blocked.count)）", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        func row(_ title: String, _ selector: Selector?, _ value: Any? = nil) -> NSMenuItem {
-            let item = sub.addItem(withTitle: title, action: selector, keyEquivalent: "")
-            item.target = self
-            item.representedObject = value
-            return item
-        }
-        if blocked.isEmpty { row("当前为空，默认允许所有应用", nil).isEnabled = false }
-        else {
-            row("点按即可移除", nil).isEnabled = false
-            for app in blocked { _ = row("✕ " + (app["name"] ?? ""), #selector(unblock(_:)), app) }
-        }
-        sub.addItem(.separator())
-        let running = NSMenuItem(title: "添加正在运行的应用", action: nil, keyEquivalent: "")
-        let list = NSMenu()
+    // Regular apps the user can add to the block list; empty list means every app may be operated.
+    func runningApps() -> [NSRunningApplication] {
         let own = ProcessInfo.processInfo.processIdentifier
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != own && $0.bundleIdentifier != nil }
+        return NSWorkspace.shared.runningApplications.filter { app in app.activationPolicy == .regular && app.processIdentifier != own
+            && app.bundleIdentifier != nil && !blocked.contains(where: { $0["id"] == app.bundleIdentifier }) }
             .sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
-        for app in apps where !blocked.contains(where: { $0["id"] == app.bundleIdentifier }) {
-            let item = list.addItem(withTitle: app.localizedName ?? app.bundleIdentifier!, action: #selector(block(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = ["name": app.localizedName ?? app.bundleIdentifier!, "id": app.bundleIdentifier!]
-        }
-        running.submenu = list
-        running.isEnabled = !list.items.isEmpty
-        sub.addItem(running)
-        _ = row("从应用程序文件夹选择…", #selector(pickApp))
-        root.submenu = sub
-        return root
     }
-    @objc func block(_ sender: NSMenuItem) { send(sender.representedObject, as: "block") }
-    @objc func unblock(_ sender: NSMenuItem) { send(sender.representedObject, as: "unblock") }
     func send(_ value: Any?, as action: String) {
         guard let value, let data = try? JSONSerialization.data(withJSONObject: value) else { return }
         emit(action, text: String(decoding: data, as: UTF8.self))
@@ -953,7 +905,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             render()
             emit(action)
         case "edit": edit()
-        case "onboarding": onboarding.show(from: .welcome)
+        case "settings": openSettings()
         case "trace": toggleTrace()
         case "reply": hidden = false; showReply = true; render()
         case "copy": copyReply()
@@ -967,6 +919,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         default: emit(action)
         }
     }
+
+    @objc func openSettings() { settings.show() }
 
     func receive(_ line: String) {
         guard let data = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -1046,6 +1000,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 if !drawer.isHidden { log.scrollToEndOfDocument(nil) }
             }
         case "animations": animations = data["on"] as? Bool; return
+        case "state": settings.host = data; return
+        case "restart": settings.relaunch(); return
         case "permissions":
             onboarding.setup.accessibility = data["accessibility"] as? Bool ?? false
             onboarding.setup.screenRecording = data["screenRecording"] as? Bool ?? false
@@ -1501,6 +1457,8 @@ if fstat(0, &standardInput) != 0 || ![S_IFIFO, S_IFSOCK].contains(standardInput.
     job.standardError = FileHandle.nullDevice
     var started = false
     if (try? job.run()) != nil { job.waitUntilExit(); started = job.terminationStatus == 0 }
+    // A login item switched off in settings is not loaded after a restart: start the host from it.
+    if !started, !Setup.agent.isEmpty { started = Setup.run(Setup.tool, ["start"], env: ProcessInfo.processInfo.environment.merging(Setup.agent) { $1 }) == 0 }
     if !started { Bootstrap.run() }
     exit(0)
 }

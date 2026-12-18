@@ -333,7 +333,7 @@ struct OnboardingView: View {
                 }.buttonStyle(.plain)
             }
             Button("完成，进入待机") { flow.finish() }.controlSize(.large).padding(.top, 12)
-            Text("以后随时可以在顶部菜单栏的鲸鱼图标里“重新运行新手引导”。").font(.caption).foregroundStyle(.secondary)
+            Text("以后随时可以在顶部菜单栏的鲸鱼图标 › 设置里“重新运行新手引导”。").font(.caption).foregroundStyle(.secondary)
         }
     }
 }

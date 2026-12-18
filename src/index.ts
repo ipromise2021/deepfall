@@ -315,6 +315,15 @@ export function apply(ctx: Context) {
       return
     }
     if (action === 'disable') { await end(); panel.send({type:'reply',text:''}); return }
+    // The settings window: which account the host runs with and whether the
+    // computer-use component is ready. Booleans and the provider name only.
+    if (action === 'settings') {
+      const provider = await flashProvider(ctx).catch(() => undefined)
+      panel.send({ type:'state', provider, keychain:!!process.env.DEEPSEEK_API_KEY, cua:!!ctx.get('cuaAccess') })
+      return
+    }
+    // An account change: close the private session first; the panel then rewrites the login item, which restarts the host.
+    if (action === 'restart') { await end().catch(() => undefined); panel.send({ type:'restart' }); return }
     // The onboarding permission card: poll DSH's no-prompt status each second
     // while it is open, so a grant turns green without a restart. Off stops it.
     if (action === 'permissions-watch') {

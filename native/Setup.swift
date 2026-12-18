@@ -179,6 +179,8 @@ final class Setup: ObservableObject {
     static func installMainMenu() {
         let main = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem()
         appItem.submenu = NSMenu()
+        // Reaches the panel's openSettings through the responder chain; disabled where there is none.
+        appItem.submenu?.addItem(withTitle: "设置…", action: #selector(Deepfall.openSettings), keyEquivalent: ",")
         appItem.submenu?.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = NSMenu(title: "编辑")
         for (title, action, key) in [("撤销", Selector(("undo:")), "z"), ("重做", Selector(("redo:")), "Z"),

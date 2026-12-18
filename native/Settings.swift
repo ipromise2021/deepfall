@@ -1,0 +1,322 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+
+// The settings window: six panes over controls the tray menu used to hold. The
+// layout follows Freefall's SettingsView (MIT, third-party/LICENSE.Freefall): a
+// split view with a fixed sidebar and grouped forms. Every action reuses the
+// panel's pipe messages, the onboarding's Setup and the plugin's deepfall script.
+enum Pane: Int, CaseIterable, Identifiable {
+    case general, account, permissions, blocklist, experience, about
+    var id: Int { rawValue }
+    var label: String { ["常规与唤醒", "DeepSeek 账号", "系统权限", "应用禁止名单", "体验", "关于与卸载"][rawValue] }
+    var icon: String { ["gearshape", "person.crop.circle", "lock.shield", "hand.raised", "sparkles", "info.circle"][rawValue] }
+}
+
+final class Settings: NSObject, ObservableObject, NSWindowDelegate {
+    unowned let app: Deepfall
+    var setup: Setup { app.onboarding.setup }
+    @Published var pane: Pane? = .general
+    @Published var login = false
+    @Published var helper = false
+    // The host's answer to `settings`: provider, keychain and the computer-use component.
+    @Published var host = [String: Any]()
+    @Published var busy = ""
+    static let plist = NSHomeDirectory() + "/Library/LaunchAgents/app.deepfall.host.plist"
+    static let job = "gui/\(getuid())/app.deepfall.host"
+    lazy var window: NSWindow = {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 500),
+                         styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.title = "Deepfall 设置"
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.contentViewController = NSHostingController(rootView: SettingsView(model: self, setup: setup))
+        w.center()
+        return w
+    }()
+
+    init(app: Deepfall) { self.app = app }
+    // A normal window of an accessory app: activating it lets the fields take
+    // typing and paste, while the panel keeps its own non-activating level.
+    func show(_ to: Pane? = nil) {
+        if let to { pane = to }
+        refresh()
+        app.emit("settings")
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        setup.watch(true)
+    }
+    func windowWillClose(_ notification: Notification) { setup.watch(false) }
+    func changed() { objectWillChange.send() }
+
+    static func output(_ path: String, _ args: [String]) -> String {
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return "" }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+    func refresh() {
+        login = FileManager.default.fileExists(atPath: Settings.plist)
+            && !Settings.output("/bin/launchctl", ["print-disabled", "gui/\(getuid())"]).contains("\"app.deepfall.host\" => disabled")
+        helper = Setup.run("/usr/bin/pgrep", ["-qx", "dsh-cua-native"]) == 0
+        setup.refresh()
+    }
+    // Off leaves the running host alone and only skips the next login; on
+    // writes the login item again when it was removed.
+    func setLogin(_ on: Bool) {
+        Setup.run("/bin/launchctl", [on ? "enable" : "disable", Settings.job])
+        if on, !FileManager.default.fileExists(atPath: Settings.plist) { setup.activate { [weak self] _ in self?.refresh() } } else { refresh() }
+    }
+
+    var source: String {
+        if host["keychain"] as? Bool == true { return "专用 API Key（已存钥匙串）" }
+        switch host["provider"] as? String {
+        case "deepseek-account": return "日常 DSH 登录"
+        case "deepseek-official": return "日常 DSH 登录（其中的 API Key）"
+        default:
+            if !host.isEmpty { return "未连接，请选一种账号来源" }
+            return Setup.agent["DEEPFALL_KEYCHAIN_SERVICE"] == Setup.service ? "专用 API Key（已存钥匙串）" : "日常 DSH 登录"
+        }
+    }
+    // The host closes its session first and answers `restart`; writing the login
+    // item then restarts it with the chosen account, and the new panel reopens here.
+    func restart() {
+        busy = "正在重启后台…"
+        UserDefaults.standard.set(Pane.account.rawValue, forKey: "settings.reopen")
+        app.emit("restart")
+    }
+    func relaunch() {
+        setup.activate { [weak self] ok in
+            guard !ok else { return }
+            UserDefaults.standard.removeObject(forKey: "settings.reopen")
+            self?.busy = "后台没有重启成功，请重试。"
+        }
+    }
+
+    var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "未知" }
+    var rows: [(String, Bool)] {
+        [("后台宿主", !host.isEmpty), ("悬浮小窗", true), ("电脑操作辅助程序", helper), ("登录时自动启动", login)]
+    }
+    // Versions, architecture and on/off states only: no key, user name or path.
+    var diagnostics: String {
+        var arch = "x86_64"
+        #if arch(arm64)
+        arch = "arm64"
+        #endif
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        return (["Deepfall \(version)（\(arch)）", "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"]
+            + rows.map { "\($0.0)：\($0.1 ? "运行中" : "未运行")" }
+            + ["电脑操作组件：\(host["cua"] as? Bool == true ? "已就绪" : "未就绪")", "账号来源：\(source)",
+               "辅助功能：\(setup.accessibility ? "已允许" : "未允许")", "屏幕录制：\(setup.screenRecording ? "已允许" : "未允许")",
+               "麦克风：\(setup.microphone == .authorized ? "已允许" : "未允许")"]).joined(separator: "\n")
+    }
+
+    // The plugin's script stops the host, removes the login item, Deepfall's
+    // folder and keychain item; then the app copies the dmg and the installer
+    // placed go to the Trash. The daily DSH stays as it is.
+    func uninstall() {
+        var env = ProcessInfo.processInfo.environment
+        env.merge(Setup.agent) { $1 }
+        for path in ["/Applications/Deepfall.app", NSHomeDirectory() + "/Applications/Deepfall.app"]
+            where Bundle(path: path)?.bundleIdentifier == "app.deepfall.panel" {
+            try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+        }
+        UserDefaults.standard.removePersistentDomain(forName: "app.deepfall.panel")
+        Setup.run(Setup.tool, ["uninstall", "--all"], env: env)
+        NSApp.terminate(nil)
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: Settings
+    @ObservedObject var setup: Setup
+    @State private var keyText = ""
+    @State private var confirming = false
+    @State private var copied = false
+    @AppStorage("hint.noMic") private var noMicHint = true
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $model.pane) {
+                ForEach(Pane.allCases) { p in Label(p.label, systemImage: p.icon).tag(p) }
+            }
+            .navigationSplitViewColumnWidth(160)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            Form {
+                switch model.pane ?? .general {
+                case .general: general
+                case .account: account
+                case .permissions: permissions
+                case .blocklist: blocklist
+                case .experience: experience
+                case .about: about
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle((model.pane ?? .general).label)
+        }
+        .frame(width: 680, height: 500)
+        .alert("完全卸载 Deepfall？", isPresented: $confirming) {
+            Button("卸载", role: .destructive) { model.uninstall() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将停止后台、移除登录项，删除 Deepfall 的数据文件夹和专用钥匙串条目，并把 Deepfall 移到废纸篓。日常 DSH 的登录和数据不受影响。此操作不能撤销。")
+        }
+    }
+
+    func caption(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary) }
+    func toggle(_ title: String, _ sub: String, _ on: Binding<Bool>) -> some View {
+        Toggle(isOn: on) { VStack(alignment: .leading, spacing: 2) { Text(title); caption(sub) } }
+    }
+    func dot(_ on: Bool) -> some View { Circle().fill(on ? Color.green : Color.secondary.opacity(0.35)).frame(width: 9, height: 9) }
+
+    @ViewBuilder var general: some View {
+        Section {
+            HStack {
+                Spacer()
+                Text(setup.hotkey.isEmpty ? "未设置" : setup.hotkey)
+                    .font(.system(size: 30, weight: .medium, design: .rounded))
+                    .padding(.horizontal, 24).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.1)))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.3)))
+                Spacer()
+            }
+            HStack(spacing: 6) {
+                ForEach(setup.hotkeys.indices, id: \.self) { i in
+                    Button(setup.hotkeys[i]) { setup.pickHotkey(i) }
+                        .buttonStyle(.bordered).tint(setup.hotkeys[i] == setup.hotkey ? whaleBlue : nil)
+                }
+            }.frame(maxWidth: .infinity)
+            HStack {
+                Button("录制新快捷键…") { model.app.recordHotkey() }
+                Button("恢复默认") { model.app.resetHotkey() }
+                Spacer()
+                caption("被其他应用占用时保留原快捷键，立即生效")
+            }
+        } header: { Text("唤醒快捷键") }
+        Section {
+            toggle("登录时自动启动", "关闭后本次照常运行，下次登录不再自动启动后台", Binding(get: { model.login }, set: { model.setLogin($0) }))
+            LabeledContent("新手引导") {
+                Button("重新运行新手引导…") { model.window.close(); model.app.onboarding.show(from: .welcome) }
+            }
+        }
+    }
+
+    @ViewBuilder var account: some View {
+        Section {
+            LabeledContent("当前来源") { Text(model.source).foregroundStyle(whaleBlue) }
+        }
+        Section {
+            HStack {
+                SecureField("粘贴新的 sk- 开头的 Key（⌘V）", text: $keyText).textFieldStyle(.roundedBorder).onSubmit { setup.verify(keyText) }
+                Button("验证并保存") { setup.verify(keyText) }.disabled(keyText.isEmpty || setup.key == .checking)
+            }
+            switch setup.key {
+            case .checking: Label("正在向 DeepSeek 免费验证…", systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
+            case .saved: Label("Key 已存入钥匙串，重启后台后生效", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+            case .rejected(let why): Label(why, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+            case .none: EmptyView()
+            }
+            Link("去 DeepSeek 平台拿 Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!).font(.callout)
+        } header: { Text("替换 API Key") } footer: { caption("先调一次免费的模型列表接口验证，通过后才写进本机钥匙串。") }
+        if setup.dailyLogin {
+            Section {
+                LabeledContent {
+                    Button("改用日常 DSH 登录") { setup.account = "daily"; model.restart() }.disabled(!model.busy.isEmpty)
+                } label: { VStack(alignment: .leading, spacing: 2) { Text("本机已登录日常 DSH"); caption("只复用登录，不读取登录文件内容；钥匙串里的 Key 保留") } }
+            }
+        }
+        Section {
+            HStack {
+                caption(model.busy.isEmpty ? "更换账号后将重启 Deepfall 后台，当前对话会结束。" : model.busy)
+                Spacer()
+                Button("立即重启生效") { model.restart() }.buttonStyle(.borderedProminent).tint(whaleBlue).disabled(!model.busy.isEmpty)
+            }
+        }
+    }
+
+    @ViewBuilder var permissions: some View {
+        let rows: [(String, String, String, Bool, String)] = [
+            ("accessibility", "辅助功能", "DSH Computer Use · 替你点按和输入", setup.accessibility, "Privacy_Accessibility"),
+            ("rectangle.dashed.badge.record", "屏幕录制", "DSH Computer Use · 看清屏幕才知道点哪", setup.screenRecording, "Privacy_ScreenCapture"),
+            ("mic", "麦克风", "Deepfall · 听你说话，只打字可不开", setup.microphone == .authorized, "Privacy_Microphone")]
+        Section {
+            ForEach(rows.indices, id: \.self) { i in
+                let r = rows[i]
+                HStack(spacing: 10) {
+                    dot(r.3)
+                    Image(systemName: r.0).foregroundStyle(whaleBlue).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 2) { Text(r.1); caption(r.2) }
+                    Spacer()
+                    if r.3 { Text("已允许").foregroundStyle(.green) }
+                    else { Button(r.4 == "Privacy_Microphone" && setup.microphone == .notDetermined ? "允许" : "去系统设置开启") { setup.open(r.4) } }
+                }.padding(.vertical, 2)
+            }
+        } footer: { caption("在系统设置里打开后，这里每秒自动刷新变绿，不用重启。") }
+    }
+
+    @ViewBuilder var blocklist: some View {
+        Section {
+            if model.app.blocked.isEmpty { caption("当前为空，默认允许所有应用") }
+            ForEach(model.app.blocked, id: \.self) { a in
+                HStack {
+                    if let id = a["id"], let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 18, height: 18)
+                    }
+                    Text(a["name"] ?? "")
+                    Spacer()
+                    Button { model.app.send(a, as: "unblock") } label: { Image(systemName: "minus.circle.fill").foregroundStyle(.red) }
+                        .buttonStyle(.borderless).help("移出禁止名单")
+                }
+            }
+        } header: { Text("已禁止的应用") } footer: { caption("Deepfall 不会操作名单里的应用，改动立即生效。") }
+        Section {
+            Menu("添加正在运行的应用") {
+                ForEach(model.app.runningApps(), id: \.processIdentifier) { a in
+                    Button(a.localizedName ?? a.bundleIdentifier!) { model.app.send(["name": a.localizedName ?? a.bundleIdentifier!, "id": a.bundleIdentifier!], as: "block") }
+                }
+            }
+            Button("从应用程序文件夹选择…") { model.app.pickApp() }
+        }
+    }
+
+    @ViewBuilder var experience: some View {
+        Section {
+            toggle("光标飞行动画", "替你操作时显示指针飞过去的动画；关闭后更快", Binding(get: { model.app.animations ?? false },
+                set: { model.app.emit($0 ? "animations-on" : "animations-off") })).disabled(model.app.animations == nil)
+            toggle("默认展开实时操作与代码抽屉", "任务进行时在小窗下方显示每一步和正在执行的代码", Binding(get: { model.app.traceOn },
+                set: { if $0 != model.app.traceOn { model.app.toggleTrace() } }))
+            toggle("没有麦克风时提示改用打字", "找不到可用麦克风时在小窗里提示一句", $noMicHint)
+        }
+    }
+
+    @ViewBuilder var about: some View {
+        Section {
+            LabeledContent("版本", value: model.version)
+            ForEach(model.rows, id: \.0) { row in
+                LabeledContent(row.0) { HStack(spacing: 6) { dot(row.1); Text(row.1 ? "运行中" : "未运行").foregroundStyle(.secondary) } }
+            }
+            HStack {
+                Spacer()
+                Button(copied ? "已复制" : "复制诊断信息") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(model.diagnostics, forType: .string)
+                    copied = true
+                }
+            }
+        } footer: { caption("诊断信息只含版本、架构和运行状态，不含密钥、用户名或文件路径。") }
+        Section {
+            HStack {
+                caption("停后台、移登录项、删 Deepfall 数据和专用钥匙串条目，再把应用移到废纸篓。")
+                Spacer()
+                Button("一键完全卸载…", role: .destructive) { confirming = true }
+            }
+        } header: { Text("卸载") }
+    }
+}

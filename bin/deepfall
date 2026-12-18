@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deepfall's own headless DSH host: run | install | start | stop | uninstall | status.
+# Deepfall's own headless DSH host: run | install | start | stop | uninstall [--all] | status.
 # Every path can be overridden from the environment.
 home="${DEEPFALL_HOME:-$HOME/Library/Application Support/Deepfall/home}"
 host="${DEEPFALL_HOST:-$HOME/Library/Application Support/Deepfall/host}"
@@ -62,6 +62,8 @@ EOF
 EOF
   } >"$plist" || exit 1
   launchctl bootout "$domain/$label" 2>/dev/null
+  # Settings' "start at login" switch disables the job; installing again turns it back on.
+  launchctl enable "$domain/$label" 2>/dev/null
   launchctl bootstrap "$domain" "$plist" || { echo "开机自启项没有加载成功：$plist" >&2; exit 1; }
   echo "已安装开机自启，Deepfall 由系统在后台托管，关掉终端也不会退出。"
   ;;
@@ -87,6 +89,20 @@ stop)
 uninstall)
   launchctl bootout "$domain/$label" 2>/dev/null
   rm -f "$plist" && echo "已移除开机自启。"
+  if [ "$2" = --all ]; then
+    # Everything Deepfall owns and nothing else: the daily DSH folder is never removed.
+    p=$(pids) && kill $p
+    i=0; while pids >/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+    launchctl enable "$domain/$label" 2>/dev/null
+    for d in "$home" "$host" "$HOME/Library/Application Support/Deepfall"; do
+      case "$d" in ""|/|"$HOME"|"$daily"|"$daily"/*) continue ;; esac
+      case "$daily" in "$d"/*) continue ;; esac
+      rm -rf "$d"
+    done
+    while security delete-generic-password -s app.deepfall.api-key >/dev/null 2>&1; do :; done
+    echo "已停止后台，删除了 Deepfall 的数据和专用钥匙串条目；日常 DSH 没有改动。"
+    exit 0
+  fi
   pids >/dev/null && echo "还有从终端启动的 Deepfall 在运行，可用 deepfall stop 停止。"
   exit 0
   ;;
@@ -99,5 +115,5 @@ status)
   pgrep -qf 'Deepfall(\.app)?/Contents/MacOS/Deepfall' && echo "小窗：运行中" || echo "小窗：未运行"
   pgrep -qx dsh-cua-native && echo "电脑操作辅助进程：运行中" || echo "电脑操作辅助进程：未运行"
   ;;
-*) echo "用法：deepfall run | install | start | stop | uninstall | status" >&2; exit 2 ;;
+*) echo "用法：deepfall run | install | start | stop | uninstall [--all] | status" >&2; exit 2 ;;
 esac
