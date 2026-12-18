@@ -17,6 +17,27 @@ final class Entry: NSTextView {
     var submit: () -> Void = {}
     var cancel: () -> Void = {}
     var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
+    // This session's sent lines, in memory only and newest last. ↑/↓ walk them
+    // from an empty box or while walking; the bottom returns the unsent draft.
+    var history = [String](), walk: Int?, draft = ""
+    func remember(_ text: String) {
+        history.removeAll { $0 == text }
+        history = Array((history + [text]).suffix(30))
+        walk = nil
+    }
+    func recall(_ step: Int) -> Bool {
+        let text = string as NSString, at = selectedRange().location
+        // Inside a multi-line text the arrow keys move the caret as usual.
+        let edge = !(step < 0 ? text.substring(to: at) : text.substring(from: at)).contains("\n")
+        guard edge, !history.isEmpty, walk != nil || string.isEmpty && step < 0 else { return false }
+        if walk == nil { draft = string }
+        let to = min(max((walk ?? history.count) + step, 0), history.count)
+        walk = to < history.count ? to : nil
+        string = walk.map { history[$0] } ?? draft
+        setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
+        didChangeText()
+        return true
+    }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
@@ -34,6 +55,7 @@ final class Entry: NSTextView {
                 else { submit() }
                 return
             case kVK_Escape: cancel(); return
+            case kVK_UpArrow, kVK_DownArrow: if recall(Int(e.keyCode) == kVK_UpArrow ? -1 : 1) { return }
             default: break
             }
         }
@@ -249,7 +271,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     func emit(_ action: String, text: String? = nil, id: String? = nil) {
         var message = ["action": action]
-        if action == "submit" { lockPaused = false }
+        // Typed, spoken and tried lines alike go into this session's history.
+        if action == "submit" { lockPaused = false; if let text { input.remember(text) } }
         message["text"] = text
         message["id"] = id
         guard var data = try? JSONSerialization.data(withJSONObject: message) else { return }
@@ -896,6 +919,18 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
         if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
         if phase == "active" || yieldId != nil { _ = item("停止当前任务", "stop") }
+        if let last = input.history.last, !favorites.contains(last) { _ = item("收藏最近一条指令", "favorite") }
+        if !favorites.isEmpty {
+            let saved = NSMenu()
+            for line in favorites {
+                let row = saved.addItem(withTitle: String(line.replacingOccurrences(of: "\n", with: " ").prefix(40)), action: #selector(useFavorite(_:)), keyEquivalent: "")
+                row.representedObject = line
+                row.target = self
+            }
+            saved.addItem(.separator())
+            saved.addItem(withTitle: "清空常用指令", action: #selector(clearFavorites), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "常用指令", action: nil, keyEquivalent: "").submenu = saved
+        }
         menu.addItem(.separator())
         item("实时查看操作与代码", "trace").state = traceOn ? .on : .off
         // Shortcut, block list, pointer animation and onboarding live in the settings window.
@@ -905,6 +940,22 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         _ = item("结束对话", "disable")
         _ = item("退出 Deepfall", "quit")
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 5 : -5), in: sender)
+    }
+
+    // Saved only when the user asks, up to twelve, in this app's preferences.
+    var favorites: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "favorites") ?? [] }
+        set { UserDefaults.standard.set(Array(newValue.prefix(12)), forKey: "favorites") }
+    }
+    @objc func clearFavorites() { favorites = [] }
+    // A saved line goes into the box for the user's own return; while a task runs
+    // it only waits there, so it never redirects the task by itself.
+    @objc func useFavorite(_ sender: NSMenuItem) {
+        guard let line = sender.representedObject as? String else { return }
+        input.string = line
+        input.walk = nil
+        input.didChangeText()
+        if phase == "active" || yieldId != nil { say("已填入输入框，当前任务结束后打开输入框发送", seconds: 4) } else { edit() }
     }
 
     // Regular apps the user can add to the block list; empty list means every app may be operated.
@@ -952,7 +1003,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             if hidden { hidden = false; render(); startVoice() } else { collapse() }
         case "stop": stopNow()
         case "continue": emit("idle", id: yieldId)
-        case "disable": cancelVoice(); finishEditing(); input.string = ""; showReply = false; render(); emit(action)
+        case "favorite": if let last = input.history.last { favorites = [last] + favorites.filter { $0 != last } }
+        case "disable": cancelVoice(); finishEditing(); input.string = ""; input.history = []; input.walk = nil; showReply = false; render(); emit(action)
         // The host sees its pipe close and exits with the panel.
         case "quit": NSApp.terminate(nil)
         default: emit(action)
@@ -1042,7 +1094,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 if !drawer.isHidden { log.scrollToEndOfDocument(nil) }
             }
         case "animations": animations = data["on"] as? Bool; return
-        case "state": settings.host = data; return
+        case "state":
+            settings.host = data
+            // The upgraded host reports the plugin it really loaded: only a match is a finished upgrade.
+            if let build = data["pluginBuild"] as? Int, build > 0, build == UserDefaults.standard.integer(forKey: "upgrade.to") {
+                UserDefaults.standard.removeObject(forKey: "upgrade.to")
+                say("已升级到 Deepfall " + settings.version, seconds: 4)
+            }
+            return
         case "restart": settings.relaunch(); return
         case "permissions":
             onboarding.setup.accessibility = data["accessibility"] as? Bool ?? false
@@ -1505,27 +1564,21 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {
 // only wakes the running panel, or starts the host's login item, and leaves;
 // with no host installed yet it opens the onboarding window, which installs it.
 var standardInput = stat()
+let app = NSApplication.shared
+// An installed app newer than the plugin upgrades it before waking anything.
 if fstat(0, &standardInput) != 0 || ![S_IFIFO, S_IFSOCK].contains(standardInput.st_mode & S_IFMT) {
-    let me = ProcessInfo.processInfo.processIdentifier
-    if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) {
-        DistributedNotificationCenter.default().postNotificationName(.init("app.deepfall.show"), object: nil, userInfo: nil, deliverImmediately: true)
+    if Setup.upgradable {
+        let delegate = Upgrade()
+        app.setActivationPolicy(.accessory)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
         exit(0)
     }
-    let job = Process()
-    job.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-    job.arguments = ["kickstart", "gui/\(getuid())/app.deepfall.host"]
-    job.standardOutput = FileHandle.nullDevice
-    job.standardError = FileHandle.nullDevice
-    var started = false
-    if (try? job.run()) != nil { job.waitUntilExit(); started = job.terminationStatus == 0 }
-    // A login item switched off in settings is not loaded after a restart: start the host from it.
-    if !started, !Setup.agent.isEmpty { started = Setup.run(Setup.tool, ["start"], env: ProcessInfo.processInfo.environment.merging(Setup.agent) { $1 }) == 0 }
-    if !started { Bootstrap.run() }
+    if !Setup.wake() { Bootstrap.run() }
     exit(0)
 }
 
 signal(SIGPIPE, SIG_IGN)
-let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let controller = Deepfall()
 app.delegate = controller

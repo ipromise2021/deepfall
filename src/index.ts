@@ -11,12 +11,12 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-config-editor'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkRoutes, flashProvider, installThinking, isThinking, prepareFlash } from './model.ts'
-import { installPanel } from './panel.ts'
+import { installPanel, ownBuild } from './panel.ts'
 import { openPanelSession } from './session.ts'
 import { installControl } from './control.ts'
 import { installBlocklist, refusal } from './blocklist.ts'
@@ -37,6 +37,7 @@ type Input = { sessionId: SessionId; action: Action; text?: string }
 const officePython = process.env.DEEPFALL_OFFICE_PYTHON || join(homedir(), '.local/share/deepfall/office-venv/bin/python')
 // dfoffice.py ships in src; at run time this file is lib/index.js.
 const officeLib = fileURLToPath(new URL('../src', import.meta.url))
+const pluginVersion: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const officeRule = '默认在应用界面里完成。仅在用户未限定操作方式时，点名或已打开的 docx、xlsx、pptx 要批量改、排版（加粗、列表、样式）、排序、批量填列、算公式或跨文件汇总时，用 bash 跑 PYTHONPATH="$DSH_OFFICE_LIB" "$DSH_OFFICE_PYTHON"（含 python-docx、openpyxl、python-pptx）在文件层一次改完；只在眼前文档末尾加一两行、可能中途改口，或文档还没存盘没有路径时，留在界面里写并按 ⌘S 保存。'
   + '文件层用原话或窗口标题里的文件名只经 mdfind -name 确认路径，不 ls、不扫描用户文件夹；文件在桌面、文稿、下载里且未获文件访问时，留在应用界面里完成并 ⌘S；文件开着时先在界面里 ⌘S 存盘再改；一段脚本改完：Word 用 dfoffice 的 insert_after 插段、set_list 编号，Excel 合计写公式如 =SUM(...)，末尾 dfoffice.show(路径) 打印磁盘真实内容，回复只依据它；改完在应用里重新载入或提示用户，不替用户关文档再重开。'
 
@@ -290,6 +291,7 @@ export function apply(ctx: Context) {
       panel.send({type:'blocklist', apps:blocklist.list()})
       animations()
       speech()
+      void pushState()
       return
     }
     // A finished recording: transcribe it, show what was heard and send it as
@@ -384,7 +386,8 @@ export function apply(ctx: Context) {
     && controller.status(session.agent).phase === 'ready'
   const pushState = async () => {
     const provider = await flashProvider(ctx).catch(() => undefined)
-    panel.send({ type:'state', provider, keychain:!!process.env.DEEPSEEK_API_KEY, cua:!!ctx.get('cuaAccess'), thinking:await thinking.get() })
+    // The version this host really loaded, so the panel can tell a stale plugin from its own build.
+    panel.send({ type:'state', provider, keychain:!!process.env.DEEPSEEK_API_KEY, cua:!!ctx.get('cuaAccess'), thinking:await thinking.get(), pluginVersion, pluginBuild:ownBuild })
   }
   const pushPermissions = async () => {
     const state = await ctx.get('cuaAccess')?.systemStatus().catch(() => undefined)

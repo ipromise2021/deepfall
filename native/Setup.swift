@@ -9,7 +9,21 @@ final class Setup: ObservableObject {
     enum Key: Equatable { case none, checking, saved, rejected(String) }
     static let service = "app.deepfall.api-key"
     static let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Deepfall")
-    static let tool = support.appendingPathComponent("home/profiles/deepfall/node_modules/dsh-flash-control/bin/deepfall").path
+    // The plugin in the profile the login item names, else the default one.
+    static var plugin: String { (agent["DEEPFALL_HOME"] ?? support.appendingPathComponent("home").path) + "/profiles/deepfall/node_modules/dsh-flash-control" }
+    static var tool: String { plugin + "/bin/deepfall" }
+    static func build(_ info: [String: Any]?) -> Int { Int(info?["CFBundleVersion"] as? String ?? "") ?? 0 }
+    static let ownBuild = build(Bundle.main.infoDictionary)
+    static var pluginBuild: Int { build(NSDictionary(contentsOfFile: plugin + "/lib/panel-bundle/Contents/Info.plist") as? [String: Any]) }
+    // An installed Deepfall.app with its checked package, newer than the plugin it
+    // would wake and not failed at this build before: it upgrades the plugin first.
+    static var upgradable: Bool {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.resourcePath ?? "")) ?? [], installed = pluginBuild
+        return ["/Applications", NSHomeDirectory() + "/Applications"].contains((Bundle.main.bundlePath as NSString).deletingLastPathComponent)
+            && files.contains("SHA256SUMS") && files.contains { $0.hasPrefix("dsh-flash-control-") && $0.hasSuffix(".tgz") }
+            && installed > 0 && ownBuild > installed && UserDefaults.standard.integer(forKey: "upgrade.failed") != ownBuild
+    }
+    static var loginDisabled: Bool { Settings.output("/bin/launchctl", ["print-disabled", "gui/\(getuid())"]).contains("\"app.deepfall.host\" => disabled") }
     static let daily = (ProcessInfo.processInfo.environment["DAILY_DSH_HOME"] ?? NSHomeDirectory() + "/.dsh") + "/.credentials.yaml"
 
     // Started by the host through its pipe: installed, and the host answers permission questions.
@@ -17,6 +31,7 @@ final class Setup: ObservableObject {
     var emit: (String, String?) -> Void = { _, _ in }
     var pickHotkey: (Int) -> Void = { _ in }
     var tryPrompt: (String) -> Void = { _ in }
+    var installed: (Bool) -> Void = { _ in }
     var hotkeys = [String]()
     @Published var install: Install
     @Published var progress = 0.0
@@ -73,7 +88,7 @@ final class Setup: ObservableObject {
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = args
-        var env = ProcessInfo.processInfo.environment
+        var env = ProcessInfo.processInfo.environment.merging(Setup.agent) { $1 }
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["LANG"] = "zh_CN.UTF-8"
         env["npm_config_yes"] = "true"
@@ -96,6 +111,7 @@ final class Setup: ObservableObject {
                 guard let self else { return }
                 self.job = nil
                 self.install = p.terminationStatus == 0 ? .done : .failed(last.isEmpty ? "安装没有完成。" : last)
+                self.installed(p.terminationStatus == 0)
             }
         }
         install = .running
@@ -112,6 +128,18 @@ final class Setup: ObservableObject {
     }
     func stopInstall() { job?.terminate() }
 
+    // Wakes the running panel, else starts the host's login item; false when nothing is installed.
+    static func wake() -> Bool {
+        let me = ProcessInfo.processInfo.processIdentifier
+        if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) {
+            DistributedNotificationCenter.default().postNotificationName(.init("app.deepfall.show"), object: nil, userInfo: nil, deliverImmediately: true)
+            return true
+        }
+        // A login item switched off in settings is not loaded after a restart: start the host from it.
+        return run("/bin/launchctl", ["kickstart", "gui/\(getuid())/app.deepfall.host"]) == 0
+            || !agent.isEmpty && run(tool, ["start"], env: ProcessInfo.processInfo.environment.merging(agent) { $1 }) == 0
+    }
+
     static var agent: [String: String] {
         let plist = NSHomeDirectory() + "/Library/LaunchAgents/app.deepfall.host.plist"
         return (NSDictionary(contentsOfFile: plist)?["EnvironmentVariables"] as? [String: String]) ?? [:]
@@ -120,7 +148,7 @@ final class Setup: ObservableObject {
     var registered: Bool { bridged && (Setup.agent["DEEPFALL_KEYCHAIN_SERVICE"] == Setup.service) == (account == "key") }
     // Writes the login item with the chosen account; launchd (re)starts the host from it.
     func activate(_ done: @escaping (Bool) -> Void) {
-        var env = ProcessInfo.processInfo.environment
+        var env = ProcessInfo.processInfo.environment.merging(Setup.agent) { $1 }
         env["DEEPFALL_NODE_DIR"] = node ?? Setup.agent["DEEPFALL_NODE_DIR"]
         env["DEEPFALL_KEYCHAIN_SERVICE"] = account == "key" ? Setup.service : nil
         DispatchQueue.global(qos: .userInitiated).async {

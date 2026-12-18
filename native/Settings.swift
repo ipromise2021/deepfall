@@ -64,8 +64,7 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
         return String(decoding: data, as: UTF8.self)
     }
     func refresh() {
-        login = FileManager.default.fileExists(atPath: Settings.plist)
-            && !Settings.output("/bin/launchctl", ["print-disabled", "gui/\(getuid())"]).contains("\"app.deepfall.host\" => disabled")
+        login = FileManager.default.fileExists(atPath: Settings.plist) && !Setup.loginDisabled
         helper = Setup.run("/usr/bin/pgrep", ["-qx", "dsh-cua-native"]) == 0
         setup.refresh()
     }
@@ -102,6 +101,47 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "未知" }
+    // The plugin the running host really loaded, when it is not this panel's build.
+    var stalePlugin: String? {
+        guard let build = host["pluginBuild"] as? Int, build != Setup.ownBuild else { return nil }
+        return host["pluginVersion"] as? String ?? "未知"
+    }
+
+    // Only on the button: GitHub's latest-release redirect names the tag; nothing is downloaded.
+    @Published var update = ""
+    @Published var release: URL?
+    func checkUpdate() {
+        update = "正在检查…"
+        release = nil
+        var request = URLRequest(url: URL(string: "https://github.com/kingcharleslzy-ai/deepfall/releases/latest")!, timeoutInterval: 12)
+        request.httpMethod = "HEAD"
+        URLSession(configuration: .ephemeral).dataTask(with: request) { [weak self] _, response, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard (response as? HTTPURLResponse)?.statusCode == 200, let url = response?.url, let tag = Settings.tag(url) else {
+                    self.update = "暂时无法检查更新，请稍后再试"; return
+                }
+                let newer = Settings.newer(tag, than: self.version)
+                self.update = newer ? "发现新版本 v\(tag)" : "已是最新版本（v\(self.version)）"
+                self.release = newer ? url : nil
+            }
+        }.resume()
+    }
+    // "0.15.0" from github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.15.0 only.
+    static func tag(_ url: URL) -> String? {
+        let p = url.pathComponents
+        guard url.scheme == "https", url.host == "github.com", p.count == 6, Array(p[1...4]) == ["kingcharleslzy-ai", "deepfall", "releases", "tag"],
+              p[5].range(of: "^v[0-9]{1,4}(\\.[0-9]{1,4}){2}$", options: .regularExpression) != nil else { return nil }
+        return String(p[5].dropFirst())
+    }
+    // Part by part as numbers, so 0.10.0 is newer than 0.9.0.
+    static func newer(_ a: String, than b: String) -> Bool {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(x.count, y.count) where (i < x.count ? x[i] : 0) != (i < y.count ? y[i] : 0) {
+            return (i < x.count ? x[i] : 0) > (i < y.count ? y[i] : 0)
+        }
+        return false
+    }
     // The first three are processes; the last is a setting.
     var rows: [(String, Bool, String)] {
         [("后台宿主", !host.isEmpty, "运行中"), ("悬浮小窗", true, "运行中"), ("电脑操作辅助程序", helper, "运行中"), ("登录时自动启动", login, "已开启")]
@@ -323,6 +363,9 @@ struct SettingsView: View {
     @ViewBuilder var about: some View {
         Section {
             LabeledContent("版本", value: model.version)
+            if let plugin = model.stalePlugin {
+                Label("后台插件版本（\(plugin)）与小窗不一致，请退出后重新打开 Deepfall 完成升级", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
             ForEach(model.rows, id: \.0) { row in
                 LabeledContent(row.0) { HStack(spacing: 6) { dot(row.1); Text(Settings.state(row)).foregroundStyle(.secondary) } }
             }
@@ -336,6 +379,14 @@ struct SettingsView: View {
                 }
             }
         } footer: { caption("诊断信息只含版本、架构和运行状态，不含密钥、用户名或文件路径。") }
+        Section {
+            HStack {
+                caption(model.update.isEmpty ? "只在点按钮时查询 GitHub 发布页，不自动联网。" : model.update)
+                Spacer()
+                if let url = model.release { Button("前往下载新版") { NSWorkspace.shared.open(url) }.buttonStyle(.borderedProminent).tint(whaleBlue) }
+                Button("检查更新") { model.checkUpdate() }.disabled(model.update == "正在检查…")
+            }
+        } header: { Text("更新") }
         Section {
             HStack {
                 caption("停后台、移登录项、删 Deepfall 数据和专用钥匙串条目，再把应用移到废纸篓。")

@@ -1,6 +1,6 @@
 import { type ChildProcess, execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, createReadStream, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { closeSync, constants, createReadStream, mkdtempSync, openSync, readdirSync, rmSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,13 +20,30 @@ const build = (app: string) => {
   try { return execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleVersion', 'raw', '-o', '-', join(app, 'Contents/Info.plist')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() }
   catch { return undefined }
 }
+export const ownBuild = Number(build(own)) || 0
+const failedBuild = () => {
+  try { return Number(execFileSync('/usr/bin/defaults', ['read', 'app.deepfall.panel', 'upgrade.failed'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })) }
+  catch { return 0 }
+}
+// The dmg's app carries the checked plugin package it upgrades from, as Deepfall.app checks too.
+const packed = (app: string) => {
+  try { const files = readdirSync(join(app, 'Contents/Resources')); return files.includes('SHA256SUMS') && files.some(f => /^dsh-flash-control-.*\.tgz$/.test(f)) }
+  catch { return false }
+}
 // DEEPFALL_PANEL_APP first; then the installed Deepfall.app of this very build,
 // so users run the one app that holds the microphone grant and an isolated
 // newer plugin never starts an older installed app; else the plugin's own copy.
+// A newer installed app carrying its package upgrades this plugin: undefined
+// hands over to it, unless that build failed to upgrade before.
 function panelApp() {
   if (process.env.DEEPFALL_PANEL_APP) return process.env.DEEPFALL_PANEL_APP
-  const mine = build(own)
-  return ['/Applications/Deepfall.app', join(homedir(), 'Applications/Deepfall.app')].find(app => mine && build(app) === mine) ?? own
+  const apps = ['/Applications/Deepfall.app', join(homedir(), 'Applications/Deepfall.app')]
+  const newer = ownBuild ? apps.find(app => Number(build(app)) > ownBuild && packed(app)) : undefined
+  if (newer && Number(build(newer)) !== failedBuild()) {
+    spawn('/usr/bin/open', ['-a', newer], { stdio: 'ignore', detached: true }).unref()
+    return
+  }
+  return apps.find(app => ownBuild && Number(build(app)) === ownBuild) ?? own
 }
 type Message = { action: string, id?: string, text?: string }
 export type Front = { name: string, id: string, pid: number }
@@ -44,6 +61,11 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   function start() {
     if (process.platform !== 'darwin') throw Error('顶部悬浮窗仅适用于 Mac。')
     const bundle = panelApp()
+    if (!bundle) {
+      ctx.logger.info('已装的 Deepfall.app 更新，交给它升级后台。')
+      process.kill(process.pid, 'SIGTERM')
+      return
+    }
     let dir: string | undefined, pipes: string[] = []
     let app: ChildProcess & { stdin: Writable, stdout: Readable }
     if (bundle.endsWith('.app')) {

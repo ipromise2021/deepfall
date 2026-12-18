@@ -122,6 +122,86 @@ final class Bootstrap: NSObject, NSApplicationDelegate {
     }
 }
 
+// Opened from Finder as an installed app newer than the plugin: its own package
+// upgrades the plugin, keeping the account and the login item's on/off state;
+// only then does the new host start this app on its pipe.
+final class Upgrade: NSObject, NSApplicationDelegate {
+    let setup = Setup(bridged: false)
+    lazy var window: NSWindow = {
+        let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        w.title = "升级 Deepfall"
+        w.isReleasedWhenClosed = false
+        w.contentViewController = NSHostingController(rootView: UpgradeView(setup: setup, retry: { [weak self] in self?.start() }))
+        return w
+    }()
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Setup.installMainMenu()
+        var centre = true
+        Setup.present(window, size: NSSize(width: 440, height: 180), center: &centre)
+        // Never stops a running task: the old panel's quit, which ends its host, continues here.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            if (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == "app.deepfall.panel", self?.setup.install == .idle { self?.start() }
+        }
+        start()
+    }
+    func start() {
+        let me = ProcessInfo.processInfo.processIdentifier
+        setup.install = .idle
+        if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) {
+            setup.step = "检测到 Deepfall 新版本：请先确认没有正在执行的任务，从菜单栏退出旧版 Deepfall，退出后自动继续升级。"
+            return
+        }
+        // No login item before counts as switched off: it is written for the new plugin, then kept off.
+        let disabled = Setup.agent.isEmpty || Setup.loginDisabled
+        setup.account = Setup.agent["DEEPFALL_KEYCHAIN_SERVICE"] == Setup.service ? "key" : "daily"
+        setup.installed = { [weak self] ok in
+            guard let self else { return }
+            guard ok, Setup.pluginBuild == Setup.ownBuild else { return self.fail(ok ? "安装后的后台插件版本仍不一致。" : nil) }
+            self.setup.step = "正在重新启动后台…"
+            UserDefaults.standard.set(Setup.ownBuild, forKey: "upgrade.to")
+            self.setup.activate { ok in
+                if !ok { return self.fail("后台没有重启成功。") }
+                if disabled { Setup.run("/bin/launchctl", ["disable", Settings.job]) }
+                self.handoff(20)
+            }
+        }
+        setup.startInstall()
+    }
+    func fail(_ why: String?) {
+        UserDefaults.standard.set(Setup.ownBuild, forKey: "upgrade.failed")
+        if let why { setup.install = .failed(why) }
+    }
+    // Leaves once the new host's panel is up.
+    func handoff(_ tries: Int) {
+        let me = ProcessInfo.processInfo.processIdentifier
+        if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) || tries == 0 { exit(0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.handoff(tries - 1) }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // Closed after a failure: the old version runs as before; this build is not tried again on its own.
+    func applicationWillTerminate(_ notification: Notification) {
+        setup.stopInstall()
+        if case .failed = setup.install { _ = Setup.wake() }
+    }
+}
+
+struct UpgradeView: View {
+    @ObservedObject var setup: Setup
+    let retry: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("升级到 Deepfall \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")").font(.headline)
+            if case .failed(let why) = setup.install {
+                Label("升级没有完成：" + why, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(3)
+                HStack { Text("关闭本窗口将继续使用旧版。").font(.caption).foregroundStyle(.secondary); Spacer(); Button("重试", action: retry) }
+            } else {
+                ProgressView(value: setup.progress)
+                Text(setup.step).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(20).frame(width: 440)
+    }
+}
+
 let whaleBlue = Color(red: 0.28, green: 0.87, blue: 1)
 
 struct OnboardingView: View {

@@ -89,17 +89,28 @@ fi
 mkdir -p "$DEEPFALL_HOME/packages"
 cp "$tgz" "$DEEPFALL_HOME/packages/$name"; tgz="$DEEPFALL_HOME/packages/$name"
 
-# 3. The DSH host at the exact version the package names, with the pnpm `dsh plugin` drives.
+# 3. A running host stops before its files change. Then the DSH host at the exact
+# version the package names, with the pnpm `dsh plugin` drives; already there, it
+# is kept, so an upgrade of the plugin alone needs no network.
+pkg="$DEEPFALL_HOME/profiles/deepfall/node_modules/dsh-flash-control"
+if [ -x "$pkg/bin/deepfall" ]; then
+  "$pkg/bin/deepfall" stop >/dev/null
+  i=0; while "$pkg/bin/deepfall" status | grep -q '^宿主：运行中' && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+fi
 tar -xzf "$tgz" -C "$work" package/package.json
 dsh=$(node -p 'require(process.argv[1]).engines.dsh' "$work/package/package.json")
-echo "安装 DSH 宿主 ${dsh}…"
 progress 45 "安装专属 DSH 后台"
-npm install --loglevel=error --no-update-notifier --no-fund --no-audit --prefix "$DEEPFALL_HOST" "@deepseek-ai/dsh@$dsh" pnpm@11.25.0 </dev/null
+if [ "$(node -p 'require(process.argv[1]).version' "$DEEPFALL_HOST/node_modules/@deepseek-ai/dsh/package.json" 2>/dev/null)" = "$dsh" ] &&
+   [ -f "$DEEPFALL_HOST/node_modules/@deepseek-ai/dsh/lib/bin.js" ] && [ -x "$DEEPFALL_HOST/node_modules/.bin/dsh" ] && [ -x "$DEEPFALL_HOST/node_modules/.bin/pnpm" ]; then
+  echo "DSH 宿主 ${dsh} 已安装，跳过下载。"
+else
+  echo "安装 DSH 宿主 ${dsh}…"
+  npm install --loglevel=error --no-update-notifier --no-fund --no-audit --prefix "$DEEPFALL_HOST" "@deepseek-ai/dsh@$dsh" pnpm@11.25.0 </dev/null
+fi
 echo "安装 Deepfall 插件…"
 progress 80 "安装 Deepfall 插件"
 PATH="$DEEPFALL_HOST/node_modules/.bin:$PATH" DSH_HOME="$DEEPFALL_HOME" \
   dsh plugin --profile deepfall add "$tgz" --config.update-notifier=false </dev/null
-pkg="$DEEPFALL_HOME/profiles/deepfall/node_modules/dsh-flash-control"
 [ -x "$pkg/bin/deepfall" ] || fail "插件没有装好：$pkg"
 if [ "$from_app" = yes ]; then
   echo "DEEPFALL_NODE:$DEEPFALL_NODE_DIR"
@@ -134,8 +145,6 @@ mkdir -p "$apps"
 rm -rf "$apps/Deepfall.app"
 ditto "$pkg/lib/panel-bundle" "$apps/Deepfall.app"
 codesign --verify --deep --strict "$apps/Deepfall.app" 2>/dev/null || fail "Deepfall.app 签名校验不通过：$apps/Deepfall.app"
-"$pkg/bin/deepfall" stop >/dev/null
-i=0; while "$pkg/bin/deepfall" status | grep -q '^宿主：运行中' && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 "$pkg/bin/deepfall" install
 "$pkg/bin/deepfall" start
 echo "安装完成。也可以双击“应用程序”里的 Deepfall 呼出小窗；首次使用请在顶部菜单栏点“检查系统授权”。"
