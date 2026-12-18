@@ -49,7 +49,7 @@ type Target = { appHandle: string, windowId?: string }
 type Click = { win: string, x: number, y: number }
 type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number, sent: number, tree?: string, read?: Target,
   click?: Click, shotOf?: string,
-  scrolls?: { target: string, count: number }, pixel?: boolean, opening?: boolean, shown?: ContentBlock[],
+  scrolls?: { target: string, count: number }, pixel?: boolean, shown?: ContentBlock[],
   refresh?: (content: readonly { type: string }[]) => Promise<void> }
 type Control = {
   agent: Agent
@@ -63,7 +63,7 @@ type Control = {
     lastFrame?: { id: string, table: string }
     anchor?: { target: string, labels: Set<string>, digest: string }
     input?: { appHandle: string, windowId?: string, digest: string }
-    // Windows the opening read had to screenshot; rounds whose pixel input left the same screenshot.
+    // Windows this task has screenshot; rounds whose pixel input left the same screenshot.
     drawn?: Set<string>, frame?: string, still?: number, warned?: boolean, click?: Click
   }
   userText?: string
@@ -151,7 +151,7 @@ const clock = (at: number) => {
 const shotNote = '自绘区域最新整窗截图，请直接用本图像素坐标，不要换算：'
 const shotMissing = '\n这是自绘区域，控件树不反映画面变化，请截图核对。'
 const stuck = '同一窗口连续多轮像素点击后画面完全没有变化，已停下。请核对窗口，换种说法或指明位置后再试。'
-const scanHeader = '本图像素坐标（优先控件编号，已知操作合批，末尾只核对一次）：'
+const scanHeader = (w: number, h: number) => `本图 ${w}×${h} 像素坐标，原样传给 win.click([x,y])，不要按窗口尺寸换算（优先控件编号，已知操作合批，末尾只核对一次）：`
 // Host install paths (DSH packages, its work tree, file URLs) become [host];
 // stack lines left pointing only at host or Node internals are dropped. A
 // user's own document path carries none of these markers and stays intact.
@@ -214,7 +214,7 @@ const beats: Record<string, string> = { click: '正在点击…', drag: '正在�
 const programBeat = (code: string) => /\bdfDialog\(/.test(code) ? '正在填文件面板…' : /\bdfMenu\(/.test(code) ? '正在点菜单…' :
   /\bdfPasteFile\(/.test(code) ? '正在粘贴文件…' : '正在执行操作代码…'
 // pixel 1: the last input went to a coordinate and nothing was shot since, so an
-// unchanged tree gets the window's screenshot; 2: the opening read already found it self-drawn.
+// unchanged tree gets the window's screenshot; 2: this task already screenshot the window, so it does anyway.
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[]) {
   return helpers + String.raw`
 await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed }) => {
@@ -780,7 +780,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         s.helpers = true
       } catch { /* The model's own program still runs; dfFind stays undefined. */ }
     }
-    const run: Run = { n: 0, input: 0, shot: 0, sent: 0, opening: !!s.step?.localId && s.step.localId === exec.callId }
+    const run: Run = { n: 0, input: 0, shot: 0, sent: 0 }
     runs.set(exec.token, run)
     const code = (exec.arguments as { code?: unknown } | undefined)?.code
     if (expOn && typeof code === 'string') for (const name of new Set(code.match(/\bdf(?:Find|Menu|Dialog|PasteFile)\b/g))) expLog('helper', { name })
@@ -846,10 +846,11 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const stdout = await scanImage(path, signal, scanLimit)
     const scanMs = Date.now() - t0
     if (stdout === undefined) return void expLog('scan', { scanStatus: signal.aborted ? 'stopped' : scanMs >= scanLimit ? 'timeout' : 'error', scanMs })
-    const table = stdout.trim().slice(0, 2500 - scanHeader.length - 1)
+    const header = scanHeader(image.attachment.width, image.attachment.height)
+    const table = stdout.trim().slice(0, 2500 - header.length - 1)
     expLog('scan', { scanStatus: 'ok', scanMs, scanItems: table ? table.split('\n').length : 0 })
     if (!table || signal.aborted) return
-    const result = `${scanHeader}\n${table}`
+    const result = `${header}\n${table}`
     if (progress) progress.lastFrame = { id, table: result }
     return result
   }
@@ -884,7 +885,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const progress = s?.progress
     if (s && progress && s.agent === exec.agent && s.step?.tools === exec.toolStep && !exec.signal.aborted) {
       progress.since++
-      progress.reads = run.input ? 0 : progress.reads + 1
+      // Finding and opening the target before the first input of the task is no stall.
+      progress.reads = run.input || !s.tally?.inputs ? 0 : progress.reads + 1
       const labels = Array.from((table ?? "").matchAll(/「([^」]+)」/gu), m => m[1]).sort()
       let view = run.tree
       if (labels?.length) {
@@ -1039,7 +1041,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (run) {
       run.n++
       if (op.method === 'screenshot') { run.shot = run.n; run.shotOf = digest(op.params.appHandle, op.params.windowId) }
-      if (op.method === 'screenshot' && run.opening && s.progress) (s.progress.drawn ??= new Set()).add(digest(op.params.appHandle, op.params.windowId))
+      if (op.method === 'screenshot' && s.progress) (s.progress.drawn ??= new Set()).add(digest(op.params.appHandle, op.params.windowId))
       if ((op.method === 'getState' || op.method === 'screenshot') &&
           run.scrolls?.target === digest(op.params.appHandle, op.params.windowId)) delete run.scrolls
     }

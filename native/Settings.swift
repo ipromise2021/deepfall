@@ -122,7 +122,7 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
                     self.update = "暂时无法检查更新，请稍后再试"; return
                 }
                 let newer = Settings.newer(tag, than: self.version)
-                self.update = newer ? "发现新版本 v\(tag)" : "已是最新版本（v\(self.version)）"
+                self.update = newer ? "发现新版本 v\(tag)" : "已是最新版本（当前 v\(self.version)）"
                 self.release = newer ? url : nil
             }
         }.resume()

@@ -18,8 +18,8 @@ final class Entry: NSTextView {
     var submit: () -> Void = {}
     var cancel: () -> Void = {}
     var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
-    // This session's sent lines, in memory only and newest last. ↑/↓ walk them
-    // from an empty box or while walking; the bottom returns the unsent draft.
+    // This session's sent lines, in memory only and newest last. ↑ on the first line starts
+    // walking them, keeping an unsent draft; ↓ back past the newest returns that draft.
     var history = [String](), walk: Int?, draft = ""
     func remember(_ text: String) {
         history.removeAll { $0 == text }
@@ -32,7 +32,7 @@ final class Entry: NSTextView {
         let edge = !(step < 0 ? text.substring(to: at) : text.substring(from: at)).contains("\n")
         // Edited after a recall: no longer walking, so the arrows move the caret again.
         if let w = walk, history[w] != string { walk = nil }
-        guard edge, !history.isEmpty, walk != nil || (string.isEmpty && step < 0) else { return false }
+        guard edge, !history.isEmpty, walk != nil || step < 0 else { return false }
         if walk == nil { draft = string }
         let to = min(max((walk ?? history.count) + step, 0), history.count)
         walk = to < history.count ? to : nil
@@ -655,6 +655,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     // control back; input in any other app lets the background task go on.
     private var activityTimer: Timer?
     private var sampleTime = 0.0, lastActivity = 0.0, pointerTime = 0.0, touched = -1.0
+    // Input up to oldUntil is old; seen: the latest occurrence counted per event type.
+    private var oldUntil = 0.0, seen: [UInt32: Double] = [:]
     // This step's target app as the host selected it: a pid, bundle id or path, or name.
     var target: String?
     private var pointer = NSPoint.zero
@@ -679,6 +681,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         sampleTime = ProcessInfo.processInfo.systemUptime
         lastActivity = sampleTime
         pointerTime = sampleTime
+        oldUntil = sampleTime
+        seen = [:]
         pointer = NSEvent.mouseLocation
         if activityTimer == nil {
             let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in self?.checkInput() }
@@ -689,14 +693,21 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     private func checkInput() {
         let now = ProcessInfo.processInfo.systemUptime
-        let dt = now - sampleTime
         sampleTime = now
-        guard !waitingForHost, !panel.editing, recorder == nil else { lastActivity = now; return }
+        // Input while the panel is busy or being typed into never counts later either.
+        guard !waitingForHost, !panel.editing, recorder == nil else { lastActivity = now; seen = [:]; oldUntil = now; return }
         let point = NSEvent.mouseLocation
         let overBar = panel.isVisible && panel.frame.contains(point)
+        // When each input type last occurred (sample time minus its age, as DSH's own input gap does): one
+        // later than any seen before is new, however late the system shows it or this timer fires.
+        var fresh: [UInt32: Bool] = [:]
         let changed = { (type: CGEventType) -> Bool in
+            if let known = fresh[type.rawValue] { return known }
             let age = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type)
-            return age.isFinite && age >= 0 && age < dt
+            let at = now - age, new = age.isFinite && age >= 0 && at > (self.seen[type.rawValue] ?? self.oldUntil) + 0.01
+            if new { self.seen[type.rawValue] = at }
+            fresh[type.rawValue] = new
+            return new
         }
         let moved = changed(.mouseMoved) && hypot(point.x - pointer.x, point.y - pointer.y) > 24
         if now - pointerTime >= 0.5 || moved || overBar { pointerTime = now; pointer = point }
@@ -1140,7 +1151,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "clip": clip(data["path"] as? String ?? "", image: data["as"] as? String == "image", id: data["id"] as? String); return
         case "clipRestore": clipRestore(); return
         case "schedule": Schedule.add(data) { self.send($0, as: "scheduleResult", id: data["id"] as? String) }; return
-        case "wallpaper": send(wallpaper(data["path"] as? String ?? ""), as: "wallpaperResult", id: data["id"] as? String); return
+        case "wallpaper": wallpaper(data["path"] as? String ?? "") { self.send($0, as: "wallpaperResult", id: data["id"] as? String) }; return
         case "scan":
             // The resident helper's warm text models, off the main thread; the
             // answer goes back through the same pipe, written on the main thread.
@@ -1662,10 +1673,10 @@ enum Schedule {
 
 // The desktop picture, set here in the panel app outside the command-line sandbox. A copy stays in
 // Application Support (the desktop survives a cleaned temp folder); read back. No permission.
-func wallpaper(_ path: String) -> [String: Any] {
+func wallpaper(_ path: String, _ done: @escaping ([String: Any]) -> Void) {
     let source = URL(fileURLWithPath: path), files = FileManager.default
-    guard path.hasPrefix("/"), NSImage(contentsOf: source)?.isValid == true else { return ["ok": false, "reason": "不是可读取的图片。"] }
-    guard let screen = NSScreen.main ?? NSScreen.screens.first else { return ["ok": false, "reason": "没有找到屏幕。"] }
+    guard path.hasPrefix("/"), NSImage(contentsOf: source)?.isValid == true else { return done(["ok": false, "reason": "不是可读取的图片。"]) }
+    guard let screen = NSScreen.main ?? NSScreen.screens.first else { return done(["ok": false, "reason": "没有找到屏幕。"]) }
     let dir = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Deepfall/wallpapers")
     // A new name each time: the system keeps showing a cached picture for a reused path.
     let copy = dir.appendingPathComponent("current-\(Int(Date().timeIntervalSince1970 * 1000)).\(source.pathExtension.isEmpty ? "png" : source.pathExtension)")
@@ -1673,11 +1684,18 @@ func wallpaper(_ path: String) -> [String: Any] {
     do {
         try files.createDirectory(at: dir, withIntermediateDirectories: true)
         try files.copyItem(at: source, to: copy)
-    } catch { return ["ok": false, "reason": error.localizedDescription] }
+    } catch { return done(["ok": false, "reason": error.localizedDescription]) }
     do { try NSWorkspace.shared.setDesktopImageURL(copy, for: screen, options: [:]) }
-    catch { try? files.removeItem(at: copy); return ["ok": false, "reason": error.localizedDescription] }
-    let now = NSWorkspace.shared.desktopImageURL(for: screen)
-    return ["ok": now?.resolvingSymlinksInPath() == copy.resolvingSymlinksInPath(), "screen": screen.localizedName, "path": now?.path ?? ""]
+    catch { try? files.removeItem(at: copy); return done(["ok": false, "reason": error.localizedDescription]) }
+    // The system applies the picture asynchronously (about 1.5 s): read back every 0.15 s for up to 3 s.
+    func check(_ left: Int) {
+        let now = NSWorkspace.shared.desktopImageURL(for: screen), ok = now?.lastPathComponent == copy.lastPathComponent
+        if !ok && left > 0 { return DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { check(left - 1) } }
+        var result: [String: Any] = ["ok": ok, "screen": screen.localizedName, "path": now?.path ?? ""]
+        if !ok { result["reason"] = "已提交更换，但 3 秒内系统读回的仍是原壁纸，未确认生效。" }
+        done(result)
+    }
+    check(20)
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {
