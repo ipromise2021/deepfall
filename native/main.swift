@@ -215,6 +215,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let whale = NSImageView()
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
+    // The live drawer under the bar: the code Flash is writing and each step, off until the user opens it.
+    let drawer = NSScrollView(), log = NSTextView(), peek = NSButton()
+    var beat = "", traceOn = UserDefaults.standard.bool(forKey: "trace.open"), drawerWas = false
     var phase = "ready", detail = "", reply = "", shortcut = ""
     var blocked = [[String: String]]()
     var hidden = true, showReply = false, error = false, finished = false
@@ -312,7 +315,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         send.symbolConfiguration = .init(pointSize: 17, weight: .medium)
         button(mic, "mic", "开启连续语音", #selector(toggleVoice), blue)
         mic.symbolConfiguration = .init(pointSize: 14, weight: .medium)
-        for (scroll, text) in [(box, input as NSTextView), (transcript, caption)] {
+        for (scroll, text) in [(box, input as NSTextView), (transcript, caption), (drawer, log)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
             scroll.autohidesScrollers = true
@@ -332,6 +335,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         caption.isEditable = false
         caption.isSelectable = false
+        log.isEditable = false
+        log.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        drawer.wantsLayer = true
+        drawer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.38).cgColor
+        drawer.layer?.cornerRadius = 9
+        button(peek, "chevron.down.circle", "实时查看操作与代码", #selector(toggleTrace))
+        peek.contentTintColor = NSColor.white.withAlphaComponent(0.7)
         input.isAutomaticQuoteSubstitutionEnabled = false
         input.isAutomaticDashSubstitutionEnabled = false
         input.isAutomaticTextReplacementEnabled = false
@@ -844,6 +854,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         NSPasteboard.general.setString(reply, forType: .string)
     }
     func closeReply() { showReply = false; render() }
+    @objc func toggleTrace() {
+        traceOn.toggle()
+        UserDefaults.standard.set(traceOn, forKey: "trace.open")
+        render()
+        if traceOn { log.scrollToEndOfDocument(nil) }
+    }
     @objc func menu(_ sender: NSButton) {
         let menu = NSMenu()
         func item(_ label: String, _ action: String) -> NSMenuItem {
@@ -863,6 +879,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         menu.addItem(blockMenu())
         // DSH's own pointer setting, switched live by the host; off is the fast static pointer.
         if let animations { item("光标飞行动画", animations ? "animations-off" : "animations-on").state = animations ? .on : .off }
+        item("实时查看操作与代码", "trace").state = traceOn ? .on : .off
         _ = item("检查系统授权", "permissions")
         _ = item("重新运行新手引导…", "onboarding")
         menu.addItem(.separator())
@@ -937,6 +954,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             emit(action)
         case "edit": edit()
         case "onboarding": onboarding.show(from: .welcome)
+        case "trace": toggleTrace()
         case "reply": hidden = false; showReply = true; render()
         case "copy": copyReply()
         case "toggle":
@@ -990,6 +1008,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             tray.button?.toolTip = yieldId == nil ? "Deepfall  " + shortcut : "你在操作电脑，" + idleLabel
             if wasYielding && phase == "ready" && !hidden { say("键鼠已空闲，继续任务", seconds: 1.6) }
             detail = data["detail"] as? String ?? ""
+            if phase != "active" { beat = "" }
             if phase != "ready" { finished = false }
         case "reply", "error":
             timer?.invalidate()
@@ -1014,6 +1033,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             flash = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
                 self?.finished = false
                 self?.render()
+            }
+        case "trace":
+            if data["reset"] as? Bool == true { log.string = ""; beat = "" }
+            if let next = data["beat"] as? String, phase == "active" { beat = next }
+            if let line = data["text"] as? String, let store = log.textStorage {
+                let step = data["kind"] as? String == "step"
+                let head = step && !store.string.isEmpty && !store.string.hasSuffix("\n") ? "\n" : ""
+                store.append(NSAttributedString(string: head + line + (step ? "\n" : ""), attributes: [.font: log.font!,
+                    .foregroundColor: step ? blue.withAlphaComponent(0.85) : NSColor.white.withAlphaComponent(0.88)]))
+                if store.length > 24000 { store.deleteCharacters(in: NSRange(location: 0, length: store.length - 16000)) }
+                if !drawer.isHidden { log.scrollToEndOfDocument(nil) }
             }
         case "animations": animations = data["on"] as? Bool; return
         case "permissions":
@@ -1104,8 +1134,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let running = yieldId != nil || phase == "active" || phase == "stopping" || phase == "blocked"
         let showText = showReply
         let text = reply
-        let compact: CGFloat = editing ? (running ? 270 : 232) : (running ? 232 : 188)
-        let width: CGFloat = showText ? 306 : yieldId != nil ? 276 : !notice.isEmpty ? 292 : compact
+        let beating = phase == "active" && yieldId == nil && !beat.isEmpty
+        // Open during a task, and after it while its reply or receipt is on screen.
+        let tracing = traceOn && !editing && (running || (showReply || finished) && !log.string.isEmpty)
+        let compact: CGFloat = editing ? (running ? 270 : 232) : (running ? (beating ? 300 : 256) : 188)
+        let width: CGFloat = max(tracing ? 400 : 0, showText ? 306 : yieldId != nil ? 276 : !notice.isEmpty ? 292 : compact)
         let maxHeight: CGFloat = 104
         let textWidth = width - 40
         let changed = showText && caption.string != text
@@ -1120,15 +1153,24 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let captionHeight = showText ? max(30, min(maxHeight, contentHeight)) : 0
         let footer: CGFloat = 6
         let extra: CGFloat = showText ? captionHeight + footer : 0
-        let height = 34 + extra
+        var drawerHeight: CGFloat = 0
+        if tracing, let layout = log.layoutManager, let container = log.textContainer {
+            log.setFrameSize(NSSize(width: width - 16, height: log.frame.height))
+            layout.ensureLayout(for: container)
+            drawerHeight = max(48, min(200, ceil(layout.usedRect(for: container).height) + 10))
+        }
+        let below: CGFloat = tracing ? drawerHeight + 6 : 0
+        let height = 34 + extra + below
         let safeTop = min(screen.frame.maxY - screen.safeAreaInsets.top, screen.visibleFrame.maxY)
         let frame = NSRect(x: round(screen.frame.midX - width / 2) - 7, y: safeTop - 8 - height, width: width + 14, height: height + 7)
-        if frame != panel.frame { panel.setFrame(frame, display: false) }
+        let toggled = tracing != drawerWas
+        drawerWas = tracing
+        if frame != panel.frame { panel.setFrame(frame, display: toggled, animate: toggled) }
         glass.frame = NSRect(x: 7, y: 0, width: width, height: height)
         glass.layer?.cornerRadius = 17
         let listening = voice != nil
         let status = ["active": "执行中", "stopping": "正在停止", "blocked": "请检查", "paused": "已暂停"]
-        let state = finished ? "已完成" : status[phase] ?? "Deepfall"
+        let state = finished ? "已完成" : beating ? beat : status[phase] ?? "Deepfall"
         let prompt = pending != nil ? "识别中" : listening ? "正在听" : "点击打字"
         let label = yieldId != nil ? idleLabel : notice.isEmpty ? prompt : notice
         if !finished && !running && !listening, let logo = whale.image {
@@ -1145,7 +1187,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         title.setAccessibilityLabel(state + "，" + label)
         title.toolTip = !notice.isEmpty ? notice : detail.isEmpty ? "输入指令" : detail
         let y = height - 31
-        let right = width - (running ? 81 : 36)
+        let micX = width - (running ? 81 : 36)
+        let peeking = !editing && (running || tracing)
+        let right = peeking ? micX - 24 : micX
         title.frame = NSRect(x: 14, y: y, width: right - 15, height: 28)
         title.isHidden = editing
         // The bar's title is hidden while typing, so a notice shows in the empty box instead.
@@ -1162,7 +1206,16 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         mic.setAccessibilityLabel(micLabel)
         mic.toolTip = micLabel
         mic.contentTintColor = listening ? .systemRed : blue
-        mic.frame = NSRect(x: right, y: y, width: 28, height: 28)
+        mic.frame = NSRect(x: micX, y: y, width: 28, height: 28)
+        peek.isHidden = !peeking
+        peek.frame = NSRect(x: micX - 24, y: y + 3, width: 22, height: 22)
+        peek.image = NSImage(systemSymbolName: tracing ? "chevron.up.circle" : "chevron.down.circle", accessibilityDescription: "实时查看操作与代码")
+        drawer.isHidden = !tracing
+        if tracing {
+            drawer.frame = NSRect(x: 8, y: 6, width: width - 16, height: drawerHeight)
+            log.minSize = drawer.contentSize
+            if toggled { log.scrollToEndOfDocument(nil) }
+        }
         if editing {
             let left: CGFloat = whale.image == nil ? 12 : whale.frame.maxX - 4
             box.frame = NSRect(x: left, y: y + 1, width: right - 30 - left, height: 26)
@@ -1172,7 +1225,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         transcript.isHidden = !showText
         if showText {
-            transcript.frame = NSRect(x: 10, y: footer, width: textWidth + 20, height: captionHeight)
+            transcript.frame = NSRect(x: 10, y: footer + below, width: textWidth + 20, height: captionHeight)
             caption.minSize = transcript.contentSize
             caption.setFrameSize(NSSize(width: transcript.contentSize.width, height: max(contentHeight, captionHeight)))
             if changed {

@@ -142,6 +142,21 @@ export const silent = (text: string) => bare(text) === receipt
 export const maybeSilent = (text: string) => receipt.startsWith(bare(text))
 const unconfirmed = '最后一步没有确认生效，请核对窗口。'
 const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hostFrame, '')
+// The panel's live drawer: a one-line heartbeat and the code or steps behind it, never a model call.
+export type Trace = { beat?: string, kind?: 'code' | 'step', text?: string, reset?: true }
+// Streamed tool arguments are JSON: show the string's text, holding back an escape cut in half.
+const unescape = (raw: string) => {
+  const cut = raw.match(/(?:^|[^\\])(?:\\\\)*(\\(?:u[0-9a-fA-F]{0,3})?)$/)?.[1] ?? ''
+  const text = raw.slice(0, raw.length - cut.length).replace(/\\(u[0-9a-fA-F]{4}|.)/g, (_, c: string) =>
+    c.length > 1 ? String.fromCharCode(parseInt(c.slice(1), 16)) : ({ n: '\n', t: '\t', r: '', b: '', f: '' } as Record<string, string>)[c] ?? c)
+  return [text, cut]
+}
+const beats: Record<string, string> = { click: '正在点击…', drag: '正在拖动…', invoke: '正在点击…', performAction: '正在点击…',
+  typeText: '正在输入文字…', setValue: '正在输入文字…', paste: '正在粘贴…', pressKey: '正在按键…', sendKeyEvent: '正在按键…',
+  scroll: '正在滚动…', screenshot: '正在看屏幕…', getState: '正在读窗口…', activate: '正在切换应用…', show: '正在打开应用…',
+  launchApp: '正在打开应用…', bash: '正在执行命令…', read: '正在读文件…' }
+const programBeat = (code: string) => /\bdfDialog\(/.test(code) ? '正在填文件面板…' : /\bdfMenu\(/.test(code) ? '正在点菜单…' :
+  /\bdfPasteFile\(/.test(code) ? '正在粘贴文件…' : '正在执行操作代码…'
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
   return helpers + String.raw`
 await (async ({ selector, appHandle, windowId, limit, failed }) => {
@@ -171,7 +186,8 @@ function isInput(op: CuaOperation) {
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>,
   desk: () => { frontmost?: Front, order: Front[] },
   scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error') => void,
-  clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void }) {
+  clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void },
+  trace: (agent: Agent, trace: Trace) => void) {
   let current: Control | undefined
   // Protected folders this host run has read (true) or the user refused (false).
   const folders = new Map<string, boolean>()
@@ -376,6 +392,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       s.userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text : undefined
       if (!s.needsRead) {
         s.goal = fresh.id === s.redirectId ? [s.goal, s.userText].filter(Boolean).join('\n改口：') || undefined : s.userText
+        if (fresh.id !== s.redirectId) trace(agent, { reset: true })
         delete s.yields
       }
       if (s.userText && messages.filter(m => m.source.kind === 'user').length === 1) {
@@ -510,6 +527,20 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     let pause: ReturnType<typeof setTimeout> | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let reply = ''
+    // Tool-call text for the drawer, sent at most every 100 ms and once at the end.
+    let raw = '', sentAt = 0, head = false, callId: string | undefined
+    const flush = (force?: boolean) => {
+      if (!raw || (!force && Date.now() - sentAt < 100) || !live()) return
+      // Only the string values matter: drop the JSON's opening key once it is complete.
+      const key = head && raw.match(/^\s*\{\s*"[^"]*"\s*:\s*"?/)
+      if (key) { raw = raw.slice(key[0].length); head = false }
+      else if (head && !force && /^\s*\{/.test(raw)) return
+      head = false
+      const [text, cut] = unescape(raw)
+      raw = cut
+      sentAt = Date.now()
+      if (text) trace(s.agent, { kind: 'code', text: scrubHost(text) })
+    }
     try {
       for (;;) {
         const pending = source.next()
@@ -552,6 +583,17 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
             clearTimeout(timer)
             timer = setTimeout(expire, remaining())
           }
+          if (chunk.type === 'tool-call-delta' && live()) {
+            if (chunk.id !== callId) {
+              flush(true)
+              callId = chunk.id
+              raw = ''
+              head = true
+              trace(s.agent, { beat: chunk.name === 'bash' ? '正在准备命令…' : '正在编写操作步骤…', kind: 'step', text: '▶ ' + (chunk.name ?? '操作') })
+            }
+            raw += chunk.argumentsDelta
+            flush()
+          }
           if (!step.generating && chunk.type === 'text-delta' && live()) {
             if (chunk.text.trim()) clearTimeout(timer)
             reply += chunk.text
@@ -563,6 +605,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       }
       for (const chunk of held) yield chunk
     } finally {
+      flush(true)
       clearTimeout(pause)
       clearTimeout(timer)
       retry?.abort()
@@ -577,6 +620,19 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     return next()
   }, { prepend: true })
+
+  // Each operation, top-level or inside a program, is one heartbeat and one drawer line.
+  ctx.on('tools/execute', (exec, next) => {
+    const s = current
+    if (s && exec.agent === s.agent) {
+      const args = exec.arguments as { method?: string, code?: unknown, description?: unknown, command?: unknown, path?: unknown } | undefined
+      const beat = exec.name === program ? programBeat(String(args?.code ?? '')) : beats[exec.name === 'cua' ? String(args?.method) : exec.name]
+      const what = exec.name === 'cua' ? '  · ' + args?.method : exec.name === program ? '▷ ' + String(args?.description ?? '执行操作代码')
+        : '▷ ' + exec.name + ' ' + String(args?.command ?? args?.path ?? '').slice(0, 160)
+      trace(s.agent, { beat: beat ?? (exec.name === 'cua' ? '正在操作…' : '正在处理…'), kind: 'step', text: scrubHost(what) })
+    }
+    return next()
+  })
 
   ctx.on('tools/execute', async (exec, next) => {
     const s = current
@@ -835,6 +891,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/result', (exec, result) => {
     const s = current
     if (!s || exec.agent !== s.agent || !s.step || s.step.tools !== exec.toolStep) return
+    if (result.isError) trace(s.agent, { kind: 'step', text: scrubHost('  ✗ ' + result.error.message.split('\n', 1)[0].slice(0, 160)) })
+    else if (!exec.parent) trace(s.agent, { kind: 'step', text: '  ✓ 完成' })
     const tally = s.tally ??= { inputs: 0, errors: 0 }
     if (!exec.parent) {
       if (result.isError) tally.errors++

@@ -73,7 +73,8 @@ export function apply(ctx: Context) {
     // The model's bare receipt for a plain operation: the bar says so, no bubble.
     if (kind === 'done') panel.send({ type:'done' })
     else if (reply) panel.send({ type:kind ?? 'reply', text:reply.replace(/^本机操作 · /, '') })
-  }, { write: (as, path) => panel.clip(as, path), restore: () => panel.clipRestore() })
+  }, { write: (as, path) => panel.clip(as, path), restore: () => panel.clipRestore() },
+  (agent, trace) => { if (session?.agent === agent) panel.send({ type:'trace', ...trace }) })
   const notices = new WeakMap<Agent, string>()
   const missing = new WeakMap<Agent, 'accessibility' | 'screenRecording'>()
   const starting = new WeakSet<Agent>()
