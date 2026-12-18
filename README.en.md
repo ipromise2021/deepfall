@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md"><strong>简体中文</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/Deepfall-0.14.1.dmg"><strong>Download Deepfall-0.14.1.dmg</strong></a>　·　<a href="#install">Install</a>　·　<a href="#permissions-and-privacy">Privacy</a>　·　<a href="#faq">FAQ</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">Feedback</a>
+  <a href="README.md"><strong>简体中文</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15.0/Deepfall-0.15.0.dmg"><strong>Download Deepfall-0.15.0.dmg</strong></a>　·　<a href="#install">Install</a>　·　<a href="#permissions-and-privacy">Privacy</a>　·　<a href="#faq">FAQ</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">Feedback</a>
 </p>
 
 <p align="center">
@@ -15,10 +15,26 @@
 </p>
 
 - **Just say it.** Press the shortcut and talk, or click the panel to type. Deepfall clicks, types and checks the result in Chrome, WPS, Finder and any other desktop app.
-- **It never fights you for the mouse.** Touch the keyboard or mouse while it works and it pauses at once. After you have been idle for 3 seconds it rereads the window and carries on.
-- **Download and go, and your setup stays as it is.** A `.dmg` of about 2.0 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
+- **It never fights you for the mouse.** Move, scroll or type in other apps and it keeps working. Touch the app it is operating and it lets go at once. After you have been idle for 3 seconds it rereads the window and carries on.
+- **Download and go, and your setup stays as it is.** A `.dmg` of about 2.2 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
 
 > **Experimental.** The interface is mostly Chinese. Longer tasks can take several minutes and complex layouts can still trip it up. Start with windows that hold nothing private, and ask it to stop before consequential actions.
+
+## What's new in 0.15.0
+
+- **Keeps working while you use other apps, and yields at once in its own.** Moving, scrolling or typing in another app no longer stops it. A key press or click in the app it is operating stops it right away, and it rereads the window and continues by itself once you are idle.
+- **Steadier and faster.** The panel sets the desktop picture itself: that step takes about 0.3 seconds, with no trip to System Settings. After a pixel click on a self-drawn area such as a web canvas, a fresh screenshot comes straight back, so the next click lands more accurately. False "stuck" reminders are gone.
+- **Writes to Calendar and Reminders directly.** Say "remind me to send the report at 9 tomorrow" or "add a meeting on Friday afternoon" and it creates the item in Apple's Reminders or Calendar. The system asks once for each the first time, and a refusal is never asked again. Put Calendar or Reminders on the block list and it will not write to them.
+- **Smoother everyday use.** In the input box, <kbd>↑</kbd> and <kbd>↓</kbd> walk the lines you sent in this conversation, and <kbd>↓</kbd> brings back an unsent draft. The menu bar menu keeps favourite instructions; picking one while a task runs only fills the box and does not interrupt the task. Settings › About & Uninstall gains a **检查更新** (Check for updates) button.
+- **It never force quits your apps.** It will not use Activity Monitor, the Force Quit window or the command line to kill a desktop app you are using. When an app hangs, it stops and tells you.
+
+<p align="center">
+  <img src="assets/v015-settings-about.png" width="60%" alt="Settings, About & Uninstall pane: version 0.15.0, host, panel and computer-use helper all running, start at login on; below, the Update row says it is the latest version (current v0.15.0) next to the 检查更新 (Check for updates) button">
+</p>
+
+### Upgrading from an earlier version
+
+Download the new `.dmg`, drag `Deepfall` into Applications to replace the old one, then **open the new app once**. It upgrades the background plugin to the same version by itself and keeps your DeepSeek account and preferences, with no need to go through the onboarding again.
 
 ## What's new in 0.14.1
 
@@ -46,9 +62,8 @@ The first time you open `Deepfall.app`, five steps (Welcome → Connect → Perm
 Deepfall icon in the menu bar › **设置…** (<kbd>⌘</kbd> + <kbd>,</kbd>). Six panes: **General & Wake** (shortcut, start at login, rerun the onboarding), **DeepSeek Account**, **Permissions**, **App Block List**, **Experience** (pointer animation, code strip, no-microphone hint, thinking level) and **About & Uninstall** (live status, copy diagnostics, one-click full uninstall).
 
 <p align="center">
-  <img src="assets/v014-settings-general.png" width="32%" alt="Settings, General & Wake pane: the current shortcut, five presets, record a new shortcut and the start-at-login switch">
-  <img src="assets/v014-settings-experience.png" width="32%" alt="Settings, Experience pane: switches for the pointer flight animation, opening the live code drawer by default and the no-microphone hint, and the thinking level with Off, Low, Medium and High, Off selected">
-  <img src="assets/v014-settings-about.png" width="32%" alt="Settings, About & Uninstall pane: version 0.14.1, host, panel and computer-use helper all running, start at login on">
+  <img src="assets/v014-settings-general.png" width="45%" alt="Settings, General & Wake pane: the current shortcut, five presets, record a new shortcut and the start-at-login switch">
+  <img src="assets/v014-settings-experience.png" width="45%" alt="Settings, Experience pane: switches for the pointer flight animation, opening the live code drawer by default and the no-microphone hint, and the thinking level with Off, Low, Medium and High, Off selected">
 </p>
 
 ### 3. One-line live progress and a 2–3 line code strip that clicks pass through
@@ -102,8 +117,8 @@ Clicks and typing go to controls by their IDs in the background whenever possibl
 **3. Its own process, separate from your everyday DSH**
 Deepfall runs its own headless [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) background service, with its own process, data folder and plugin list, kept running by macOS. It loads only the official parts computer use needs. It loads none of the plugins, global hooks, rule files, skills or patches from your everyday DSH, and it does not read AGENTS.md files in your projects. Nothing you do there affects it, and it never touches your files there.
 
-**4. You move, it stops**
-The panel uses the system's hardware idle timer to tell whether you are using the keyboard or mouse. That needs no Input Monitoring permission and never reads which keys you press. When it sees you working, it stops before the next action and lets go of the keyboard and mouse. After 3 idle seconds it must reread the target window before going on. It never reuses old coordinates or replays input it has already sent.
+**4. You touch its app, it stops**
+The panel uses the system's hardware idle timer to tell whether you are using the keyboard or mouse. That needs no Input Monitoring permission and never reads which keys you press. Using other apps does not interrupt it. When it sees a key press or click in the app it is operating, it stops before the next action and lets go of the keyboard and mouse. After 3 idle seconds it must reread the target window before going on. It never reuses old coordinates or replays input it has already sent.
 
 **5. Privacy and no local ports**
 The panel and the background process talk over a private pair of pipes. **No listening ports are opened.** Panel sessions live only in memory and are never written to session files. Voice is checked for speech on your Mac first. Only spoken segments go to DeepSeek for transcription, and local recordings are deleted once transcribed. Local install paths are removed from error messages before they reach the model.
@@ -114,14 +129,14 @@ macOS 15.4 or later, on Apple Silicon or Intel. No administrator rights, and no 
 
 ### Option 1 (recommended, no terminal): download the `.dmg`
 
-1. From [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.1), download **[`Deepfall-0.14.1.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/Deepfall-0.14.1.dmg)** (about 2.0 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
+1. From [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.15.0), download **[`Deepfall-0.15.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15.0/Deepfall-0.15.0.dmg)** (about 2.2 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
 2. Open the `.dmg`, drag `Deepfall` into Applications and double-click it.
-3. Follow the five-step onboarding. It installs the dedicated background service over the network (on a new Mac without DSH or Node.js too, usually in 1–2 minutes, without touching your everyday DSH), connects DeepSeek, walks you through the permissions, lets you pick the wake shortcut and ends with a test run.
+3. On a first install, follow the five-step onboarding. It installs the dedicated background service over the network (on a new Mac without DSH or Node.js too, usually in 1–2 minutes, without touching your everyday DSH), connects DeepSeek, walks you through the permissions, lets you pick the wake shortcut and ends with a test run. Upgrading from an earlier version only needs the new app opened once; see [Upgrading from an earlier version](#upgrading-from-an-earlier-version).
 
 ### Option 2: command line
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/install.sh | sh
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15.0/install.sh | sh
 ```
 
 The installer checks the release package, installs a Node.js runtime used only by Deepfall if Node is missing, installs the dedicated DSH host (0.3.0-rc.3) and the plugin, then puts `Deepfall.app` in `~/Applications` and opens it. It needs access to GitHub, npm and DeepSeek, plus nodejs.org when Node is missing. Running the same command again reinstalls.
@@ -131,7 +146,7 @@ The installer checks the release package, installs a Node.js runtime used only b
 If your everyday DSH already has an official sign-in or key, reuse it with one click in the onboarding's Connect step or in the settings window's DeepSeek Account pane. Otherwise get an API key from the [DeepSeek Platform](https://platform.deepseek.com/api_keys) and paste it in. It is stored in your Mac's keychain only after it passes a check. The command-line installer also takes `--setup-key`:
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/install.sh | sh -s -- --setup-key
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15.0/install.sh | sh -s -- --setup-key
 ```
 
 Deepfall is free and open source. DeepSeek API usage may incur charges. Never paste a key into the panel's input box.
@@ -143,9 +158,9 @@ The onboarding's Permissions step takes you to grant **DSH Computer Use** Access
 <details>
 <summary><strong>Manual install, building from source and other paths</strong></summary>
 
-- **Manual download**　From the [v0.14.1 release page](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.1), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-0.14.1.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-0.14.1.tgz`. The script checks the package against `SHA256SUMS` first.
+- **Manual download**　From the [v0.15.0 release page](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.15.0), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-0.15.0.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-0.15.0.tgz`. The script checks the package against `SHA256SUMS` first.
 - **A specific version**　`DEEPFALL_VERSION=x.y.z sh install.sh` installs one release. Without it, the latest release is installed.
-- **Build from source**　You need an Xcode toolchain with a macOS 15.4 or newer SDK. In the source directory run `npm ci && npm run build && npm pack`, then `sh packaging/install.sh --tgz dsh-flash-control-0.14.1.tgz`. To build your own `.dmg`, run `sh packaging/build-dmg.sh`.
+- **Build from source**　You need an Xcode toolchain with a macOS 15.4 or newer SDK. In the source directory run `npm ci && npm run build && npm pack`, then `sh packaging/install.sh --tgz dsh-flash-control-0.15.0.tgz`. To build your own `.dmg`, run `sh packaging/build-dmg.sh`.
 - **Other paths**　`DEEPFALL_HOME`, `DEEPFALL_HOST`, `DAILY_DSH_HOME` and `DEEPFALL_NODE_DIR` override the data directory, the host directory, the everyday DSH directory and the directory that holds node.
 
 </details>
@@ -157,7 +172,9 @@ The onboarding's Permissions step takes you to grant **DSH Computer Use** Access
 | Speak an instruction | Press <kbd>⌥</kbd> + <kbd>Space</kbd> and talk. About 1.5 seconds of silence ends the sentence. |
 | Type an instruction | Click the panel, choose **输入指令** in the menu, or double-click Deepfall in Applications. |
 | Change your mind midway | Say or send another line. The task is not cancelled. Deepfall continues with the change. |
-| Step in yourself | Just use the keyboard or mouse. Deepfall pauses, then rereads the window and continues after 3 idle seconds. |
+| Step in yourself | Press a key or click in the app it is operating. Deepfall pauses, then rereads the window and continues after 3 idle seconds; after repeated handoffs it waits longer and, a few times in, waits for you to click 继续 (Continue). Using other apps does not interrupt it. |
+| Bring back a sent line | Press <kbd>↑</kbd> or <kbd>↓</kbd> in the input box. This covers the current conversation only and is cleared by 结束对话 (end conversation). |
+| Keep a favourite instruction | Choose 收藏最近一条指令 (save the last instruction) in the menu, then pick it from 常用指令 (favourites) to fill the input box. |
 | Stop for good | Click **停止** on the panel, or say 停, 停下 or 取消. |
 | Watch the code it writes | Click the small arrow on the panel to open the code strip, or tick **实时查看操作与代码** in the menu. |
 | Hide the panel and turn the mic off | Press the shortcut again, or click the × that appears at the top left on hover. Work continues. |
@@ -165,6 +182,7 @@ The onboarding's Permissions step takes you to grant **DSH Computer Use** Access
 | See the last answer again | **查看最近回复** and **复制最近回复** in the menu. |
 | Start over with a clean context | **结束对话** in the menu. |
 | Change settings | **设置…** in the menu (<kbd>⌘</kbd> + <kbd>,</kbd>). |
+| Check for a new version | Settings › About & Uninstall › **检查更新** (Check for updates). If there is a newer one, the release page opens. |
 | Quit completely | **退出 Deepfall** in the menu. The background process quits too and is not restarted behind your back. |
 
 ### Custom wake shortcut
@@ -200,7 +218,8 @@ macOS (`launchd`) keeps Deepfall's background process: it starts at login and su
 
 - **One consent.** Once macOS grants Accessibility and Screen Recording, Deepfall may read and control any app without asking app by app. Put apps you want left alone on the block list.
 - **What goes to DeepSeek.** Your instructions, text from app controls and screenshots of target windows. With voice, also the recordings of spoken segments. Keep passwords and verification codes out of the panel.
-- **What it will not do for you.** Passwords, verification codes, sign-ins and system permission prompts are yours alone. Deleting, paying, sending or installing happens only when your own words say so.
+- **What it will not do for you.** Passwords, verification codes, sign-ins and system permission prompts are yours alone. Deleting, paying, sending or installing happens only when your own words say so. It never force quits a desktop app you are using.
+- **Calendar and Reminders.** The first time it creates a reminder or an event, macOS asks once for Reminders and once for Calendar, on behalf of the **Deepfall** panel. After a refusal it does not ask again; you can change it in System Settings at any time.
 - **Two touchpoints with your everyday DSH.** Sign-in: when you choose to reuse it, Deepfall reads the sign-in your everyday DSH has saved in order to reach DeepSeek. With its own API key stored, it uses only that. System permissions: Accessibility and Screen Recording are granted to the official DSH Computer Use helper. Beyond these, the two are unrelated.
 - **Diagnostics stay private.** **复制诊断信息** in the settings window copies only the version, architecture and running state, with no keys, user names or file paths.
 
@@ -221,7 +240,7 @@ No. It is a different process with a different data folder, and it loads none of
 No. The mic is on only while the panel is open and shows 正在听. Hide the panel and it is off. Non-speech audio is dropped on your Mac and never uploaded.
 
 **Why does it stop the moment I touch the keyboard or mouse?**
-That is the yield: it will not fight you. After 3 idle seconds it rereads the window and continues. Pressing the shortcut to hide the panel is a key press too, so it pauses briefly and then carries on. Click **停止** to stop for good.
+That is the yield: when you press a key or click in the app it is operating, it will not fight you. After 3 idle seconds it rereads the window and continues. Using other apps does not interrupt it. While the app it is operating is in front, pressing the shortcut to hide the panel is a key press too, so it pauses briefly and then carries on. Click **停止** to stop for good.
 
 **Why did my task end after the screen locked or went to sleep?**
 Deepfall stops and turns the mic off when the screen locks or sleeps, and does not resume by itself after you unlock. Give the instruction again. Keep the display awake for long tasks.
