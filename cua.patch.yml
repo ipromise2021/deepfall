@@ -17,6 +17,8 @@
           disabled: !!js process.platform !== 'darwin'
           config:
             agentPreset: ptc
+            # Bringing an app forward waits for both keyboard and pointer to rest, checked in the same native call.
+            inputGap: { activate: { events: all }, show: { events: all } }
         - id: cua-windows
           name: '@deepseek-ai/dsh-cua-windows'
           inject: [cuaEnabled]

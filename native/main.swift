@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Carbon
 import CoreText
+import EventKit
 import ImageIO
 import Vision
 import SoundAnalysis
@@ -646,8 +647,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     // Hardware idle times carry no key values. Ignore the input that started
     // the task, movement inside the bar and sub-threshold pointer jitter.
+    // Only a key or a press while the app this task operates is in front hands
+    // control back; input in any other app lets the background task go on.
     private var activityTimer: Timer?
-    private var sampleTime = 0.0, lastActivity = 0.0, pointerTime = 0.0
+    private var sampleTime = 0.0, lastActivity = 0.0, pointerTime = 0.0, touched = -1.0
+    // This step's target app as the host selected it: a pid, bundle id or path, or name.
+    var target: String?
     private var pointer = NSPoint.zero
     private var waitingForHost = false
     private var yieldId: String?
@@ -691,10 +696,16 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         let moved = changed(.mouseMoved) && hypot(point.x - pointer.x, point.y - pointer.y) > 24
         if now - pointerTime >= 0.5 || moved || overBar { pointerTime = now; pointer = point }
-        let hit = changed(.keyDown) || (!overBar && (moved || changed(.leftMouseDown) || changed(.rightMouseDown)
-            || changed(.otherMouseDown) || changed(.scrollWheel) || changed(.leftMouseDragged) || changed(.rightMouseDragged)))
+        if changed(.keyDown) || (!overBar && (changed(.leftMouseDown) || changed(.rightMouseDown) || changed(.otherMouseDown)
+            || changed(.leftMouseDragged) || changed(.rightMouseDragged))) { touched = now }
+        // A click that brings the target forward lands before it is frontmost: keep it for 0.4 s.
+        let front = NSWorkspace.shared.frontmostApplication
+        let mine = target.map { t in [front.map { String($0.processIdentifier) }, front?.bundleIdentifier, front?.bundleURL?.path,
+            front?.localizedName].contains { $0?.lowercased() == t.lowercased() } }
+        // No target yet: only a keystroke counts.
+        let hit = mine.map { $0 && now - touched < 0.4 } ?? changed(.keyDown)
         if let id = yieldId {
-            if hit || NSEvent.pressedMouseButtons != 0 { lastActivity = now }
+            if hit || (mine ?? true) && (moved || changed(.scrollWheel) || NSEvent.pressedMouseButtons != 0) { lastActivity = now }
             if yields < 4 && now - lastActivity >= quiet {
                 waitingForHost = true
                 emit("idle", id: id)
@@ -965,9 +976,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             && app.bundleIdentifier != nil && !blocked.contains(where: { $0["id"] == app.bundleIdentifier }) }
             .sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
     }
-    func send(_ value: Any?, as action: String) {
+    func send(_ value: Any?, as action: String, id: String? = nil) {
         guard let value, let data = try? JSONSerialization.data(withJSONObject: value) else { return }
-        emit(action, text: String(decoding: data, as: UTF8.self))
+        emit(action, text: String(decoding: data, as: UTF8.self), id: id)
     }
     @objc func pickApp() {
         let picker = NSOpenPanel()
@@ -1043,6 +1054,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             let wasYielding = yieldId != nil
             phase = data["phase"] as? String ?? phase
             yields = data["yields"] as? Int ?? 0
+            target = data["target"] as? String
             trackInput(data["yieldId"] as? String)
             keepAwake(phase == "active")
             if wasYielding != (yieldId != nil) {
@@ -1123,6 +1135,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "quit": NSApp.terminate(nil); return
         case "clip": clip(data["path"] as? String ?? "", image: data["as"] as? String == "image", id: data["id"] as? String); return
         case "clipRestore": clipRestore(); return
+        case "schedule": Schedule.add(data) { self.send($0, as: "scheduleResult", id: data["id"] as? String) }; return
         case "scan":
             // The resident helper's warm text models, off the main thread; the
             // answer goes back through the same pipe, written on the main thread.
@@ -1551,6 +1564,100 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "wav" {
     guard let path = Voice.write(pcm.prefix(Voice.limit)) else { exit(2) }
     print(path)
     exit(0)
+}
+
+// One reminder or calendar event through EventKit, in this signed app so the
+// system asks once per kind on Deepfall's behalf. A refusal is reported, never asked again.
+enum Schedule {
+    static func add(_ d: [String: Any], reply: @escaping ([String: Any]) -> Void) {
+        let event = d["kind"] as? String == "event", what = event ? "日历" : "提醒事项"
+        let done = { (out: [String: Any]) in DispatchQueue.main.async { reply(out) } }
+        if [.denied, .restricted].contains(EKEventStore.authorizationStatus(for: event ? .event : .reminder)) {
+            return done(["ok": false, "denied": true, "reason": "系统设置里未允许 Deepfall 访问\(what)，未写入。"])
+        }
+        let store = EKEventStore()
+        let granted = { (ok: Bool, _: Error?) in
+            guard ok else { return done(["ok": false, "denied": true, "reason": "用户未允许 Deepfall 访问\(what)，未写入。"]) }
+            do { done(try save(d, event: event, store: EKEventStore())) }
+            catch { done(["ok": false, "reason": error.localizedDescription]) }
+        }
+        if event { store.requestFullAccessToEvents(completion: granted) } else { store.requestFullAccessToReminders(completion: granted) }
+    }
+    // ISO 8601 with an offset, or local wall time; a bare date is all-day.
+    static func date(_ s: String?) -> (Date, Bool)?? {
+        guard let s, !s.isEmpty else { return .some(nil) }
+        if let d = ISO8601DateFormatter().date(from: s) { return (d, false) }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        for p in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+            f.dateFormat = p
+            if let d = f.date(from: s) { return (d, p.count == 10) }
+        }
+        return nil
+    }
+    static func save(_ d: [String: Any], event: Bool, store: EKEventStore) throws -> [String: Any] {
+        let title = d["title"] as? String ?? "", list = d["list"] as? String
+        guard !title.isEmpty else { return ["ok": false, "reason": "缺少标题。"] }
+        let iso = ISO8601DateFormatter()
+        iso.timeZone = .current
+        let pick = { (all: [EKCalendar], fallback: EKCalendar?) in list.flatMap { name in all.first { $0.title == name } } ?? fallback }
+        if !event {
+            guard let due = date(d["dueISO"] as? String) else { return ["ok": false, "reason": "到期时间格式无法识别。"] }
+            let r = EKReminder(eventStore: store)
+            r.title = title
+            r.notes = d["notes"] as? String
+            guard let calendar = pick(store.calendars(for: .reminder), store.defaultCalendarForNewReminders()) else { return ["ok": false, "reason": "没有可用的提醒事项列表。"] }
+            r.calendar = calendar
+            if let (at, day) = due {
+                r.dueDateComponents = Calendar.current.dateComponents(day ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute], from: at)
+                if !day { r.addAlarm(EKAlarm(absoluteDate: at)) }
+            }
+            try store.save(r, commit: true)
+            return ["ok": true, "id": r.calendarItemIdentifier, "title": title, "list": calendar.title, "due": due.map { iso.string(from: $0.0) } ?? NSNull()]
+        }
+        guard let start = date(d["startISO"] as? String), let (from, day) = start, let end = date(d["endISO"] as? String) else {
+            return ["ok": false, "reason": "开始或结束时间缺失或格式无法识别。"]
+        }
+        let e = EKEvent(eventStore: store)
+        e.title = title
+        e.notes = d["notes"] as? String
+        e.location = d["location"] as? String
+        e.isAllDay = day
+        e.startDate = from
+        e.endDate = end?.0 ?? (day ? from : from.addingTimeInterval(3600))
+        guard let calendar = pick(store.calendars(for: .event), store.defaultCalendarForNewEvents) else { return ["ok": false, "reason": "没有可写入的日历。"] }
+        e.calendar = calendar
+        try store.save(e, span: .thisEvent, commit: true)
+        return ["ok": true, "id": e.eventIdentifier ?? "", "title": title, "calendar": calendar.title,
+                "start": iso.string(from: e.startDate), "end": iso.string(from: e.endDate), "allDay": day]
+    }
+}
+
+// `wallpaper <image>` keeps a copy in Application Support (the desktop survives
+// a cleaned temp folder), sets it on the main screen and reads it back. No permission.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "wallpaper" {
+    let say = { (value: [String: Any]) -> Never in
+        print(String(decoding: (try? JSONSerialization.data(withJSONObject: value)) ?? Data(), as: UTF8.self))
+        exit(value["ok"] as? Bool == true ? 0 : 2)
+    }
+    let source = URL(fileURLWithPath: CommandLine.arguments[2]), files = FileManager.default
+    guard NSImage(contentsOf: source)?.isValid == true else { say(["ok": false, "reason": "不是可读取的图片。"]) }
+    guard let screen = NSScreen.main ?? NSScreen.screens.first else { say(["ok": false, "reason": "没有找到屏幕。"]) }
+    let dir = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Deepfall/wallpapers")
+    // A new name each time: the system keeps showing a cached picture for a reused path.
+    let copy = dir.appendingPathComponent("current-\(Int(Date().timeIntervalSince1970 * 1000)).\(source.pathExtension.isEmpty ? "png" : source.pathExtension)")
+    do {
+        try files.createDirectory(at: dir, withIntermediateDirectories: true)
+        try files.copyItem(at: source, to: copy)
+        try NSWorkspace.shared.setDesktopImageURL(copy, for: screen, options: [:])
+    } catch { say(["ok": false, "reason": error.localizedDescription]) }
+    // Earlier copies no screen still shows.
+    let shown = Set(NSScreen.screens.compactMap { NSWorkspace.shared.desktopImageURL(for: $0)?.lastPathComponent } + [copy.lastPathComponent])
+    for old in (try? files.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where !shown.contains(old.lastPathComponent) {
+        try? files.removeItem(at: old)
+    }
+    let now = NSWorkspace.shared.desktopImageURL(for: screen)
+    say(["ok": now?.resolvingSymlinksInPath() == copy.resolvingSymlinksInPath(), "screen": screen.localizedName, "path": now?.path ?? ""])
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {

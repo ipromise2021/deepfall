@@ -6,6 +6,8 @@ const incomplete = String.raw`/^\s*(Accessibility tree truncated|Window discover
 
 const windowTargets = String.raw`
   const windows = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
+  // The windows before any action, so the read after one can name a window it opened.
+  ;(globalThis.dfKnown ??= {})[app.appHandle] = windows.map(w => w.windowId)
   // Window lists also contain status items. Match the one AX window by
   // global bounds, without reading the contents of competing documents.
   let targets = windows, frames = []
@@ -30,7 +32,7 @@ var dfBrief = (tree, keywords, maxChars) => {
   const raw = String(tree).split("\n").filter(l => l.trim() && !/AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i.test(l))
   const depth = raw.map(l => l.match(/^\s*/)[0].length >> 1)
   const rows = raw.map((l, i) => " ".repeat(Math.min(depth[i], 10)) + l.trim()
-    .replace(/ (?:expanded=false|selection=\[\d+,\d+\]|(?:value|selection)Writable=true|subrole=AX(?:Landmark\w+|EmptyGroup)|url="[^"]*")/g, "").slice(0, 160))
+    .replace(/ (?:expanded=false|selection=\[\d+,\d+\]|selectionWritable=true|subrole=AX(?:Landmark\w+|EmptyGroup)|url="[^"]*")/g, "").slice(0, 160))
   const all = rows.join("\n")
   if (all.length <= max) return all
   const end = i => { let j = i + 1; while (j < rows.length && depth[j] > depth[i]) j++; return j }
@@ -106,7 +108,7 @@ var dfDiscover = async (head, aliases, front, order, words) => {
     "dfWin 是该应用最前面的窗口，下面只读了它；若用户原话指的是列表里的别的窗口，用 dfApp.getWindow(id) 切换：" + JSON.stringify(list)), brief)
   if (shot) try { inspect(await win.getScreenshot()) } catch { /* The tree alone still serves the first step. */ }
   inspect("现场已就绪：dfApp、dfWin 是可直接调用的应用和窗口对象（不是字符串），上面的编号来自刚读的控件树" + (shot ? "、坐标来自上面这张刚截的图" : "") +
-    "，现在就能用，例如 await dfWin.click(\"编号\")" + (shot ? " 或 await dfWin.click([x, y])" : "；这个窗口控件树齐全，按编号操作，遇到树里没有的自绘区域再截图") +
+    "，现在就能用，都在后台送达：按钮 await dfWin.invoke(\"编号\")，标有 valueWritable=true 的字段 await dfWin.setValue(\"编号\", \"文字\")，无法表达时才 await dfWin.click(\"编号\")" + (shot ? " 或 await dfWin.click([x, y])" : "；这个窗口控件树齐全，按编号操作，遇到树里没有的自绘区域再截图") +
     "。可用助手：dfFind(dfWin, [关键词]) 定位控件；dfMenu(dfApp, \"文件 > 另存为\") 后台触发菜单命令；dfDialog(dfApp, \"/绝对路径/文件名\") 一步填好系统存储或打开面板；" +
     "dfPasteFile(dfApp, \"/绝对路径\") 把临时目录里的图片或文件贴到已点好的插入位置。下一步直接操作，不要再截图、读树或检查变量。")
   return { app, win }
@@ -149,14 +151,14 @@ var dfMenu = async (app, want, retried) => {
   }
   const hit = hits[0], label = hit.path.join(" > ")
   // A native app in the background reports stale grey items: bring it forward once and read again.
-  if (hit.off && !retried) { await app.activate(); return dfMenu(app, want, true) }
+  if (hit.off && !retried) { await app.activate(); return dfMenu(app, want, "activated") }
   if (hit.off) return inspect("「" + label + "」当前是灰色，未触发。常见原因：没有选中对象、没有打开文稿、有对话框挡着。")
   if (hit.kids) return inspect("「" + label + "」是子菜单，未触发。下一级：\n" + (rows.filter(r => !r.hide && r.path.length === hit.path.length + 1 &&
     r.key.startsWith(hit.key + "\n")).map(show).join("\n") || "（不列出，请给出完整路径）"))
   let done = (await app.invoke(hit.id)).dispatched
   if (!done) for (const a of (await app.listActions(hit.id)).filter(a => /^(?:AX)?(?:Press|Pick)$/.test(a))) if (!done) done = (await app.performAction(hit.id, a)).dispatched
   if (!done) throw Error("菜单项「" + label + "」没有派发成功，请读取窗口核对。")
-  return inspect("已后台触发菜单「" + label + "」。窗口编号已更新，以下面的最新窗口变化为准。"), true
+  return inspect((retried ? "菜单项原为灰色，已把应用切到前台后触发菜单「" : "已后台触发菜单「") + label + "」。窗口编号已更新，以下面的最新窗口变化为准。"), true
 }
 // Standard save and open panels by full path through Go to Folder, after Peekaboo DialogService file-dialog navigation (MIT).
 // Paths under the protected user folders are never stat'ed here (that would raise the system folder prompt).

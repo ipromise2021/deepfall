@@ -5,7 +5,8 @@ import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ImageBlock, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
+import type { ContentBlock, ImageBlock, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-cua'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-compaction-basic'
@@ -26,7 +27,8 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 
 type Phase = 'off' | 'ready' | 'active' | 'stopping' | 'paused' | 'blocked'
-type Status = { phase: Phase, detail: string, yieldId?: string, yields?: number }
+// target: the app of this step's latest input, so the panel yields only to the user's own input there.
+type Status = { phase: Phase, detail: string, yieldId?: string, yields?: number, target?: string }
 type Step = {
   tools: ToolStep
   signal: AbortSignal
@@ -42,8 +44,9 @@ type Step = {
 // the order of its child results: n counts them, input and shot mark the last
 // dispatched input and the last screenshot.
 type Target = { appHandle: string, windowId?: string }
+// pixel: the last input went to a coordinate; shown: the refresh screenshot, projected as the model sees it.
 type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number, sent: number, tree?: string, read?: Target,
-  scrolls?: { target: string, count: number },
+  scrolls?: { target: string, count: number }, pixel?: boolean, opening?: boolean, shown?: ContentBlock[],
   refresh?: (content: readonly { type: string }[]) => Promise<void> }
 type Control = {
   agent: Agent
@@ -57,10 +60,14 @@ type Control = {
     lastFrame?: { id: string, table: string }
     anchor?: { target: string, labels: Set<string>, digest: string }
     input?: { appHandle: string, windowId?: string, digest: string }
+    // Windows the opening read had to screenshot; rounds whose pixel input left the same screenshot.
+    drawn?: Set<string>, frame?: string, still?: number, warned?: boolean
   }
   userText?: string
   // Set by a new task, extended by a redirect, kept across handoffs until the task ends.
   goal?: string
+  asked?: number
+  target?: string
   yields?: number
   // This turn's inputs and errors; unconfirmed until a later dispatched input is read back.
   tally?: { inputs: number, errors: number, unconfirmed?: boolean | 'read' }
@@ -94,7 +101,7 @@ const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringi
 // tool. Office tools appear after the office skill loads. The job tools
 // reach a command DSH moved to the background after its timeout.
 export const open = new Set(['read', 'bash', 'job_output', 'job_list', 'job_kill',
-  'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate'])
+  'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate', 'apple_schedule'])
 // A bash call without its own timeoutMs ends here instead of DSH's 120 s
 // default: one stuck command must not consume the whole task.
 const bashLimit = 15000
@@ -128,6 +135,18 @@ const refreshLimit = 3500
 const scanLimit = 800
 // Replaces DSH's generic checkpoint request in this session's summaries only.
 const brief = '请为接手的模型写一份桌面任务交接摘要，只输出摘要文字，不调用工具：用户原始目标（保留原话）、当前操作的应用与窗口、已完成项、待完成项、用户禁止或拒绝的事项、涉及的文件路径；已有摘要时合并其中仍成立的内容。丢弃过期的界面坐标、控件编号和已翻过页面的截图细节。'
+// The local date, weekday, 24-hour time and zone, appended after a new task,
+// a redirect or a resume as a notice: the user's words and the system prompt stay as they are.
+const clock = (at: number) => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const p = Object.fromEntries(new Intl.DateTimeFormat('zh-CN', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+    weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset' }).formatToParts(at).map(x => [x.type, x.value]))
+  const day = `${p.year}-${p.month}-${p.day}`
+  return { day, text: `${day} ${p.weekday} ${p.hour}:${p.minute}，${zone}，${(p.timeZoneName ?? 'GMT').replace('GMT', 'UTC')}` }
+}
+const shotNote = '自绘区域最新整窗截图，请直接用本图像素坐标，不要换算：'
+const shotMissing = '\n这是自绘区域，控件树不反映画面变化，请截图核对。'
+const stuck = '同一窗口连续多轮像素点击后画面完全没有变化，已停下。请核对窗口，换种说法或指明位置后再试。'
 const scanHeader = '本图像素坐标（优先控件编号，已知操作合批，末尾只核对一次）：'
 // Host install paths (DSH packages, its work tree, file URLs) become [host];
 // stack lines left pointing only at host or Node internals are dropped. A
@@ -190,9 +209,11 @@ const beats: Record<string, string> = { click: '正在点击…', drag: '正在�
   launchApp: '正在打开应用…', bash: '正在执行命令…', read: '正在读文件…' }
 const programBeat = (code: string) => /\bdfDialog\(/.test(code) ? '正在填文件面板…' : /\bdfMenu\(/.test(code) ? '正在点菜单…' :
   /\bdfPasteFile\(/.test(code) ? '正在粘贴文件…' : '正在执行操作代码…'
-function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
+// pixel 1: the last input went to a coordinate and nothing was shot since, so an
+// unchanged tree gets the window's screenshot; 2: the opening read already found it self-drawn.
+function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number) {
   return helpers + String.raw`
-await (async ({ selector, appHandle, windowId, limit, failed }) => {
+await (async ({ selector, appHandle, windowId, limit, failed, pixel, note }) => {
   // getApp starts an app that is not running, so an app the program just quit
   // would come straight back. Select only a running process, by its pid.
   const key = selector.toLowerCase()
@@ -203,12 +224,19 @@ await (async ({ selector, appHandle, windowId, limit, failed }) => {
   const app = await cua.getApp(String(alive[0].pid))
   if (app.appHandle !== appHandle) return
   const target = windowId ? await app.getWindow(windowId) : app
+  // A window of the same app that appeared with this action (a form, a panel) is read instead.
+  const wins = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
+  const known = (globalThis.dfKnown ??= {})[appHandle]
+  globalThis.dfKnown[appHandle] = wins.map(w => w.windowId)
+  const added = known && wins.find(w => !known.includes(w.windowId) && w.windowId !== windowId && w.bounds.width >= 160 && w.bounds.height >= 120)
+  if (added) try { return inspect("新窗口 " + added.windowId + "「" + added.title.slice(0, 60) + "」：\n" + await dfFind(await app.getWindow(added.windowId), [], limit)) } catch {}
   if (!failed) {
     const diff = await target.getAccessibilityTree({ showDiff: true, maxElements: 400 })
+    if (pixel && windowId && (pixel > 1 || /^There has been no change/.test(diff))) try { const shot = await target.getScreenshot(); inspect(note); return inspect(shot) } catch {}
     if (diff.length <= limit && !/^Accessibility tree truncated/m.test(diff)) return inspect(diff)
   }
   inspect(await dfFind(target, [], limit))
-})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed })})
+})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed, pixel, note: shotNote })})
 `
 }
 
@@ -240,9 +268,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
 
   function show(s: Control, phase: Phase, detail: string) {
     if (s !== current) return
-    s.view = { phase, detail }
+    s.view = { phase, detail, target: s.target }
     if (phase === 'paused' && s.yieldId && !queued(s.agent) && !s.deadline)
-      s.view = { phase, detail: '已暂停，正在让出键鼠，空闲后继续。', yieldId: s.yieldId, yields: s.yields }
+      s.view = { phase, detail: '已暂停，正在让出键鼠，空闲后继续。', yieldId: s.yieldId, yields: s.yields, target: s.target }
     const reply = phase === 'ready' ? s.failure ?? s.reply ?? s.outcome : undefined
     // A bare receipt never covers a last step that failed or was not confirmed.
     const done = !s.failure && !!reply && silent(reply), held = done && !!s.tally?.unconfirmed
@@ -432,6 +460,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       s.userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text : undefined
       if (!s.needsRead) {
         s.goal = fresh.id === s.redirectId ? [s.goal, s.userText].filter(Boolean).join('\n改口：') || undefined : s.userText
+        if (fresh.id !== s.redirectId) s.asked = Date.now()
         if (fresh.id !== s.redirectId) trace(agent, { reset: true })
         delete s.yields
       }
@@ -462,21 +491,30 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       await offload(agent, !!fresh && !s.needsRead)
       // The panel's rules name its one skill; DSH's catalog lists unrelated ones.
       decision = { ...decision, messages: decision.messages.filter(m => m.source.kind !== 'skill-catalog') }
+      if (fresh) {
+        // Across midnight the submission day stays the base of "today" and "tomorrow".
+        const now = clock(Date.now()), from = s.asked ? clock(s.asked) : now
+        const text = from.day === now.day ? `（现在：${now.text}）` : `（原指令提交于 ${from.text}；现在：${now.text}。原话里的今天、明天按提交日计算）`
+        decision = { ...decision, messages: [...decision.messages, createUserMessage({
+          source: { kind: 'deepfall-notice', form: 'notice', summary: '本地时间' }, content: [{ type: 'text', text }] })] }
+      }
     }
     const progress = s.progress
     // A changed coordinate, a transient menu or a screenshot-only program used
     // to evade exact input/tree matching. Evidence here only prompts a replan.
     const pointing = progress?.pointing?.count ?? 0
-    const stalled = progress && (pointing >= 7 || progress.repeats >= 2 || progress.reads >= 5 ||
+    const still = progress?.still === 3 && !progress.warned
+    const stalled = progress && (still || pointing >= 7 || progress.repeats >= 2 || progress.reads >= 5 ||
       (progress.recent.length >= 5 && new Set(progress.recent).size <= 2))
-    if (decision.kind !== 'reject' && progress && progress.since >= (stalled ? 6 : 16) &&
+    if (decision.kind !== 'reject' && progress && progress.since >= (still ? 0 : stalled ? 6 : 16) &&
         s.step?.signal === signal && !signal.aborted && !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply) {
       expLog('notice', { turn, pointing, repeats: progress.repeats, reads: progress.reads, rounds: progress.since, stalled: !!stalled })
       progress.since = progress.reads = progress.repeats = progress.recent.length = 0
+      if (still) progress.warned = true
       delete progress.anchor
       delete progress.pointing
       const goal = s.goal && s.goal.length <= 640 ? '本次指令（仅供核对，已完成的不要重做）' + s.goal + '\n' : ''
-      const reason = pointing >= 7 ? '已在同一窗口连续点击或拖动多次。若是可选调整，立即跳过，转到下一项。若属于必做步骤但无效，换用原生批量操作或其他控件。' : stalled ? '近期反复停在相似界面。若用户要求的结果没有实质进展，立即放下当前局部调整，先完成其余必需项；仅当它挡住后续步骤才换路径。不要重放已发出的操作。' : '任务已进行多轮，先核对还缺哪项必需结果。'
+      const reason = still ? '同一窗口连续几轮像素点击后画面完全没变。先对照最新截图核对目标和坐标（直接用图上像素，不换算），或改用控件编号、菜单、键盘；再无变化就停下报告卡点。' : pointing >= 7 ? '已在同一窗口连续点击或拖动多次。若是可选调整，立即跳过，转到下一项。若属于必做步骤但无效，换用原生批量操作或其他控件。' : stalled ? '近期反复停在相似界面。若用户要求的结果没有实质进展，立即放下当前局部调整，先完成其余必需项；仅当它挡住后续步骤才换路径。不要重放已发出的操作。' : '任务已进行多轮，先核对还缺哪项必需结果。'
       // Loop requests are frozen. Admit the reminder once, as a non-user
       // notice scoped to the ongoing task in the panel's in-memory log.
       const notice = createUserMessage({
@@ -737,7 +775,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         s.helpers = true
       } catch { /* The model's own program still runs; dfFind stays undefined. */ }
     }
-    const run: Run = { n: 0, input: 0, shot: 0, sent: 0 }
+    const run: Run = { n: 0, input: 0, shot: 0, sent: 0, opening: !!s.step?.localId && s.step.localId === exec.callId }
     runs.set(exec.token, run)
     const code = (exec.arguments as { code?: unknown } | undefined)?.code
     if (expOn && typeof code === 'string') for (const name of new Set(code.match(/\bdf(?:Find|Menu|Dialog|PasteFile)\b/g))) expLog('helper', { name })
@@ -767,10 +805,17 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const t0 = Date.now()
       try {
         await wait(150, undefined, { signal: exec.signal })
-        const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed),
+        const pixel = !failed && run.pixel && run.shot <= run.input && target.windowId
+          ? s.progress?.drawn?.has(digest(target.appHandle, target.windowId)) ? 2 : 1 : 0
+        const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed, pixel),
           description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
         const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
-        if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text +
+        if (text.startsWith(shotNote)) {
+          // The image reaches the model only through the program's own projection on this same execution.
+          const shown = exec.definition.projectContent?.(exec, { isError: false, value: value as JsonValue, content: [] })
+          if (shown?.some(c => c.type === 'image')) run.shown = shown
+          else run.extra = shotMissing
+        } else if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text +
           (/\bAXSheet\b|(?:save|open)-panel/.test(text) && /\bAXTextField\b/.test(text) ? '\n这是存储或打开面板时，用 await dfDialog(dfApp, "/绝对路径/文件名") 一步到位，不逐层点目录。' : '')
         expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed, refreshFailed: false })
       } catch { expLog('refresh', { ms: Date.now() - t0, failed, refreshFailed: true }) /* The program's own result stands. */ }
@@ -823,8 +868,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (changed) decision = { ...decision, content: after }
     }
     if (!run) return decision
-    const content = decision.content ?? result.content
+    const content = [...decision.content ?? result.content]
     await run.refresh?.(content)
+    if (run.shown && !exec.signal.aborted) content.push(...run.shown)
     const s = current
     const table = !result.isError && s && s.agent === exec.agent && s.view.phase === 'active' && !s.failure
       ? await scan(content, exec.signal) : undefined
@@ -857,10 +903,17 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const first = !!view && !progress.views.has(view)
       if (view) progress.views.add(view)
       progress.stale = first ? 0 : progress.stale + 1
+      // Pixel input that leaves the very same screenshot (stored by content hash) round after round.
+      const after = run.shown || run.shot > run.input ? content.findLast((c): c is ImageBlock => c.type === 'image') : undefined
+      const frame = run.pixel && after ? digest(ctx.get('attachments')?.imageHostPath(after.attachment) ?? after.attachment) : undefined
+      progress.still = frame && frame === progress.frame ? (progress.still ?? 0) + 1 : 0
+      progress.frame = frame
+      if (!progress.still) delete progress.warned
+      if (progress.still >= 5 && !s.failure) { s.failure = stuck; show(s, 'active', stuck); expLog('stuck') }
       expLog('round', { tool: program, first, inputs: run.sent, stale: progress.stale })
     }
     const extra = [run.extra, table].filter((t): t is string => !!t).map(text => ({ type: 'text' as const, text }))
-    return extra.length ? { ...decision, content: [...content, ...extra] } : decision
+    return extra.length || run.shown ? { ...decision, content: [...content, ...extra] } : decision
   })
 
   ctx.tools.guard(exec => {
@@ -922,7 +975,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (target?.windowId && target.focusedWindowId && target.windowId !== target.focusedWindowId)
         return '键盘焦点在另一个窗口，请重新核对目标。'
     }
-    if (isInput(op)) show(s, 'active', '正在操作目标，请留意窗口变化。')
+    if (isInput(op)) {
+      if ('appHandle' in op.params) s.target = s.selectors.get(op.params.appHandle) ?? s.target
+      show(s, 'active', '正在操作目标，请留意窗口变化。')
+    }
   })
 
   ctx.on('tools/result', (exec, result) => {
@@ -969,6 +1025,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (run) {
       run.n++
       if (op.method === 'screenshot') run.shot = run.n
+      if (op.method === 'screenshot' && run.opening && s.progress) (s.progress.drawn ??= new Set()).add(digest(op.params.appHandle, op.params.windowId))
       if ((op.method === 'getState' || op.method === 'screenshot') &&
           run.scrolls?.target === digest(op.params.appHandle, op.params.windowId)) delete run.scrolls
     }
@@ -1033,7 +1090,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
             digest: digest(same ? previous.digest : undefined, op.method, { ...op.params, snapshotId: undefined }),
           }
         }
-        if (run) { run.input = run.n; run.sent++; delete run.read }
+        if (run) { run.input = run.n; run.sent++; delete run.read; run.pixel = (op.method === 'click' && 'x' in op.params) || op.method === 'drag' || op.method === 'scroll' }
         if (run && 'appHandle' in op.params) {
           run.last = { appHandle: op.params.appHandle, windowId: 'windowId' in op.params ? op.params.windowId : undefined }
         }
@@ -1077,6 +1134,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (status === 'idle' && s.view.phase === 'active') {
       delete s.goal
       delete s.yields
+      delete s.target
       show(s, 'ready', s.failure ?? s.reply ?? s.outcome ?? '本轮已结束，请核对目标窗口。')
     } else if (status === 'running') {
       if (s.view.phase === 'ready') show(s, 'active', '正在准备本轮操作。')

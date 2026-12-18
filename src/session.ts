@@ -5,6 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-session-title'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { buildSessionHeader, checkSessionLog, type SessionId } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
@@ -33,7 +34,7 @@ const parts: [string, object?][] = [['tool-bash'], ['tool-fs', { write: false, e
 const compaction: [string, object?][] = [['compaction-basic'],
   ['compaction-tool-result-pruner', { thresholdChars: 8192, headChars: 4096, tailChars: 1024 }]]
 
-export async function openPanelSession(ctx: Context): Promise<{ agent: Agent, close: () => Promise<void> }> {
+export async function openPanelSession(ctx: Context, own: ToolDefinition[] = []): Promise<{ agent: Agent, close: () => Promise<void> }> {
   const loader = ctx.get('loader')
   const defaults = ctx.get('agentDefaultModel')
   const service = ctx.get('sessionData')
@@ -57,6 +58,7 @@ export async function openPanelSession(ctx: Context): Promise<{ agent: Agent, cl
       // Host-level tools (MCP servers, other plugins), also ones that connect
       // later, stay out; this session's own tools and cua_run_code remain.
       agentCtx.tools.restrict({ allow: [] })
+      for (const tool of own) agentCtx.tools.register(tool)
       agentCtx.systemPrompt.section({ name: persona, order: agentCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), text: identity })
       agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
         const assembly = await next()

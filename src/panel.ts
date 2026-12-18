@@ -96,7 +96,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       let msg: Message
       try { msg = JSON.parse(line) } catch { return }
       if (typeof msg?.action !== 'string') return
-      if (/^(?:scan|clip)(?:Result|Error)$/.test(msg.action)) {
+      if (/^(?:scan|clip|schedule)(?:Result|Error)$/.test(msg.action)) {
         if (msg.id) scans.get(msg.id)?.(msg.action === 'scanError' ? undefined : msg.text ?? '')
         return
       }
@@ -172,6 +172,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   // Clipboard delivery: '' once written, the helper's reason, or undefined when it never answered.
   const clip = (as: string, path: string) => child?.stdin.writable ? ask({ type: 'clip', as, path }, 4000) : Promise.resolve('悬浮窗未运行，无法使用剪贴板。')
   const clipRestore = () => send({ type: 'clipRestore' })
+  // A reminder or calendar event written by the signed app, which holds the EventKit grant; JSON text, or undefined.
+  const schedule = (item: object, signal: AbortSignal) => child?.stdin.writable ? ask({ type: 'schedule', ...item }, 60000, signal) : Promise.resolve(undefined)
   if (process.platform === 'darwin') start()
   ctx.effect(() => () => {
     const app = child
@@ -179,5 +181,5 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     child = undefined
     app?.stdin.end()
   }, 'deepfall: stop floating panel')
-  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, clip, clipRestore }
+  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, clip, clipRestore, schedule }
 }
