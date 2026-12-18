@@ -56,7 +56,7 @@ if [ -z "$node" ]; then
     x86_64) arch=x64; sha=4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06 ;;
     *) fail "不支持的 Mac 架构。" ;;
   esac
-  echo "正在为 Deepfall 安装独立 Node.js $version（含 npm）…"
+  echo "正在为 Deepfall 安装独立 Node.js ${version}（含 npm）…"
   curl -fsSL "https://nodejs.org/dist/v$version/node-v$version-darwin-$arch.tar.gz" -o "$work/node.tgz" ||
     fail "无法下载 Node.js，可从 nodejs.org 安装 Node.js $version 后重试。"
   (cd "$work" && echo "$sha  node.tgz" | shasum -a 256 -c -) || fail "Node.js 校验失败。"

@@ -52,7 +52,7 @@ if [ -n "$profile" ]; then
   echo "提交苹果公证（通常 1～3 分钟）…"
   result=$(xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait --output-format json) || fail "公证提交失败：$result"
   echo "$result" | grep -q '"status":"Accepted"' ||
-    fail "公证没有通过：$result（用 xcrun notarytool log <编号> --keychain-profile $profile 查看原因）"
+    fail "公证没有通过：${result}（用 xcrun notarytool log <编号> --keychain-profile $profile 查看原因）"
   xcrun stapler staple "$dmg"
   spctl -a -vv -t open --context context:primary-signature "$dmg"
 elif [ -n "$id" ]; then
@@ -61,5 +61,5 @@ elif [ -n "$id" ]; then
   echo "  xcrun notarytool store-credentials deepfall --apple-id <Apple ID> --team-id $team"
   echo "然后运行：sh packaging/build-dmg.sh --notarize-profile deepfall"
 fi
-echo "已生成 $dmg（$(stat -f %z "$dmg") 字节）"
+echo "已生成 ${dmg}（$(stat -f %z "$dmg") 字节）"
 shasum -a 256 "$dmg"
