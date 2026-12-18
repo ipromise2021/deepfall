@@ -16,11 +16,13 @@ final class Panel: NSPanel {
 final class Entry: NSTextView {
     var submit: () -> Void = {}
     var cancel: () -> Void = {}
+    var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
-            ("输入指令…" as NSString).draw(at: NSPoint(x: 11, y: 4), withAttributes: [
-                .foregroundColor: NSColor.white.withAlphaComponent(0.5), .font: font ?? NSFont.systemFont(ofSize: 13)])
+            ((placeholder.isEmpty ? "输入指令…" : placeholder) as NSString).draw(at: NSPoint(x: 11, y: placeholder.isEmpty ? 4 : 5), withAttributes: [
+                .foregroundColor: NSColor.white.withAlphaComponent(placeholder.isEmpty ? 0.5 : 0.8),
+                .font: placeholder.isEmpty ? font ?? NSFont.systemFont(ofSize: 13) : NSFont.systemFont(ofSize: 11)])
         }
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true }
@@ -1032,7 +1034,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 let item = NSPasteboardItem()
                 if let png { item.setData(png, forType: .png) }
                 board.clearContents()
-                board.writeObjects([png == nil ? url as NSURL as NSPasteboardWriting : item])
+                // A folder this app may not read (Downloads, Desktop, Documents) fails the write: put the old clipboard back.
+                guard board.writeObjects([png == nil ? url as NSURL as NSPasteboardWriting : item]) else {
+                    self.clipSaved = saved
+                    self.clipOwned = board.changeCount
+                    self.clipRestore()
+                    return self.emit("clipError", text: "小窗未获系统授权读取该文件夹，无法通过剪贴板投送；请改用 dfDialog 通过应用打开面板插入。", id: id)
+                }
                 self.clipSaved = saved
                 self.clipOwned = board.changeCount
                 self.clipTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { _ in self.clipRestore() }
@@ -1107,6 +1115,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let right = width - (running ? 81 : 36)
         title.frame = NSRect(x: 14, y: y, width: right - 15, height: 28)
         title.isHidden = editing
+        // The bar's title is hidden while typing, so a notice shows in the empty box instead.
+        input.placeholder = editing ? notice : ""
         closeButton.frame = NSRect(x: 1, y: height - 16, width: 22, height: 22)
         stop.isHidden = !running
         stop.frame = NSRect(x: width - 49, y: y + 2, width: 42, height: 24)

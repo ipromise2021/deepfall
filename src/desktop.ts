@@ -108,7 +108,7 @@ var dfDiscover = async (head, aliases, front, order, words) => {
   inspect("现场已就绪：dfApp、dfWin 是可直接调用的应用和窗口对象（不是字符串），上面的编号来自刚读的控件树" + (shot ? "、坐标来自上面这张刚截的图" : "") +
     "，现在就能用，例如 await dfWin.click(\"编号\")" + (shot ? " 或 await dfWin.click([x, y])" : "；这个窗口控件树齐全，按编号操作，遇到树里没有的自绘区域再截图") +
     "。可用助手：dfFind(dfWin, [关键词]) 定位控件；dfMenu(dfApp, \"文件 > 另存为\") 后台触发菜单命令；dfDialog(dfApp, \"/绝对路径/文件名\") 一步填好系统存储或打开面板；" +
-    "dfPasteFile(dfWin, \"/绝对路径\") 把本机图片或文件贴到已点好的插入位置。下一步直接操作，不要再截图、读树或检查变量。")
+    "dfPasteFile(dfApp, \"/绝对路径\") 把临时目录里的图片或文件贴到已点好的插入位置。下一步直接操作，不要再截图、读树或检查变量。")
   return { app, win }
 }
 // Menu-bar direct invoke with fail-closed matching, after Cua Driver invoke_menu and Peekaboo MenuService (MIT).
@@ -138,9 +138,14 @@ var dfMenu = async (app, want, retried) => {
   const hits = rows.filter(parts.length > 1 ? r => r.path.length === parts.length && r.path.every((t, i) => norm(t) === parts[i])
     : r => !r.hide && norm(r.path.at(-1)) === parts[0])
   if (hits.length !== 1) {
-    const near = hits.length ? hits : rows.filter(r => !r.hide && parts.some(p => norm(r.path.at(-1)).includes(p)))
+    // Wording differs ("另存为" vs "保存为…"): list the deepest matched parent's items, then substring matches, then the top menus.
+    const under = k => rows.filter(r => !r.hide && r.path.length === k + 1 && r.path.slice(0, k).every((t, i) => norm(t) === parts[i]))
+    let near = hits
+    for (let k = parts.length - 1; !near.length && k > 0; k--) near = under(k)
+    if (!near.length) near = rows.filter(r => !r.hide && parts.some(p => norm(r.path.at(-1)).includes(p)))
+    if (!near.length) near = under(0)
     return inspect((hits.length ? "有 " + hits.length + " 个同名菜单项，请改用完整路径" : "没有找到菜单项「" + want + "」" +
-      (/truncated \(maxElements/.test(tree) ? "（菜单没读全）" : "")) + "，未触发。候选：\n" + near.slice(0, 12).map(show).join("\n"))
+      (/truncated \(maxElements/.test(tree) ? "（菜单没读全）" : "")) + "，未触发。候选：\n" + near.slice(0, 20).map(show).join("\n"))
   }
   const hit = hits[0], label = hit.path.join(" > ")
   // A native app in the background reports stale grey items: bring it forward once and read again.
@@ -179,7 +184,7 @@ var dfDialog = async (app, path, menuPath) => {
   if (!(await app.setValue(id, path)).dispatched) { await app.pressKey("a", ["command"]); await app.typeText(path) }
   await app.pressKey("return")
   let closed = false
-  for (let i = 0; i < 10 && !closed; i++) { await pause(250); closed = fields(tree = await read()).length <= before }
+  for (let i = 0; i < 6 && !closed; i++) { await pause(250); closed = fields(tree = await read()).length <= before }
   if (!closed) { await app.pressKey("escape"); return inspect("无法切换到该路径，请确认目录存在：" + path + "。已关闭前往框，面板保持原样。") }
   await app.pressKey("return")
   for (let i = 0; i < 20 && panel(tree); i++) { await pause(250); tree = await read() }
@@ -190,8 +195,8 @@ var dfDialog = async (app, path, menuPath) => {
 }
 // Clipboard delivery of a file reference (default) or a PNG bitmap, temporary-write and owned-only
 // restore semantics after Peekaboo ClipboardTemporaryWrite (MIT). The host writes, pastes with ⌘V and restores.
-var dfPasteFile = async (target, path, as = "file") => {
-  if (!(await target.paste("deepfall-clip:" + (as === "image" ? "image" : "file") + ":" + path)).dispatched)
+var dfPasteFile = async (app, path, as = "file") => {
+  if (!(await app.paste("deepfall-clip:" + (as === "image" ? "image" : "file") + ":" + path)).dispatched)
     throw Error("图片或文件没有粘贴成功，请读取窗口核对。")
   return inspect("已把 " + path + " 粘贴到当前插入位置，请读取窗口核对落点。"), true
 }
