@@ -174,6 +174,23 @@ final class Setup: ObservableObject {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!)
     }
 
+    // An accessory app's polite activate() loses to whatever app is in front,
+    // so its windows come forward by force, at a fixed size centred once in the
+    // visible frame before SwiftUI has measured anything.
+    static func present(_ w: NSWindow, size: NSSize, center: inout Bool) {
+        if center {
+            center = false
+            w.setContentSize(size)
+            if let area = (NSScreen.main ?? w.screen)?.visibleFrame {
+                let f = w.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+                w.setFrameOrigin(NSPoint(x: round(area.midX - f.width / 2), y: round(area.midY - f.height / 2)))
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        w.orderFrontRegardless()
+        w.makeKeyAndOrderFront(nil)
+    }
+
     // An accessory app has no menu bar, so ⌘V, ⌘C, ⌘A and ⌘Z reach no SwiftUI
     // field without a main menu that is never shown.
     static func installMainMenu() {

@@ -144,12 +144,45 @@ const unconfirmed = '最后一步没有确认生效，请核对窗口。'
 const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hostFrame, '')
 // The panel's live drawer: a one-line heartbeat and the code or steps behind it, never a model call.
 export type Trace = { beat?: string, kind?: 'code' | 'step', text?: string, reset?: true }
-// Streamed tool arguments are JSON: show the string's text, holding back an escape cut in half.
-const unescape = (raw: string) => {
-  const cut = raw.match(/(?:^|[^\\])(?:\\\\)*(\\(?:u[0-9a-fA-F]{0,3})?)$/)?.[1] ?? ''
-  const text = raw.slice(0, raw.length - cut.length).replace(/\\(u[0-9a-fA-F]{4}|.)/g, (_, c: string) =>
-    c.length > 1 ? String.fromCharCode(parseInt(c.slice(1), 16)) : ({ n: '\n', t: '\t', r: '', b: '', f: '' } as Record<string, string>)[c] ?? c)
-  return [text, cut]
+// Streamed tool arguments are JSON: a small scanner emits only the text of the
+// top-level "code" or "command" string, decoding escapes as they arrive, and
+// stops at that string's closing quote, so no later key ever reaches the drawer.
+export const argText = () => {
+  let depth = 0, str = false, esc = false, hex: string | undefined, key = false, expectKey = false, name = '', last = '', out = false
+  const decode: Record<string, string> = { n: '\n', t: '\t', r: '', b: '', f: '' }
+  return (chunk: string) => {
+    let text = ''
+    for (const c of chunk) {
+      if (str) {
+        let ch: string | undefined
+        if (hex !== undefined) {
+          hex += c
+          if (hex.length < 4) continue
+          ch = String.fromCharCode(parseInt(hex, 16) || 0)
+          hex = undefined
+        } else if (esc) {
+          esc = false
+          if (c === 'u') { hex = ''; continue }
+          ch = decode[c] ?? c
+        } else if (c === '\\') { esc = true; continue }
+        else if (c === '"') { str = false; if (key) last = name; else { out = false; last = '' }; continue }
+        else ch = c
+        if (key) name += ch
+        else if (out) text += ch
+        continue
+      }
+      if (c === '"') {
+        str = true
+        key = depth === 1 && expectKey
+        name = ''
+        out = !key && depth === 1 && (last === 'code' || last === 'command')
+      } else if (c === '{' || c === '[') { depth++; expectKey = c === '{' && depth === 1 }
+      else if (c === '}' || c === ']') depth--
+      else if (c === ',' && depth === 1) expectKey = true
+      else if (c === ':' && depth === 1) expectKey = false
+    }
+    return text
+  }
 }
 const beats: Record<string, string> = { click: '正在点击…', drag: '正在拖动…', invoke: '正在点击…', performAction: '正在点击…',
   typeText: '正在输入文字…', setValue: '正在输入文字…', paste: '正在粘贴…', pressKey: '正在按键…', sendKeyEvent: '正在按键…',
@@ -528,18 +561,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     let timer: ReturnType<typeof setTimeout> | undefined
     let reply = ''
     // Tool-call text for the drawer, sent at most every 100 ms and once at the end.
-    let raw = '', sentAt = 0, head = false, callId: string | undefined
+    let text = '', sentAt = 0, scan = argText(), callId: string | undefined
     const flush = (force?: boolean) => {
-      if (!raw || (!force && Date.now() - sentAt < 100) || !live()) return
-      // Only the string values matter: drop the JSON's opening key once it is complete.
-      const key = head && raw.match(/^\s*\{\s*"[^"]*"\s*:\s*"?/)
-      if (key) { raw = raw.slice(key[0].length); head = false }
-      else if (head && !force && /^\s*\{/.test(raw)) return
-      head = false
-      const [text, cut] = unescape(raw)
-      raw = cut
+      if (!text || (!force && Date.now() - sentAt < 100) || !live()) return
       sentAt = Date.now()
-      if (text) trace(s.agent, { kind: 'code', text: scrubHost(text) })
+      trace(s.agent, { kind: 'code', text: scrubHost(text) })
+      text = ''
     }
     try {
       for (;;) {
@@ -587,11 +614,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
             if (chunk.id !== callId) {
               flush(true)
               callId = chunk.id
-              raw = ''
-              head = true
-              trace(s.agent, { beat: chunk.name === 'bash' ? '正在准备命令…' : '正在编写操作步骤…', kind: 'step', text: '▶ ' + (chunk.name ?? '操作') })
+              scan = argText()
+              trace(s.agent, { beat: chunk.name === 'bash' ? '正在写命令…' : '正在写操作代码…', kind: 'step', text: '▶ ' + (chunk.name ?? '操作') })
             }
-            raw += chunk.argumentsDelta
+            text += scan(chunk.argumentsDelta)
             flush()
           }
           if (!step.generating && chunk.type === 'text-delta' && live()) {

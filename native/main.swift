@@ -216,7 +216,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
     // The live drawer under the bar: the code Flash is writing and each step, off until the user opens it.
+    // It is its own child window so that, while a task runs, it lets every click through to the app below.
     let drawer = NSScrollView(), log = NSTextView(), peek = NSButton()
+    let drawerWin = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var beat = "", drawerWas = false
     var traceOn = UserDefaults.standard.bool(forKey: "trace.open") { didSet { settings.changed() } }
     var phase = "ready", detail = "", reply = ""
@@ -334,15 +336,30 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             text.font = .systemFont(ofSize: 13)
             text.textContainerInset = NSSize(width: 5, height: 4)
             scroll.documentView = text
-            glass.addSubview(scroll)
+            if scroll !== drawer { glass.addSubview(scroll) }
         }
         caption.isEditable = false
         caption.isSelectable = false
         log.isEditable = false
         log.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
-        drawer.wantsLayer = true
-        drawer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.38).cgColor
-        drawer.layer?.cornerRadius = 9
+        drawerWin.level = panel.level
+        drawerWin.collectionBehavior = panel.collectionBehavior
+        drawerWin.backgroundColor = .clear
+        drawerWin.isOpaque = false
+        drawerWin.hasShadow = true
+        drawerWin.hidesOnDeactivate = false
+        drawerWin.becomesKeyOnlyIfNeeded = true
+        drawerWin.isReleasedWhenClosed = false
+        let card = NSView()
+        card.wantsLayer = true
+        card.appearance = NSAppearance(named: .darkAqua)
+        card.layer?.backgroundColor = NSColor(srgbRed: 0.038, green: 0.063, blue: 0.094, alpha: 0.9).cgColor
+        card.layer?.cornerRadius = 12
+        card.layer?.cornerCurve = .continuous
+        card.layer?.borderWidth = 1
+        card.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
+        card.addSubview(drawer)
+        drawerWin.contentView = card
         button(peek, "chevron.down.circle", "实时查看操作与代码", #selector(toggleTrace))
         peek.contentTintColor = NSColor.white.withAlphaComponent(0.7)
         input.isAutomaticQuoteSubstitutionEnabled = false
@@ -1085,7 +1102,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     func render() {
-        guard !hidden, let screen = panel.screen ?? NSScreen.main else { panel.orderOut(nil); return }
+        guard !hidden, let screen = panel.screen ?? NSScreen.main else { showDrawer(nil); panel.orderOut(nil); return }
         let editing = panel.editing
         let running = yieldId != nil || phase == "active" || phase == "stopping" || phase == "blocked"
         let showText = showReply
@@ -1111,12 +1128,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let extra: CGFloat = showText ? captionHeight + footer : 0
         var drawerHeight: CGFloat = 0
         if tracing, let layout = log.layoutManager, let container = log.textContainer {
-            log.setFrameSize(NSSize(width: width - 16, height: log.frame.height))
+            log.setFrameSize(NSSize(width: width - 12, height: log.frame.height))
             layout.ensureLayout(for: container)
             drawerHeight = max(48, min(200, ceil(layout.usedRect(for: container).height) + 10))
         }
-        let below: CGFloat = tracing ? drawerHeight + 6 : 0
-        let height = 34 + extra + below
+        let height = 34 + extra
         let safeTop = min(screen.frame.maxY - screen.safeAreaInsets.top, screen.visibleFrame.maxY)
         let frame = NSRect(x: round(screen.frame.midX - width / 2) - 7, y: safeTop - 8 - height, width: width + 14, height: height + 7)
         let toggled = tracing != drawerWas
@@ -1144,7 +1160,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         title.toolTip = !notice.isEmpty ? notice : detail.isEmpty ? "输入指令" : detail
         let y = height - 31
         let micX = width - (running ? 81 : 36)
-        let peeking = !editing && (running || tracing)
+        // After a task the arrow stays while there is a log to open again.
+        let peeking = !editing && (running || tracing || (showReply || finished) && !log.string.isEmpty)
         let right = peeking ? micX - 24 : micX
         title.frame = NSRect(x: 14, y: y, width: right - 15, height: 28)
         title.isHidden = editing
@@ -1167,11 +1184,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         peek.frame = NSRect(x: micX - 24, y: y + 3, width: 22, height: 22)
         peek.image = NSImage(systemSymbolName: tracing ? "chevron.up.circle" : "chevron.down.circle", accessibilityDescription: "实时查看操作与代码")
         drawer.isHidden = !tracing
-        if tracing {
-            drawer.frame = NSRect(x: 8, y: 6, width: width - 16, height: drawerHeight)
-            log.minSize = drawer.contentSize
-            if toggled { log.scrollToEndOfDocument(nil) }
-        }
         if editing {
             let left: CGFloat = whale.image == nil ? 12 : whale.frame.maxX - 4
             box.frame = NSRect(x: left, y: y + 1, width: right - 30 - left, height: 26)
@@ -1181,7 +1193,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         transcript.isHidden = !showText
         if showText {
-            transcript.frame = NSRect(x: 10, y: footer + below, width: textWidth + 20, height: captionHeight)
+            transcript.frame = NSRect(x: 10, y: footer, width: textWidth + 20, height: captionHeight)
             caption.minSize = transcript.contentSize
             caption.setFrameSize(NSSize(width: transcript.contentSize.width, height: max(contentHeight, captionHeight)))
             if changed {
@@ -1189,6 +1201,24 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             }
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
+        // Synthetic clicks land on the app below while a task runs; otherwise the log scrolls and selects.
+        drawerWin.ignoresMouseEvents = running
+        showDrawer(tracing ? NSRect(x: frame.minX + 7, y: frame.minY - 6 - drawerHeight - 12, width: width, height: drawerHeight + 12) : nil)
+        if tracing {
+            drawer.frame = NSRect(x: 6, y: 6, width: width - 12, height: drawerHeight)
+            log.minSize = drawer.contentSize
+            if toggled { log.scrollToEndOfDocument(nil) }
+        }
+    }
+    func showDrawer(_ frame: NSRect?) {
+        guard let frame else {
+            if drawerWin.parent != nil { panel.removeChildWindow(drawerWin) }
+            drawerWin.orderOut(nil)
+            return
+        }
+        drawerWin.setFrame(frame, display: true)
+        if drawerWin.parent == nil { panel.addChildWindow(drawerWin, ordered: .below) }
+        if !drawerWin.isVisible { drawerWin.orderFrontRegardless() }
     }
 }
 

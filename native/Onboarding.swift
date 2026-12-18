@@ -43,7 +43,7 @@ final class Onboarding: NSObject, ObservableObject, NSWindowDelegate {
     @Published var card: Card { didSet { OnboardingFlow.save(card); setup.watch(card == .permissions && window.isVisible) } }
     @Published var busy = ""
     lazy var window: NSWindow = {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: Onboarding.size),
                          styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
@@ -51,9 +51,10 @@ final class Onboarding: NSObject, ObservableObject, NSWindowDelegate {
         w.isReleasedWhenClosed = false
         w.delegate = self
         w.contentViewController = NSHostingController(rootView: OnboardingView(flow: self, setup: setup))
-        w.center()
         return w
     }()
+    static let size = NSSize(width: 640, height: 592)
+    private var centre = true
 
     init(setup: Setup) {
         self.setup = setup
@@ -61,8 +62,7 @@ final class Onboarding: NSObject, ObservableObject, NSWindowDelegate {
     }
     func show(from start: Card? = nil) {
         if let start { card = start }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        Setup.present(window, size: Onboarding.size, center: &centre)
         setup.watch(card == .permissions)
     }
     func windowWillClose(_ notification: Notification) { setup.watch(false) }
@@ -170,7 +170,7 @@ struct OnboardingView: View {
             }
             .padding(.horizontal, 24).padding(.vertical, 14)
         }
-        .frame(width: 640, height: 560)
+        .frame(width: Onboarding.size.width, height: Onboarding.size.height)
     }
 
     func title(_ text: String, _ sub: String) -> some View {
@@ -214,7 +214,10 @@ struct OnboardingView: View {
                         Text("只检查是否已登录，不读取登录文件内容。").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(setup.account == "daily" ? "已选用" : "一键复用日常 DSH 登录") { setup.account = "daily" }
+                    Button(setup.account == "daily" ? "已选用" : "一键复用日常 DSH 登录") {
+                        setup.account = "daily"
+                        if case .rejected = setup.key { setup.key = .none }
+                    }
                         .disabled(setup.account == "daily")
                 }
             }
@@ -250,7 +253,7 @@ struct OnboardingView: View {
                     ProgressView(value: setup.progress)
                     Text(setup.install == .idle ? "点“开始设置”后在后台安装运行环境" : "后台安装：\(setup.step)（\(Int(setup.progress * 100))%）")
                 }
-            }.font(.callout).foregroundStyle(.secondary)
+            }.font(.callout).foregroundStyle(.secondary).padding(.bottom, 10)
         }
     }
     func choice<V: View>(selected: Bool, @ViewBuilder _ content: () -> V) -> some View {
@@ -310,7 +313,7 @@ struct OnboardingView: View {
                 tile("waveform", "持续听", "停顿后自动执行")
                 tile("keyboard", "点小窗打字", "回车发出指令")
                 tile("hand.raised", "碰键鼠就暂停", "空闲 3 秒后继续")
-            }.padding(.top, 8)
+            }.fixedSize(horizontal: false, vertical: true).padding(.top, 8)
         }
     }
     func tile(_ icon: String, _ head: String, _ sub: String) -> some View {
@@ -318,7 +321,7 @@ struct OnboardingView: View {
             Image(systemName: icon).font(.title2).foregroundStyle(whaleBlue)
             Text(head).font(.headline)
             Text(sub).font(.caption).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity).padding(.vertical, 16)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.vertical, 16)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.07)))
     }
 
@@ -333,7 +336,7 @@ struct OnboardingView: View {
                 }.buttonStyle(.plain)
             }
             Button("完成，进入待机") { flow.finish() }.controlSize(.large).padding(.top, 12)
-            Text("以后随时可以在顶部菜单栏的鲸鱼图标 › 设置里“重新运行新手引导”。").font(.caption).foregroundStyle(.secondary)
+            Text("以后随时可以在顶部菜单栏的 Deepfall 图标 › 设置里“重新运行新手引导”。").font(.caption).foregroundStyle(.secondary)
         }
     }
 }
