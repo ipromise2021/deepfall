@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md"><strong>简体中文</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.0/Deepfall-0.14.0.dmg"><strong>Download Deepfall-0.14.0.dmg</strong></a>　·　<a href="#install">Install</a>　·　<a href="#permissions-and-privacy">Privacy</a>　·　<a href="#faq">FAQ</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">Feedback</a>
+  <a href="README.md"><strong>简体中文</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/Deepfall-0.14.1.dmg"><strong>Download Deepfall-0.14.1.dmg</strong></a>　·　<a href="#install">Install</a>　·　<a href="#permissions-and-privacy">Privacy</a>　·　<a href="#faq">FAQ</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">Feedback</a>
 </p>
 
 <p align="center">
@@ -16,9 +16,18 @@
 
 - **Just say it.** Press the shortcut and talk, or click the panel to type. Deepfall clicks, types and checks the result in Chrome, WPS, Finder and any other desktop app.
 - **It never fights you for the mouse.** Touch the keyboard or mouse while it works and it pauses at once. After you have been idle for 3 seconds it rereads the window and carries on.
-- **Download and go, and your setup stays as it is.** A `.dmg` of about 1.6 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
+- **Download and go, and your setup stays as it is.** A `.dmg` of about 2.0 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
 
 > **Experimental.** The interface is mostly Chinese. Longer tasks can take several minutes and complex layouts can still trip it up. Start with windows that hold nothing private, and ask it to stop before consequential actions.
+
+## What's new in 0.14.1
+
+- **The real whale icon.** The Dock, Launchpad and Applications now show the deep-blue icon with a bright blue whale.
+- **One Deepfall in Spotlight.** The panel carried inside the plugin no longer counts as a second app, so Spotlight and Launchpad list only the one you installed.
+- **A slim 2–3 line code strip.** While working, the strip under the panel shows only the latest one to three whole lines of steps and code instead of covering half the screen. It **does not catch the mouse**, so a button under it still gets clicked.
+- **Four thinking levels.** Settings › Experience offers Off, Low, Medium and High. Off is the default and the fastest; raise it for complex cross-app tasks. Switching starts a new conversation.
+- **A fresh conversation after 10 idle minutes.** A new instruction after a long pause starts clean, so earlier context does not lead it astray.
+- **Quit apps stay quit.** An instruction such as "quit Safari" goes through the app's own Quit menu, and the app is not opened again afterwards.
 
 ## What's new in 0.14.0
 
@@ -34,20 +43,20 @@ The first time you open `Deepfall.app`, five steps (Welcome → Connect → Perm
 
 ### 2. A native settings window with six panes (<kbd>⌘</kbd> + <kbd>,</kbd>)
 
-Deepfall icon in the menu bar › **设置…** (<kbd>⌘</kbd> + <kbd>,</kbd>). Six panes: **General & Wake** (shortcut, start at login, rerun the onboarding), **DeepSeek Account**, **Permissions**, **App Block List**, **Experience** (pointer animation, code drawer, no-microphone hint) and **About & Uninstall** (live status, copy diagnostics, one-click full uninstall).
+Deepfall icon in the menu bar › **设置…** (<kbd>⌘</kbd> + <kbd>,</kbd>). Six panes: **General & Wake** (shortcut, start at login, rerun the onboarding), **DeepSeek Account**, **Permissions**, **App Block List**, **Experience** (pointer animation, code strip, no-microphone hint, thinking level) and **About & Uninstall** (live status, copy diagnostics, one-click full uninstall).
 
 <p align="center">
   <img src="assets/v014-settings-general.png" width="32%" alt="Settings, General & Wake pane: the current shortcut, five presets, record a new shortcut and the start-at-login switch">
-  <img src="assets/v014-settings-experience.png" width="32%" alt="Settings, Experience pane: switches for the pointer flight animation, opening the live code drawer by default and the no-microphone hint">
-  <img src="assets/v014-settings-about.png" width="32%" alt="Settings, About & Uninstall pane: version 0.14.0, host, panel and computer-use helper all running, start at login on">
+  <img src="assets/v014-settings-experience.png" width="32%" alt="Settings, Experience pane: switches for the pointer flight animation, opening the live code drawer by default and the no-microphone hint, and the thinking level with Off, Low, Medium and High, Off selected">
+  <img src="assets/v014-settings-about.png" width="32%" alt="Settings, About & Uninstall pane: version 0.14.1, host, panel and computer-use helper all running, start at login on">
 </p>
 
-### 3. One-line live progress and an expandable code drawer that clicks pass through
+### 3. One-line live progress and a 2–3 line code strip that clicks pass through
 
-While working, the panel says in one short line what it is doing: looking at the screen, writing action code, clicking. Click the small arrow to open the dark code drawer below and watch every piece of action code and every step's result. While a task runs, the drawer **does not catch the mouse**: anything Deepfall needs to click under it still gets clicked. When the task ends you can scroll back and select the code.
+While working, the panel says in one short line what it is doing: looking at the screen, writing action code, clicking. Click the small arrow to open the dark code strip below, which shows the latest one to three whole lines of steps and action code. While a task runs, the strip **does not catch the mouse**: anything Deepfall needs to click under it still gets clicked. When the task ends you can scroll back and select the code.
 
 <p align="center">
-  <img src="assets/v014-live-code-drawer.png" width="70%" alt="The panel while working: 正在写操作代码… (writing action code) with a red stop button, and the dark drawer below listing the action code step by step">
+  <img src="assets/v014-live-code-drawer.png" width="70%" alt="The panel while working: 正在点击… (clicking) with a red stop button, and the dark code strip below showing three whole lines of steps and action code, with circle 9 on the canvas visible through it">
 </p>
 
 ### 4. Faster and steadier
@@ -105,14 +114,14 @@ macOS 15.4 or later, on Apple Silicon or Intel. No administrator rights, and no 
 
 ### Option 1 (recommended, no terminal): download the `.dmg`
 
-1. From [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.0), download **[`Deepfall-0.14.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.0/Deepfall-0.14.0.dmg)** (about 1.6 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
+1. From [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.1), download **[`Deepfall-0.14.1.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/Deepfall-0.14.1.dmg)** (about 2.0 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
 2. Open the `.dmg`, drag `Deepfall` into Applications and double-click it.
 3. Follow the five-step onboarding. It installs the dedicated background service over the network (on a new Mac without DSH or Node.js too, usually in 1–2 minutes, without touching your everyday DSH), connects DeepSeek, walks you through the permissions, lets you pick the wake shortcut and ends with a test run.
 
 ### Option 2: command line
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.0/install.sh | sh
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/install.sh | sh
 ```
 
 The installer checks the release package, installs a Node.js runtime used only by Deepfall if Node is missing, installs the dedicated DSH host (0.3.0-rc.3) and the plugin, then puts `Deepfall.app` in `~/Applications` and opens it. It needs access to GitHub, npm and DeepSeek, plus nodejs.org when Node is missing. Running the same command again reinstalls.
@@ -122,7 +131,7 @@ The installer checks the release package, installs a Node.js runtime used only b
 If your everyday DSH already has an official sign-in or key, reuse it with one click in the onboarding's Connect step or in the settings window's DeepSeek Account pane. Otherwise get an API key from the [DeepSeek Platform](https://platform.deepseek.com/api_keys) and paste it in. It is stored in your Mac's keychain only after it passes a check. The command-line installer also takes `--setup-key`:
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.0/install.sh | sh -s -- --setup-key
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/install.sh | sh -s -- --setup-key
 ```
 
 Deepfall is free and open source. DeepSeek API usage may incur charges. Never paste a key into the panel's input box.
@@ -134,9 +143,9 @@ The onboarding's Permissions step takes you to grant **DSH Computer Use** Access
 <details>
 <summary><strong>Manual install, building from source and other paths</strong></summary>
 
-- **Manual download**　From the [v0.14.0 release page](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.0), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-0.14.0.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-0.14.0.tgz`. The script checks the package against `SHA256SUMS` first.
+- **Manual download**　From the [v0.14.1 release page](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.1), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-0.14.1.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-0.14.1.tgz`. The script checks the package against `SHA256SUMS` first.
 - **A specific version**　`DEEPFALL_VERSION=x.y.z sh install.sh` installs one release. Without it, the latest release is installed.
-- **Build from source**　You need an Xcode toolchain with a macOS 15.4 or newer SDK. In the source directory run `npm ci && npm run build && npm pack`, then `sh packaging/install.sh --tgz dsh-flash-control-0.14.0.tgz`. To build your own `.dmg`, run `sh packaging/build-dmg.sh`.
+- **Build from source**　You need an Xcode toolchain with a macOS 15.4 or newer SDK. In the source directory run `npm ci && npm run build && npm pack`, then `sh packaging/install.sh --tgz dsh-flash-control-0.14.1.tgz`. To build your own `.dmg`, run `sh packaging/build-dmg.sh`.
 - **Other paths**　`DEEPFALL_HOME`, `DEEPFALL_HOST`, `DAILY_DSH_HOME` and `DEEPFALL_NODE_DIR` override the data directory, the host directory, the everyday DSH directory and the directory that holds node.
 
 </details>
@@ -150,7 +159,7 @@ The onboarding's Permissions step takes you to grant **DSH Computer Use** Access
 | Change your mind midway | Say or send another line. The task is not cancelled. Deepfall continues with the change. |
 | Step in yourself | Just use the keyboard or mouse. Deepfall pauses, then rereads the window and continues after 3 idle seconds. |
 | Stop for good | Click **停止** on the panel, or say 停, 停下 or 取消. |
-| Watch the code it writes | Click the small arrow on the panel to open the code drawer, or tick **实时查看操作与代码** in the menu. |
+| Watch the code it writes | Click the small arrow on the panel to open the code strip, or tick **实时查看操作与代码** in the menu. |
 | Hide the panel and turn the mic off | Press the shortcut again, or click the × that appears at the top left on hover. Work continues. |
 | Turn the mic off but keep the panel | Click the microphone icon on the right of the panel, or press <kbd>Esc</kbd> while it is listening. |
 | See the last answer again | **查看最近回复** and **复制最近回复** in the menu. |

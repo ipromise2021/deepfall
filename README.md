@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.0/Deepfall-0.14.0.dmg"><strong>下载 Deepfall-0.14.0.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
+  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/Deepfall-0.14.1.dmg"><strong>下载 Deepfall-0.14.1.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
 </p>
 
 <p align="center">
@@ -16,9 +16,18 @@
 
 - **说人话就行。** 按快捷键直接开口，或点一下小窗打字。Chrome、WPS、Finder 和其他桌面应用，它自己点、自己输、自己核对。
 - **不跟你抢鼠标。** 它干活时你一碰键盘鼠标，它立刻暂停把手让给你，等你停手 3 秒，重新看一遍窗口再接着做。
-- **下载即用，不动你的环境。** 一个约 1.6 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
+- **下载即用，不动你的环境。** 一个约 2.0 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
 
 > 目前是**实验版**。长任务可能要几分钟，复杂界面仍可能出错。先在没有隐私内容的窗口里试，重要操作让它停在确认前。
+
+## 0.14.1 体验升级
+
+- **正式蓝鲸图标。** 程序坞、启动台和“应用程序”里都换上了深蓝底亮蓝鲸鱼的正式图标。
+- **聚焦搜索只出现一个 Deepfall。** 插件里自带的小窗不再被当成第二个应用，聚焦和启动台里只剩你装好的那一个。
+- **2～3 行极简代码条。** 执行中小窗下方只露最新的 1～3 整行步骤和代码，不再盖住半个屏幕；代码条**不拦鼠标**，被它盖住的按钮照样点得中。
+- **4 档思考等级。** 设置 › 体验里可选“关闭／低／中／高”。默认关闭，最快；复杂的跨软件任务可以按需调高，切换后自动开启新对话。
+- **闲置 10 分钟自动开新对话。** 隔了一阵再说新指令，会从干净的新对话开始，不被之前的上下文带偏。
+- **退出应用不再被重新打开。** 让它“关闭 Safari 浏览器”这类整个退出的指令，会走应用自己的“退出”菜单，退出后不会被自动拉起来。
 
 ## 0.14.0 新亮点
 
@@ -34,20 +43,20 @@
 
 ### 2. 6 组原生设置窗口（<kbd>⌘</kbd> + <kbd>,</kbd>）
 
-顶部菜单栏 Deepfall 图标 › “设置…”（<kbd>⌘</kbd> + <kbd>,</kbd>）。六组设置一目了然：**常规与唤醒**（快捷键、登录时自动启动、重新运行引导）、**DeepSeek 账号**、**系统权限**、**应用禁止名单**、**体验**（光标动画、代码抽屉、无麦提示）、**关于与卸载**（运行状态、复制诊断信息、一键完全卸载）。
+顶部菜单栏 Deepfall 图标 › “设置…”（<kbd>⌘</kbd> + <kbd>,</kbd>）。六组设置一目了然：**常规与唤醒**（快捷键、登录时自动启动、重新运行引导）、**DeepSeek 账号**、**系统权限**、**应用禁止名单**、**体验**（光标动画、代码条、无麦提示、思考等级）、**关于与卸载**（运行状态、复制诊断信息、一键完全卸载）。
 
 <p align="center">
   <img src="assets/v014-settings-general.png" width="32%" alt="设置窗“常规与唤醒”：当前快捷键、五个预设、录制新快捷键和登录时自动启动开关">
-  <img src="assets/v014-settings-experience.png" width="32%" alt="设置窗“体验”：光标飞行动画、默认展开实时操作与代码抽屉、没有麦克风时提示改用打字三个开关">
-  <img src="assets/v014-settings-about.png" width="32%" alt="设置窗“关于与卸载”：版本 0.14.0，后台宿主、悬浮小窗、电脑操作辅助程序都在运行中，登录时自动启动已开启">
+  <img src="assets/v014-settings-experience.png" width="32%" alt="设置窗“体验”：光标飞行动画、默认展开实时操作与代码抽屉、没有麦克风时提示改用打字三个开关，下方思考等级“关闭／低／中／高”四档，默认选中关闭">
+  <img src="assets/v014-settings-about.png" width="32%" alt="设置窗“关于与卸载”：版本 0.14.1，后台宿主、悬浮小窗、电脑操作辅助程序都在运行中，登录时自动启动已开启">
 </p>
 
-### 3. 实时一句话进度＋可展开的代码抽屉（鼠标直接穿透）
+### 3. 实时一句话进度＋2～3 行代码条（鼠标直接穿透）
 
-执行中小窗用一句话告诉你它在干嘛：“正在看屏幕…”“正在写操作代码…”“正在点击…”。点小箭头展开下方的深色代码抽屉，边看 AI 写的每段操作代码和每一步结果。抽屉在执行中**不拦鼠标**，它要点的东西就算被抽屉盖住也照样点得中；做完后可以滚动回看、选中复制。
+执行中小窗用一句话告诉你它在干嘛：“正在看屏幕…”“正在写操作代码…”“正在点击…”。点小箭头展开下方的深色代码条，只显示最新的 1～3 整行步骤和操作代码。代码条在执行中**不拦鼠标**，它要点的东西就算被代码条盖住也照样点得中；做完后可以滚动回看、选中复制。
 
 <p align="center">
-  <img src="assets/v014-live-code-drawer.png" width="70%" alt="执行中的小窗：顶部写着“正在写操作代码…”和红色停止按钮，下方深色抽屉里是逐步的操作代码">
+  <img src="assets/v014-live-code-drawer.png" width="70%" alt="执行中的小窗：顶部写着“正在点击…”和红色停止按钮，下方深色代码条里是 3 整行步骤和操作代码，底下画布上的 9 号圆透过代码条可见">
 </p>
 
 ### 4. 更快更稳
@@ -105,14 +114,14 @@ Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/de
 
 ### 方式一（推荐，零终端）：下载 `.dmg`
 
-1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.0) 下载 **[`Deepfall-0.14.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.0/Deepfall-0.14.0.dmg)**（约 1.6 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
+1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.1) 下载 **[`Deepfall-0.14.1.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/Deepfall-0.14.1.dmg)**（约 2.0 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
 2. 打开 `.dmg`，把 `Deepfall` 拖进“应用程序”，再双击打开。
 3. 跟着 5 步新手引导走完：引导会联网自动装好专用后台（新电脑没装过 DSH 或 Node.js 也会自动装好，通常 1～2 分钟，不碰你的日常 DSH），帮你连上 DeepSeek、打开系统权限、选好唤醒快捷键，最后试跑一句。
 
 ### 方式二：命令行安装
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.0/install.sh | sh
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/install.sh | sh
 ```
 
 安装器会校验发布包，缺 Node.js 时装一份只给 Deepfall 用的独立运行时，装好专用 DSH 宿主（0.3.0-rc.3）和插件，把 `Deepfall.app` 放进 `~/Applications` 并启动。需要能访问 GitHub、npm 和 DeepSeek，缺 Node 时还要访问 nodejs.org。重跑同一条命令就是重装。
@@ -122,7 +131,7 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14
 日常 DSH 里已有官方登录或密钥的，在引导的“连接”一步或设置窗“DeepSeek 账号”里一键复用。没有的话，到 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 拿一个 API Key 粘贴进去，验证通过后才存进本机钥匙串。命令行安装也可以加 `--setup-key`：
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.0/install.sh | sh -s -- --setup-key
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.14.1/install.sh | sh -s -- --setup-key
 ```
 
 Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把密钥填进小窗的输入框。
@@ -134,9 +143,9 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 <details>
 <summary><strong>手动安装、从源码构建、换路径</strong></summary>
 
-- **手动下载发布包**　从 [v0.14.0 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.0) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.14.0.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.14.0.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
+- **手动下载发布包**　从 [v0.14.1 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.1) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.14.1.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.14.1.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
 - **指定版本**　`DEEPFALL_VERSION=x.y.z sh install.sh` 安装某一个发布版本；不指定时安装最新发布版本。
-- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.14.0.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
+- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.14.1.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
 - **换路径**　`DEEPFALL_HOME`、`DEEPFALL_HOST`、`DAILY_DSH_HOME`、`DEEPFALL_NODE_DIR` 可分别覆盖数据目录、宿主目录、日常 DSH 目录和 node 所在目录。
 
 </details>
@@ -150,7 +159,7 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 | 中途改主意 | 再说一句或再发一条。原任务不取消，它按改动接着做。 |
 | 自己接手一下 | 直接动键盘鼠标。它暂停，你停手 3 秒后它重新看窗口再继续。 |
 | 彻底叫停 | 点小窗上的“停止”，或说“停”“停下”“取消”。 |
-| 看它正在写的代码 | 点小窗上的小箭头展开代码抽屉，或在菜单里勾选“实时查看操作与代码”。 |
+| 看它正在写的代码 | 点小窗上的小箭头展开代码条，或在菜单里勾选“实时查看操作与代码”。 |
 | 收起小窗、关掉麦克风 | 再按一次快捷键，或点悬停时左上角的 ×。任务继续。 |
 | 只关麦不收起 | 点小窗右侧的麦克风图标，或在“正在听”时按 <kbd>Esc</kbd>。 |
 | 再看一眼刚才的回答 | 菜单里“查看最近回复”“复制最近回复”。 |
