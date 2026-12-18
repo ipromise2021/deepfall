@@ -193,7 +193,14 @@ const programBeat = (code: string) => /\bdfDialog\(/.test(code) ? '正在填文�
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
   return helpers + String.raw`
 await (async ({ selector, appHandle, windowId, limit, failed }) => {
-  const app = await cua.getApp(selector)
+  // getApp starts an app that is not running, so an app the program just quit
+  // would come straight back. Select only a running process, by its pid.
+  const key = selector.toLowerCase()
+  const alive = (await cua.listApps()).filter(a => a.isRunning && a.pid &&
+    [a.id, a.identity, String(a.pid), a.displayName].some(v => v && v.toLowerCase() === key))
+  if (!alive.length) return inspect("目标应用已退出运行，不再读取它的窗口。")
+  if (alive.length !== 1) return
+  const app = await cua.getApp(String(alive[0].pid))
   if (app.appHandle !== appHandle) return
   const target = windowId ? await app.getWindow(windowId) : app
   if (!failed) {
@@ -430,9 +437,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       }
       if (s.userText && messages.filter(m => m.source.kind === 'user').length === 1) {
         const apps = names()
-        s.step.local = instant(s.userText, name => apps.get(name))
+        // A local step is an assistant tool call with no reasoning. With thinking
+        // on, DeepSeek rejects the next request of the same turn that carries it,
+        // so Flash takes the first step itself; off keeps the local opening read.
+        const thinking = !!modelSelection.reasoningEffort && modelSelection.reasoningEffort !== 'off'
+        s.step.local = thinking ? undefined : instant(s.userText, name => apps.get(name))
         const text = s.userText.trim()
-        if (step === 1 && (!s.step.local || s.step.local.observeOnly) &&
+        if (!thinking && step === 1 && (!s.step.local || s.step.local.observeOnly) &&
             (text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
           // The user's front window first; a blocked app is skipped, not read.
           const { frontmost, order } = desk()

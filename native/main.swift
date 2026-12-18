@@ -218,6 +218,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     // The live drawer under the bar: the code Flash is writing and each step, off until the user opens it.
     // It is its own child window so that, while a task runs, it lets every click through to the app below.
     let drawer = NSScrollView(), log = NSTextView(), peek = NSButton()
+    var logStep = false
     let drawerWin = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var beat = "", drawerWas = false
     var traceOn = UserDefaults.standard.bool(forKey: "trace.open") { didSet { settings.changed() } }
@@ -390,11 +391,16 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         setup.tryPrompt = { [weak self] text in self?.tryPrompt(text) }
         onboarding.finished = { [weak self] in self?.say("按 " + (self?.shortcut ?? "") + " 唤醒语音，随时开始") }
-        // An upgrade over a version without the onboarding: started by the installed
-        // login item with no onboarding ever begun, so the user is already set up.
+        // This instance always runs on the host's pipe (see the end of this file).
+        // An upgrade over a version without the onboarding has the login item and
+        // no onboarding ever begun; it skips the onboarding only once the host
+        // reports both system permissions granted, else the onboarding opens.
         if !OnboardingFlow.done, FileManager.default.fileExists(atPath: Settings.plist),
-           UserDefaults.standard.object(forKey: "onboarding.card") == nil { OnboardingFlow.done = true }
-        if !OnboardingFlow.done { onboarding.show() }
+           UserDefaults.standard.object(forKey: "onboarding.card") == nil {
+            upgrading = true
+            emit("permissions-watch", text: "on")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.settleUpgrade(false) }
+        } else if !OnboardingFlow.done { onboarding.show() }
         // Back from an account change that restarted the host: the same pane again.
         if let pane = UserDefaults.standard.object(forKey: "settings.reopen") as? Int {
             UserDefaults.standard.removeObject(forKey: "settings.reopen")
@@ -789,6 +795,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
     // Until onboarding is finished, opening the app returns to it.
     func reopen() { if OnboardingFlow.done { edit() } else { onboarding.show() } }
+    // The first permission report (or none within five seconds) decides an upgrade's onboarding.
+    var upgrading = false
+    func settleUpgrade(_ granted: Bool) {
+        guard upgrading else { return }
+        upgrading = false
+        emit("permissions-watch", text: "off")
+        if granted { OnboardingFlow.done = true } else { onboarding.show() }
+    }
     // The trial card's sentence goes the way a typed one does, aimed at the user's own front app.
     func tryPrompt(_ text: String) {
         hidden = false
@@ -1010,12 +1024,15 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 self?.render()
             }
         case "trace":
-            if data["reset"] as? Bool == true { log.string = ""; beat = "" }
+            if data["reset"] as? Bool == true { log.string = ""; beat = ""; logStep = false }
             if let next = data["beat"] as? String, phase == "active" { beat = next }
             if let line = data["text"] as? String, let store = log.textStorage {
                 let step = data["kind"] as? String == "step"
-                let head = step && !store.string.isEmpty && !store.string.hasSuffix("\n") ? "\n" : ""
-                store.append(NSAttributedString(string: head + line + (step ? "\n" : ""), attributes: [.font: log.font!,
+                // A step owns its line. The line break goes before the next text, never
+                // after the last one, so the strip ends on text and not on an empty line.
+                let head = (step || logStep) && !store.string.isEmpty && !store.string.hasSuffix("\n") ? "\n" : ""
+                logStep = step
+                store.append(NSAttributedString(string: head + line, attributes: [.font: log.font!,
                     .foregroundColor: step ? blue.withAlphaComponent(0.85) : NSColor.white.withAlphaComponent(0.88)]))
                 if store.length > 24000 { store.deleteCharacters(in: NSRange(location: 0, length: store.length - 16000)) }
                 if !drawer.isHidden { log.scrollToEndOfDocument(nil) }
@@ -1026,6 +1043,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "permissions":
             onboarding.setup.accessibility = data["accessibility"] as? Bool ?? false
             onboarding.setup.screenRecording = data["screenRecording"] as? Bool ?? false
+            settleUpgrade(onboarding.setup.accessibility && onboarding.setup.screenRecording)
             return
         case "speech":
             speech = data["on"] as? Bool ?? false
@@ -1134,8 +1152,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if tracing, let layout = log.layoutManager, let container = log.textContainer {
             log.setFrameSize(NSSize(width: width - 12, height: log.frame.height))
             layout.ensureLayout(for: container)
-            // Two or three of the latest lines, kept scrolled to the end: a strip, not a pane.
-            drawerHeight = max(30, min(64, ceil(layout.usedRect(for: container).height) + 10))
+            // Up to three of the latest whole lines, kept scrolled to the end: a strip,
+            // not a pane. Its height is whole lines plus the equal top and bottom inset.
+            let line = layout.defaultLineHeight(for: log.font!)
+            let lines = min(3, max(1, (layout.usedRect(for: container).height / line).rounded()))
+            drawerHeight = ceil(lines * line) + 2 * log.textContainerInset.height
         }
         let height = 34 + extra
         let safeTop = min(screen.frame.maxY - screen.safeAreaInsets.top, screen.visibleFrame.maxY)

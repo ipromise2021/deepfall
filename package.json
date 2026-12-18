@@ -27,7 +27,8 @@
     "third-party/LICENSE.DSH",
     "third-party/LICENSE.Peekaboo",
     "third-party/LICENSE.Cua",
-    "native"
+    "native",
+    "!native/AppIcon.icns"
   ],
   "dsh": {
     "bundle": {
