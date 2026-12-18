@@ -4,7 +4,7 @@ import SwiftUI
 
 // The settings window: six panes over controls the tray menu used to hold. The
 // layout follows Freefall's SettingsView (MIT, third-party/LICENSE.Freefall): a
-// split view with a fixed sidebar and grouped forms. Every action reuses the
+// fixed sidebar beside grouped forms. Every action reuses the
 // panel's pipe messages, the onboarding's Setup and the plugin's deepfall script.
 enum Pane: Int, CaseIterable, Identifiable {
     case general, account, permissions, blocklist, experience, about
@@ -150,13 +150,16 @@ struct SettingsView: View {
     @AppStorage("hint.noMic") private var noMicHint = true
 
     var body: some View {
-        NavigationSplitView {
+        // A plain HStack keeps the sidebar at 196pt: NavigationSplitView's
+        // column width is overridden by AppKit, which squeezed it to 144pt and
+        // cut the longer pane names.
+        HStack(spacing: 0) {
             List(selection: $model.pane) {
                 ForEach(Pane.allCases) { p in Label(p.label, systemImage: p.icon).tag(p) }
             }
-            .navigationSplitViewColumnWidth(196)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
+            .listStyle(.sidebar)
+            .frame(width: 196)
+            Divider()
             Form {
                 switch model.pane ?? .general {
                 case .general: general
