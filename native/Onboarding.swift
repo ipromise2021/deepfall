@@ -138,12 +138,20 @@ final class Upgrade: NSObject, NSApplicationDelegate {
         Setup.installMainMenu()
         var centre = true
         Setup.present(window, size: NSSize(width: 440, height: 180), center: &centre)
-        // Never stops a running task: the old panel's quit, which ends its host, continues here.
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in
-            if (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == "app.deepfall.panel", self?.setup.install == .idle { self?.start() }
+        // Never stops a running task: once the old panel quits, which ends its host, this continues.
+        // A menu bar app sends no termination notification, so its exit is polled.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            if self?.setup.install == .idle { self?.start() }
         }
-        start()
+        // The login item keeps its account, custom keychain item name included.
+        setup.keepAccount = true
+        // Failed at this build before: opened by hand, it offers a retry instead of running again.
+        if UserDefaults.standard.integer(forKey: "upgrade.failed") == Setup.ownBuild { setup.install = .failed("上次没有成功，可点「重试」再试一次。") }
+        else { start() }
     }
+    // The login item's state before the first attempt, kept for a retry. None counts as off:
+    // it is written for the new plugin, then kept off.
+    lazy var disabled = Setup.agent.isEmpty || Setup.loginDisabled
     func start() {
         let me = ProcessInfo.processInfo.processIdentifier
         setup.install = .idle
@@ -151,9 +159,7 @@ final class Upgrade: NSObject, NSApplicationDelegate {
             setup.step = "检测到 Deepfall 新版本：请先确认没有正在执行的任务，从菜单栏退出旧版 Deepfall，退出后自动继续升级。"
             return
         }
-        // No login item before counts as switched off: it is written for the new plugin, then kept off.
-        let disabled = Setup.agent.isEmpty || Setup.loginDisabled
-        setup.account = Setup.agent["DEEPFALL_KEYCHAIN_SERVICE"] == Setup.service ? "key" : "daily"
+        let disabled = self.disabled
         setup.installed = { [weak self] ok in
             guard let self else { return }
             guard ok, Setup.pluginBuild == Setup.ownBuild else { return self.fail(ok ? "安装后的后台插件版本仍不一致。" : nil) }
@@ -162,10 +168,19 @@ final class Upgrade: NSObject, NSApplicationDelegate {
             self.setup.activate { ok in
                 if !ok { return self.fail("后台没有重启成功。") }
                 if disabled { Setup.run("/bin/launchctl", ["disable", Settings.job]) }
+                UserDefaults.standard.removeObject(forKey: "upgrade.failed")
+                Upgrade.trashOlder()
                 self.handoff(20)
             }
         }
         setup.startInstall()
+    }
+    // An older Deepfall.app left in the other Applications folder goes to the Trash: Spotlight lists one.
+    static func trashOlder() {
+        for path in ["/Applications/Deepfall.app", NSHomeDirectory() + "/Applications/Deepfall.app"] where path != Bundle.main.bundlePath {
+            guard let other = Bundle(path: path), other.bundleIdentifier == "app.deepfall.panel", Setup.build(other.infoDictionary) < Setup.ownBuild else { continue }
+            try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+        }
     }
     func fail(_ why: String?) {
         UserDefaults.standard.set(Setup.ownBuild, forKey: "upgrade.failed")

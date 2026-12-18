@@ -14,14 +14,17 @@ final class Setup: ObservableObject {
     static var tool: String { plugin + "/bin/deepfall" }
     static func build(_ info: [String: Any]?) -> Int { Int(info?["CFBundleVersion"] as? String ?? "") ?? 0 }
     static let ownBuild = build(Bundle.main.infoDictionary)
-    static var pluginBuild: Int { build(NSDictionary(contentsOfFile: plugin + "/lib/panel-bundle/Contents/Info.plist") as? [String: Any]) }
+    // 0.14.0 and earlier carry the panel as lib/Deepfall.app.
+    static var pluginBuild: Int {
+        ["lib/panel-bundle", "lib/Deepfall.app"].map { build(NSDictionary(contentsOfFile: plugin + "/" + $0 + "/Contents/Info.plist") as? [String: Any]) }.first { $0 > 0 } ?? 0
+    }
     // An installed Deepfall.app with its checked package, newer than the plugin it
-    // would wake and not failed at this build before: it upgrades the plugin first.
+    // would wake: it upgrades the plugin first, or offers a retry after a failure.
     static var upgradable: Bool {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.resourcePath ?? "")) ?? [], installed = pluginBuild
         return ["/Applications", NSHomeDirectory() + "/Applications"].contains((Bundle.main.bundlePath as NSString).deletingLastPathComponent)
             && files.contains("SHA256SUMS") && files.contains { $0.hasPrefix("dsh-flash-control-") && $0.hasSuffix(".tgz") }
-            && installed > 0 && ownBuild > installed && UserDefaults.standard.integer(forKey: "upgrade.failed") != ownBuild
+            && installed > 0 && ownBuild > installed
     }
     static var loginDisabled: Bool { Settings.output("/bin/launchctl", ["print-disabled", "gui/\(getuid())"]).contains("\"app.deepfall.host\" => disabled") }
     static let daily = (ProcessInfo.processInfo.environment["DAILY_DSH_HOME"] ?? NSHomeDirectory() + "/.dsh") + "/.credentials.yaml"
@@ -45,6 +48,8 @@ final class Setup: ObservableObject {
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @Published var hotkey = ""
     let dailyLogin = ((try? FileManager.default.attributesOfItem(atPath: Setup.daily)[.size] as? Int) ?? 0) > 0
+    // An upgrade keeps the login item's keychain item name as it is.
+    var keepAccount = false
     private var job: Process?, node: String?, poll: Timer?
 
     init(bridged: Bool) {
@@ -150,7 +155,7 @@ final class Setup: ObservableObject {
     func activate(_ done: @escaping (Bool) -> Void) {
         var env = ProcessInfo.processInfo.environment.merging(Setup.agent) { $1 }
         env["DEEPFALL_NODE_DIR"] = node ?? Setup.agent["DEEPFALL_NODE_DIR"]
-        env["DEEPFALL_KEYCHAIN_SERVICE"] = account == "key" ? Setup.service : nil
+        if !keepAccount { env["DEEPFALL_KEYCHAIN_SERVICE"] = account == "key" ? Setup.service : nil }
         DispatchQueue.global(qos: .userInitiated).async {
             let ok = Setup.run(Setup.tool, ["install"], env: env) == 0
             DispatchQueue.main.async { done(ok) }

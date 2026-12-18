@@ -45,7 +45,10 @@ type Step = {
 // dispatched input and the last screenshot.
 type Target = { appHandle: string, windowId?: string }
 // pixel: the last input went to a coordinate; shown: the refresh screenshot, projected as the model sees it.
+// click: this program's last input when it was a pixel click; shotOf: the window of its last screenshot.
+type Click = { win: string, x: number, y: number }
 type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number, sent: number, tree?: string, read?: Target,
+  click?: Click, shotOf?: string,
   scrolls?: { target: string, count: number }, pixel?: boolean, opening?: boolean, shown?: ContentBlock[],
   refresh?: (content: readonly { type: string }[]) => Promise<void> }
 type Control = {
@@ -61,7 +64,7 @@ type Control = {
     anchor?: { target: string, labels: Set<string>, digest: string }
     input?: { appHandle: string, windowId?: string, digest: string }
     // Windows the opening read had to screenshot; rounds whose pixel input left the same screenshot.
-    drawn?: Set<string>, frame?: string, still?: number, warned?: boolean
+    drawn?: Set<string>, frame?: string, still?: number, warned?: boolean, click?: Click
   }
   userText?: string
   // Set by a new task, extended by a redirect, kept across handoffs until the task ends.
@@ -81,6 +84,7 @@ type Control = {
   needsRead?: boolean
   focus: Map<string, { windowId?: string, focusedWindowId?: string }>
   selectors: Map<string, string>
+  windows: Map<string, string[]>
   helpers?: boolean
 }
 
@@ -211,9 +215,9 @@ const programBeat = (code: string) => /\bdfDialog\(/.test(code) ? '正在填文�
   /\bdfPasteFile\(/.test(code) ? '正在粘贴文件…' : '正在执行操作代码…'
 // pixel 1: the last input went to a coordinate and nothing was shot since, so an
 // unchanged tree gets the window's screenshot; 2: the opening read already found it self-drawn.
-function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number) {
+function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[]) {
   return helpers + String.raw`
-await (async ({ selector, appHandle, windowId, limit, failed, pixel, note }) => {
+await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed }) => {
   // getApp starts an app that is not running, so an app the program just quit
   // would come straight back. Select only a running process, by its pid.
   const key = selector.toLowerCase()
@@ -226,7 +230,7 @@ await (async ({ selector, appHandle, windowId, limit, failed, pixel, note }) => 
   const target = windowId ? await app.getWindow(windowId) : app
   // A window of the same app that appeared with this action (a form, a panel) is read instead.
   const wins = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
-  const known = (globalThis.dfKnown ??= {})[appHandle]
+  const known = (globalThis.dfKnown ??= {})[appHandle] ?? listed
   globalThis.dfKnown[appHandle] = wins.map(w => w.windowId)
   const added = known && wins.find(w => !known.includes(w.windowId) && w.windowId !== windowId && w.bounds.width >= 160 && w.bounds.height >= 120)
   if (added) try { return inspect("新窗口 " + added.windowId + "「" + added.title.slice(0, 60) + "」：\n" + await dfFind(await app.getWindow(added.windowId), [], limit)) } catch {}
@@ -236,7 +240,7 @@ await (async ({ selector, appHandle, windowId, limit, failed, pixel, note }) => 
     if (diff.length <= limit && !/^Accessibility tree truncated/m.test(diff)) return inspect(diff)
   }
   inspect(await dfFind(target, [], limit))
-})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed, pixel, note: shotNote })})
+})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed, pixel, note: shotNote, listed })})
 `
 }
 
@@ -362,11 +366,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     agent.followup(message)
   }
 
-  async function command(agent: Agent, action: string, text?: string): Promise<Status> {
+  // at: when the host received the instruction, the base of its "today" even if the first step starts after midnight.
+  async function command(agent: Agent, action: string, text?: string, at = Date.now()): Promise<Status> {
     if (action === 'start') {
       if (current) throw new Error('请先关闭已开启的电脑控制。')
       checkReady(agent)
-      current = { agent, revision: 0, focus: new Map(), selectors: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
+      current = { agent, revision: 0, focus: new Map(), selectors: new Map(), windows: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
       notify(agent, current.view)
       return status(agent)
     }
@@ -379,6 +384,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (action === 'submit' && s.view.phase === 'ready') {
       if (!text?.trim()) throw Error('请输入操作要求。')
       checkReady(agent)
+      s.asked = at
       agent.followup(createUserMessage({source: {kind: 'user'}, content: [{ type: 'text', text }]}))
       return status(agent)
     }
@@ -460,7 +466,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       s.userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text : undefined
       if (!s.needsRead) {
         s.goal = fresh.id === s.redirectId ? [s.goal, s.userText].filter(Boolean).join('\n改口：') || undefined : s.userText
-        if (fresh.id !== s.redirectId) s.asked = Date.now()
         if (fresh.id !== s.redirectId) trace(agent, { reset: true })
         delete s.yields
       }
@@ -807,7 +812,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         await wait(150, undefined, { signal: exec.signal })
         const pixel = !failed && run.pixel && run.shot <= run.input && target.windowId
           ? s.progress?.drawn?.has(digest(target.appHandle, target.windowId)) ? 2 : 1 : 0
-        const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed, pixel),
+        const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed, pixel, s.windows.get(target.appHandle)),
           description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
         const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
         if (text.startsWith(shotNote)) {
@@ -903,14 +908,19 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const first = !!view && !progress.views.has(view)
       if (view) progress.views.add(view)
       progress.stale = first ? 0 : progress.stale + 1
-      // Pixel input that leaves the very same screenshot (stored by content hash) round after round.
+      // A pixel click at about the same point of the same window that leaves that window's very
+      // same screenshot (stored by content hash) round after round. Another window, action or point starts over.
       const after = run.shown || run.shot > run.input ? content.findLast((c): c is ImageBlock => c.type === 'image') : undefined
-      const frame = run.pixel && after ? digest(ctx.get('attachments')?.imageHostPath(after.attachment) ?? after.attachment) : undefined
-      progress.still = frame && frame === progress.frame ? (progress.still ?? 0) + 1 : 0
+      const shotOf = run.shown ? run.last && digest(run.last.appHandle, run.last.windowId) : run.shotOf
+      const click = run.click && shotOf === run.click.win ? run.click : undefined
+      const frame = click && after ? digest(ctx.get('attachments')?.imageHostPath(after.attachment) ?? after.attachment) : undefined
+      const near = click && frame && frame === progress.frame && progress.click?.win === click.win && Math.hypot(click.x - progress.click.x, click.y - progress.click.y) <= 24
+      progress.still = near ? (progress.still ?? 0) + 1 : 0
       progress.frame = frame
+      progress.click = click
       if (!progress.still) delete progress.warned
       if (progress.still >= 5 && !s.failure) { s.failure = stuck; show(s, 'active', stuck); expLog('stuck') }
-      expLog('round', { tool: program, first, inputs: run.sent, stale: progress.stale })
+      expLog('round', { tool: program, first, inputs: run.sent, stale: progress.stale, refreshShot: !!run.shown })
     }
     const extra = [run.extra, table].filter((t): t is string => !!t).map(text => ({ type: 'text' as const, text }))
     return extra.length || run.shown ? { ...decision, content: [...content, ...extra] } : decision
@@ -939,6 +949,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         s.failure = refusal(hit.name)
         return s.failure
       }
+      // A direct reminder or event write is still Reminders or Calendar for the block list.
+      const app = exec.name === 'apple_schedule' ? args?.kind === 'event' ? { id: 'com.apple.iCal', name: '日历' } : { id: 'com.apple.reminders', name: '提醒事项' } : undefined
+      const listed = app && blocklist.blocked(app)
+      if (listed) return s.failure = refusal(listed.name)
       if (exec.name === 'bash' && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
       if (exec.name === 'bash' && typeof args?.command === 'string' && launching.test(args.command)) return launchRefusal
       if (exec.name === 'bash' && args?.run_in_background === true) return background
@@ -1024,13 +1038,19 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const value = result.value
     if (run) {
       run.n++
-      if (op.method === 'screenshot') run.shot = run.n
+      if (op.method === 'screenshot') { run.shot = run.n; run.shotOf = digest(op.params.appHandle, op.params.windowId) }
       if (op.method === 'screenshot' && run.opening && s.progress) (s.progress.drawn ??= new Set()).add(digest(op.params.appHandle, op.params.windowId))
       if ((op.method === 'getState' || op.method === 'screenshot') &&
           run.scrolls?.target === digest(op.params.appHandle, op.params.windowId)) delete run.scrolls
     }
+    // The app's windows as last listed before this program's input: the baseline a new window is found against.
+    if (op.method === 'listWindows' && Array.isArray(value) && !run?.input)
+      s.windows.set(op.params.appHandle, (value as { windowId: string, isOnScreen: boolean, onCurrentSpace: boolean | null }[])
+        .filter(w => w.isOnScreen && w.onCurrentSpace !== false).map(w => w.windowId))
     if (op.method === 'getApp' && value && typeof value === 'object' && 'appHandle' in value && typeof value.appHandle === 'string') {
-      s.selectors.set(value.appHandle, op.params.selector)
+      // An alias, file name or path finds the app, but only its pid, id or name matches it again later.
+      const found = value as { bundleId?: string, name?: string }
+      s.selectors.set(value.appHandle, /^\d+$/.test(op.params.selector) ? op.params.selector : found.bundleId || found.name || op.params.selector)
       if (run) run.seen = { appHandle: value.appHandle }
     }
     if (run && 'appHandle' in op.params && typeof op.params.appHandle === 'string')
@@ -1091,6 +1111,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
           }
         }
         if (run) { run.input = run.n; run.sent++; delete run.read; run.pixel = (op.method === 'click' && 'x' in op.params) || op.method === 'drag' || op.method === 'scroll' }
+        if (run) run.click = op.method === 'click' && 'x' in op.params && 'appHandle' in op.params
+          ? { win: digest(op.params.appHandle, 'windowId' in op.params ? op.params.windowId : undefined), x: Number(op.params.x), y: Number(op.params.y) } : undefined
         if (run && 'appHandle' in op.params) {
           run.last = { appHandle: op.params.appHandle, windowId: 'windowId' in op.params ? op.params.windowId : undefined }
         }

@@ -94,7 +94,7 @@ cp "$tgz" "$DEEPFALL_HOME/packages/$name"; tgz="$DEEPFALL_HOME/packages/$name"
 # is kept, so an upgrade of the plugin alone needs no network.
 pkg="$DEEPFALL_HOME/profiles/deepfall/node_modules/dsh-flash-control"
 if [ -x "$pkg/bin/deepfall" ]; then
-  "$pkg/bin/deepfall" stop >/dev/null
+  "$pkg/bin/deepfall" stop >/dev/null || true
   i=0; while "$pkg/bin/deepfall" status | grep -q '^宿主：运行中' && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 fi
 tar -xzf "$tgz" -C "$work" package/package.json

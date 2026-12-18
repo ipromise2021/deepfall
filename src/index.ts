@@ -31,7 +31,7 @@ export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
 const stopPhrase = /^(停|停止|停下|别动|取消)(?:\s+\1){0,2}$/u
 const actions = ['submit', 'status', 'start', 'stop', 'pause', 'redirect', 'takeover', 'resume', 'disable'] as const
 type Action = typeof actions[number]
-type Input = { sessionId: SessionId; action: Action; text?: string }
+type Input = { sessionId: SessionId; action: Action; text?: string; at?: number }
 
 // Optional local venv with python-docx, openpyxl, python-pptx and lxml; without it
 // nothing is registered and the rules keep the interface route.
@@ -75,8 +75,17 @@ const scheduleTool = (write: (item: object, signal: AbortSignal) => Promise<stri
   output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
   async execute(args, exec) {
     const { kind, title, dueISO, startISO, endISO, notes, location, list } = args as Record<string, unknown>
-    const text = await write({ kind, title, dueISO, startISO, endISO, notes, location, list }, exec.signal)
-    const value = text === undefined ? undefined : JSON.parse(text) as { ok?: boolean, denied?: boolean, reason?: string }
+    const item = { kind, title, dueISO, startISO, endISO, notes, location, list }
+    const send = async () => {
+      const text = await write(item, exec.signal)
+      return { text, value: text === undefined ? undefined : JSON.parse(text) as { ok?: boolean, granted?: boolean, denied?: boolean, reason?: string } }
+    }
+    let { text, value } = await send()
+    // A first grant only reports back: write only while this call still waits, never after a stop or timeout.
+    if (value?.granted) {
+      exec.signal.throwIfAborted()
+      ;({ text, value } = await send())
+    }
     if (!value) throw Error('系统授权框未处理或小窗未回应，未确认写入。')
     if (!value.ok) throw Error((value.reason ?? '未写入。') + (value.denied ? '不要重试，如实告诉用户或改在应用界面里完成。' : ''))
     return text!
@@ -244,7 +253,7 @@ export function apply(ctx: Context) {
         if (!current) throw Error('请先选择 Flash。')
         checkRoutes(ctx, current)
       }
-      await controller.command(agent, action, text)
+      await controller.command(agent, action, text, request.at)
       if (action === 'disable') notices.delete(agent)
     }
     const status = await controller.settled(agent)
@@ -255,8 +264,8 @@ export function apply(ctx: Context) {
       permission: permission === 'accessibility' ? '辅助功能' : permission ? '屏幕录制' : ''}
   }
 
-  const call = (agent: Agent, action: Action, text?: string, signal = new AbortController().signal) =>
-    command(agent, { sessionId: agent.session.id, action, text }, signal)
+  const call = (agent: Agent, action: Action, text?: string, at?: number, signal = new AbortController().signal) =>
+    command(agent, { sessionId: agent.session.id, action, text, at }, signal)
 
   async function start() {
     const handle = await openPanelSession(ctx, [scheduleTool(panel.schedule)])
@@ -387,6 +396,8 @@ export function apply(ctx: Context) {
       return
     }
     if (!['submit','pause','stop','resume','takeover'].includes(action)) return
+    // Received now: the base of the instruction's "today", however long the session takes to open.
+    const at = Date.now()
     // The stop button also drops a transcription the panel has already given up.
     if (action === 'stop') listening?.abort()
     const stop = ['stop','pause','takeover'].includes(action) ||
@@ -404,7 +415,7 @@ export function apply(ctx: Context) {
     if (!opening && !session) panel.send({type:'status',phase:'active',detail:'连接 DeepSeek Flash…'})
     const agent = await activeAgent()
     if (revision !== epoch || agent !== session?.agent) return
-    const state = await call(agent, action as Action, text)
+    const state = await call(agent, action as Action, text, at)
     if (revision === epoch && session?.agent === agent && (action !== 'submit' || stop))
       panel.send({type:'status', ...state})
   }

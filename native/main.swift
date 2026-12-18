@@ -30,7 +30,9 @@ final class Entry: NSTextView {
         let text = string as NSString, at = selectedRange().location
         // Inside a multi-line text the arrow keys move the caret as usual.
         let edge = !(step < 0 ? text.substring(to: at) : text.substring(from: at)).contains("\n")
-        guard edge, !history.isEmpty, walk != nil || string.isEmpty && step < 0 else { return false }
+        // Edited after a recall: no longer walking, so the arrows move the caret again.
+        if let w = walk, history[w] != string { walk = nil }
+        guard edge, !history.isEmpty, walk != nil || (string.isEmpty && step < 0) else { return false }
         if walk == nil { draft = string }
         let to = min(max((walk ?? history.count) + step, 0), history.count)
         walk = to < history.count ? to : nil
@@ -56,7 +58,9 @@ final class Entry: NSTextView {
                 else { submit() }
                 return
             case kVK_Escape: cancel(); return
-            case kVK_UpArrow, kVK_DownArrow: if recall(Int(e.keyCode) == kVK_UpArrow ? -1 : 1) { return }
+            case kVK_UpArrow, kVK_DownArrow:
+                // ⇧, ⌥, ⌘ and ⌃ with an arrow keep their text meaning.
+                if e.modifierFlags.isDisjoint(with: [.shift, .option, .command, .control]), recall(Int(e.keyCode) == kVK_UpArrow ? -1 : 1) { return }
             default: break
             }
         }
@@ -1575,21 +1579,28 @@ enum Schedule {
         if [.denied, .restricted].contains(EKEventStore.authorizationStatus(for: event ? .event : .reminder)) {
             return done(["ok": false, "denied": true, "reason": "系统设置里未允许 Deepfall 访问\(what)，未写入。"])
         }
+        // Only a granted store writes. The first request just reports the answer: the host
+        // asks again to write only while the task still waits, never after a stop or timeout.
+        if EKEventStore.authorizationStatus(for: event ? .event : .reminder) == .fullAccess {
+            do { return done(try save(d, event: event, store: EKEventStore())) }
+            catch { return done(["ok": false, "reason": error.localizedDescription]) }
+        }
         let store = EKEventStore()
         let granted = { (ok: Bool, _: Error?) in
-            guard ok else { return done(["ok": false, "denied": true, "reason": "用户未允许 Deepfall 访问\(what)，未写入。"]) }
-            do { done(try save(d, event: event, store: EKEventStore())) }
-            catch { done(["ok": false, "reason": error.localizedDescription]) }
+            done(ok ? ["ok": false, "granted": true] : ["ok": false, "denied": true, "reason": "用户未允许 Deepfall 访问\(what)，未写入。"])
         }
         if event { store.requestFullAccessToEvents(completion: granted) } else { store.requestFullAccessToReminders(completion: granted) }
     }
-    // ISO 8601 with an offset, or local wall time; a bare date is all-day.
+    // ISO 8601 with an offset, or local wall time, either with milliseconds; a bare date is all-day.
     static func date(_ s: String?) -> (Date, Bool)?? {
         guard let s, !s.isEmpty else { return .some(nil) }
-        if let d = ISO8601DateFormatter().date(from: s) { return (d, false) }
+        let iso = ISO8601DateFormatter()
+        if let d = iso.date(from: s) { return (d, false) }
+        iso.formatOptions.insert(.withFractionalSeconds)
+        if let d = iso.date(from: s) { return (d, false) }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        for p in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+        for p in ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
             f.dateFormat = p
             if let d = f.date(from: s) { return (d, p.count == 10) }
         }
@@ -1600,17 +1611,30 @@ enum Schedule {
         guard !title.isEmpty else { return ["ok": false, "reason": "缺少标题。"] }
         let iso = ISO8601DateFormatter()
         iso.timeZone = .current
-        let pick = { (all: [EKCalendar], fallback: EKCalendar?) in list.flatMap { name in all.first { $0.title == name } } ?? fallback }
+        // The default only when none is named; a named list or calendar must match exactly one.
+        let pick = { (all: [EKCalendar], fallback: EKCalendar?) -> (EKCalendar?, String?) in
+            guard let list, !list.isEmpty else { return (fallback, nil) }
+            let hits = all.filter { $0.title == list }
+            if hits.count == 1 { return (hits[0], nil) }
+            return (nil, "\(hits.isEmpty ? "没有" : "有多个")名为「\(list)」的\(event ? "日历" : "提醒事项列表")，未写入。可选：" + Set(all.map(\.title)).sorted().joined(separator: "、"))
+        }
         if !event {
             guard let due = date(d["dueISO"] as? String) else { return ["ok": false, "reason": "到期时间格式无法识别。"] }
             let r = EKReminder(eventStore: store)
             r.title = title
             r.notes = d["notes"] as? String
-            guard let calendar = pick(store.calendars(for: .reminder), store.defaultCalendarForNewReminders()) else { return ["ok": false, "reason": "没有可用的提醒事项列表。"] }
+            let (found, miss) = pick(store.calendars(for: .reminder), store.defaultCalendarForNewReminders())
+            if let miss { return ["ok": false, "reason": miss] }
+            guard let calendar = found else { return ["ok": false, "reason": "没有可用的提醒事项列表。"] }
             r.calendar = calendar
             if let (at, day) = due {
-                r.dueDateComponents = Calendar.current.dateComponents(day ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute], from: at)
-                if !day { r.addAlarm(EKAlarm(absoluteDate: at)) }
+                // Gregorian in the local time zone; a timed one carries its zone and seconds like its alarm.
+                var gregorian = Calendar(identifier: .gregorian)
+                gregorian.timeZone = .current
+                var parts = gregorian.dateComponents(day ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute, .second], from: at)
+                parts.calendar = gregorian
+                if !day { parts.timeZone = .current; r.addAlarm(EKAlarm(absoluteDate: at)) }
+                r.dueDateComponents = parts
             }
             try store.save(r, commit: true)
             return ["ok": true, "id": r.calendarItemIdentifier, "title": title, "list": calendar.title, "due": due.map { iso.string(from: $0.0) } ?? NSNull()]
@@ -1625,7 +1649,9 @@ enum Schedule {
         e.isAllDay = day
         e.startDate = from
         e.endDate = end?.0 ?? (day ? from : from.addingTimeInterval(3600))
-        guard let calendar = pick(store.calendars(for: .event), store.defaultCalendarForNewEvents) else { return ["ok": false, "reason": "没有可写入的日历。"] }
+        let (found, miss) = pick(store.calendars(for: .event), store.defaultCalendarForNewEvents)
+        if let miss { return ["ok": false, "reason": miss] }
+        guard let calendar = found else { return ["ok": false, "reason": "没有可写入的日历。"] }
         e.calendar = calendar
         try store.save(e, span: .thisEvent, commit: true)
         return ["ok": true, "id": e.eventIdentifier ?? "", "title": title, "calendar": calendar.title,
@@ -1646,16 +1672,13 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "wallpaper" {
     let dir = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Deepfall/wallpapers")
     // A new name each time: the system keeps showing a cached picture for a reused path.
     let copy = dir.appendingPathComponent("current-\(Int(Date().timeIntervalSince1970 * 1000)).\(source.pathExtension.isEmpty ? "png" : source.pathExtension)")
+    // Earlier copies stay: a desktop on another Space may still show one.
     do {
         try files.createDirectory(at: dir, withIntermediateDirectories: true)
         try files.copyItem(at: source, to: copy)
-        try NSWorkspace.shared.setDesktopImageURL(copy, for: screen, options: [:])
     } catch { say(["ok": false, "reason": error.localizedDescription]) }
-    // Earlier copies no screen still shows.
-    let shown = Set(NSScreen.screens.compactMap { NSWorkspace.shared.desktopImageURL(for: $0)?.lastPathComponent } + [copy.lastPathComponent])
-    for old in (try? files.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where !shown.contains(old.lastPathComponent) {
-        try? files.removeItem(at: old)
-    }
+    do { try NSWorkspace.shared.setDesktopImageURL(copy, for: screen, options: [:]) }
+    catch { try? files.removeItem(at: copy); say(["ok": false, "reason": error.localizedDescription]) }
     let now = NSWorkspace.shared.desktopImageURL(for: screen)
     say(["ok": now?.resolvingSymlinksInPath() == copy.resolvingSymlinksInPath(), "screen": screen.localizedName, "path": now?.path ?? ""])
 }

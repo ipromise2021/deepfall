@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, constants, createReadStream, mkdtempSync, openSync, readdirSync, rmSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
@@ -34,12 +34,17 @@ const packed = (app: string) => {
 // so users run the one app that holds the microphone grant and an isolated
 // newer plugin never starts an older installed app; else the plugin's own copy.
 // A newer installed app carrying its package upgrades this plugin: undefined
-// hands over to it, unless that build failed to upgrade before.
+// hands over to it, unless that build failed to upgrade before. Only the host
+// of the login item's profile hands over, the one profile that app upgrades.
+const loginHome = () => {
+  try { return execFileSync('/usr/bin/plutil', ['-extract', 'EnvironmentVariables.DEEPFALL_HOME', 'raw', '-o', '-', join(homedir(), 'Library/LaunchAgents/app.deepfall.host.plist')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() }
+  catch { return join(homedir(), 'Library/Application Support/Deepfall/home') }
+}
 function panelApp() {
   if (process.env.DEEPFALL_PANEL_APP) return process.env.DEEPFALL_PANEL_APP
   const apps = ['/Applications/Deepfall.app', join(homedir(), 'Applications/Deepfall.app')]
   const newer = ownBuild ? apps.find(app => Number(build(app)) > ownBuild && packed(app)) : undefined
-  if (newer && Number(build(newer)) !== failedBuild()) {
+  if (newer && Number(build(newer)) !== failedBuild() && !!process.env.DSH_HOME && resolve(process.env.DSH_HOME) === resolve(loginHome())) {
     spawn('/usr/bin/open', ['-a', newer], { stdio: 'ignore', detached: true }).unref()
     return
   }
