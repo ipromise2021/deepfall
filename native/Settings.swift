@@ -313,11 +313,11 @@ struct SettingsView: View {
             toggle("没有麦克风时提示改用打字", "找不到可用麦克风时在小窗里提示一句", $noMicHint)
         }
         Section {
-            Picker("思考等级", selection: Binding(get: { model.host["thinking"] as? String ?? "low" },
+            Picker("思考等级", selection: Binding(get: { model.host["thinking"] as? String ?? "off" },
                 set: { model.app.emit("thinking", text: $0) })) {
                 Text("关闭").tag("off"); Text("低").tag("low"); Text("中").tag("medium"); Text("高").tag("high")
             }.pickerStyle(.segmented).disabled(model.host.isEmpty)
-        } footer: { caption("低档几乎不慢且更少绕弯；复杂跨软件任务可调中或高，切换会开启新对话。") }
+        } footer: { caption("默认关闭最快；复杂跨软件任务可调低、中或高，切换会开启新对话。") }
     }
 
     @ViewBuilder var about: some View {

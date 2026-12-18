@@ -343,6 +343,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         caption.isSelectable = false
         log.isEditable = false
         log.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        // No vertical inset inside the scrolling log: a top inset lives only above the first
+        // line, so once scrolled to the end it would expose half of the line above. The strip's
+        // top and bottom padding sits on the drawer's frame instead.
+        log.textContainerInset = NSSize(width: 6, height: 0)
         drawerWin.level = panel.level
         drawerWin.collectionBehavior = panel.collectionBehavior
         drawerWin.backgroundColor = .clear
@@ -1153,10 +1157,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             log.setFrameSize(NSSize(width: width - 12, height: log.frame.height))
             layout.ensureLayout(for: container)
             // Up to three of the latest whole lines, kept scrolled to the end: a strip,
-            // not a pane. Its height is whole lines plus the equal top and bottom inset.
+            // not a pane. The visible area is exactly whole lines; padding is outside the scroll view.
             let line = layout.defaultLineHeight(for: log.font!)
             let lines = min(3, max(1, (layout.usedRect(for: container).height / line).rounded()))
-            drawerHeight = ceil(lines * line) + 2 * log.textContainerInset.height
+            drawerHeight = ceil(lines * line)
         }
         let height = 34 + extra
         let safeTop = min(screen.frame.maxY - screen.safeAreaInsets.top, screen.visibleFrame.maxY)
@@ -1229,9 +1233,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if !panel.isVisible { panel.orderFrontRegardless() }
         // Synthetic clicks land on the app below while a task runs; otherwise the log scrolls and selects.
         drawerWin.ignoresMouseEvents = running
-        showDrawer(tracing ? NSRect(x: frame.minX + 7, y: frame.minY - 6 - drawerHeight - 12, width: width, height: drawerHeight + 12) : nil)
+        let padY: CGFloat = 8
+        showDrawer(tracing ? NSRect(x: frame.minX + 7, y: frame.minY - 6 - drawerHeight - 2 * padY, width: width, height: drawerHeight + 2 * padY) : nil)
         if tracing {
-            drawer.frame = NSRect(x: 6, y: 6, width: width - 12, height: drawerHeight)
+            drawer.frame = NSRect(x: 6, y: padY, width: width - 12, height: drawerHeight)
             log.minSize = drawer.contentSize
             if toggled || running { log.scrollToEndOfDocument(nil) }
         }
