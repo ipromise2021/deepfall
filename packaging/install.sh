@@ -5,6 +5,9 @@
 #   curl -fsSL <release>/install.sh | sh -s -- --setup-key    set or replace the private API key
 #   sh install.sh --tgz <dsh-flash-control-x.y.z.tgz>     a local package (checked
 #                                                         against a SHA256SUMS beside it, if any)
+#   --from-app   run by Deepfall.app's onboarding: prints DEEPFALL_PROGRESS:<pct>:<step>
+#                lines, leaves the app where it is, and stops before the login item,
+#                which the onboarding writes once the user has chosen an account.
 # DEEPFALL_KEYCHAIN_SERVICE, when set, names the keychain item holding the model
 # key; only the name is stored, the key is read by the host at start.
 # Wrapped in a function so `curl | sh` reads the whole script before running it.
@@ -16,15 +19,20 @@ export DEEPFALL_HOME="${DEEPFALL_HOME:-$root/home}" DEEPFALL_HOST="${DEEPFALL_HO
 apps="${DEEPFALL_APPS_DIR:-$HOME/Applications}"
 tgz=""
 setup_key=no
+from_app=no
 while [ $# -gt 0 ]; do
   case "$1" in
   --tgz) tgz="${2:?}"; shift 2 ;;
   --version) DEEPFALL_VERSION="${2:?}"; shift 2 ;;
   --setup-key) setup_key=yes; shift ;;
+  --from-app) from_app=yes; shift ;;
   *) echo "用法：install.sh [--version x.y.z | --tgz <安装包>] [--setup-key]" >&2; exit 2 ;;
   esac
 done
 fail() { echo "安装中止：$*" >&2; exit 1; }
+progress() { [ "$from_app" = no ] || echo "DEEPFALL_PROGRESS:$1:$2"; }
+
+progress 5 "检查系统"
 
 # 1. macOS 15.4+ and a Node that package.json's engines accept.
 [ "$(uname -s)" = Darwin ] || fail "Deepfall 只支持 macOS。"
@@ -40,6 +48,7 @@ for n in "${DEEPFALL_NODE_DIR:+$DEEPFALL_NODE_DIR/node}" "$runtime/bin/node" "$(
     "$n" -e 'const [a,b,c]=process.versions.node.split(".").map(Number)
     process.exit(a===24&&(b>22||b===22&&c>=3)||a>26||a===26&&(b>13||b===13&&c>=1)?0:1)' && { node="$n"; break; }
 done
+progress 10 "准备运行环境"
 if [ -z "$node" ]; then
   # Node's published SHASUMS256.txt. Keep this private runtime off the user's PATH.
   case $(uname -m) in
@@ -60,6 +69,7 @@ fi
 export DEEPFALL_NODE_DIR="$(dirname "$node")" PATH="$(dirname "$node"):$PATH"
 
 # 2. The package, checked against the release's SHA256SUMS. Kept: the profile installs from it.
+progress 35 "校验 Deepfall 安装包"
 if [ -z "$tgz" ]; then
   if [ -n "${DEEPFALL_VERSION:-}" ]; then url="$repo/releases/download/v$DEEPFALL_VERSION"; else url="$repo/releases/latest/download"; fi
   echo "下载 Deepfall 安装包…"
@@ -83,12 +93,19 @@ cp "$tgz" "$DEEPFALL_HOME/packages/$name"; tgz="$DEEPFALL_HOME/packages/$name"
 tar -xzf "$tgz" -C "$work" package/package.json
 dsh=$(node -p 'require(process.argv[1]).engines.dsh' "$work/package/package.json")
 echo "安装 DSH 宿主 ${dsh}…"
+progress 45 "安装专属 DSH 后台"
 npm install --loglevel=error --no-update-notifier --no-fund --no-audit --prefix "$DEEPFALL_HOST" "@deepseek-ai/dsh@$dsh" pnpm@11.25.0 </dev/null
 echo "安装 Deepfall 插件…"
+progress 80 "安装 Deepfall 插件"
 PATH="$DEEPFALL_HOST/node_modules/.bin:$PATH" DSH_HOME="$DEEPFALL_HOME" \
   dsh plugin --profile deepfall add "$tgz" --config.update-notifier=false </dev/null
 pkg="$DEEPFALL_HOME/profiles/deepfall/node_modules/dsh-flash-control"
 [ -x "$pkg/bin/deepfall" ] || fail "插件没有装好：$pkg"
+if [ "$from_app" = yes ]; then
+  echo "DEEPFALL_NODE:$DEEPFALL_NODE_DIR"
+  progress 100 "后台已就绪"
+  return 0
+fi
 
 # 4. Preserve a previous choice on upgrades. Only the OS prompt sees the key.
 plist="${LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/app.deepfall.host.plist"

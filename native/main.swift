@@ -228,6 +228,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var speech = false, keyHeld = false, awaitingPermission = false
     var voice: Voice?, escapes = [EventHotKeyRef]()
     var queue = [Data](), pending: String?
+    lazy var onboarding = Onboarding(setup: Setup(bridged: true))
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
         (UInt32(kVK_Space), UInt32(optionKey), "⌥ 空格"), (UInt32(kVK_Space), UInt32(optionKey | controlKey), "⌃⌥ 空格"),
@@ -345,8 +346,21 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         tray.button?.action = #selector(menu(_:))
         registerShortcut()
         tray.button?.toolTip = "Deepfall  " + shortcut
+        Setup.installMainMenu()
+        let setup = onboarding.setup
+        setup.emit = { [weak self] action, text in self?.emit(action, text: text) }
+        setup.hotkeys = presets.map { $0.label }
+        setup.hotkey = shortcut
+        setup.pickHotkey = { [weak self] i in
+            guard let self else { return }
+            self.useHotkey(self.presets[i].key, self.presets[i].mods, self.presets[i].label, save: true)
+            setup.hotkey = self.shortcut
+        }
+        setup.tryPrompt = { [weak self] text in self?.tryPrompt(text) }
+        onboarding.finished = { [weak self] in self?.say("按 " + (self?.shortcut ?? "") + " 唤醒语音，随时开始") }
+        if !OnboardingFlow.done { onboarding.show() }
         // A second open of Deepfall.app, from Finder or Spotlight, asks this panel for the input box.
-        DistributedNotificationCenter.default().addObserver(forName: .init("app.deepfall.show"), object: nil, queue: .main) { [weak self] _ in self?.edit() }
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.deepfall.show"), object: nil, queue: .main) { [weak self] _ in self?.reopen() }
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
             if self?.recorder != nil { self?.endRecording(nil) }
         }
@@ -743,8 +757,19 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     func applicationDidChangeScreenParameters(_ notification: Notification) { render() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        edit()
+        reopen()
         return false
+    }
+    // Until onboarding is finished, opening the app returns to it.
+    func reopen() { if OnboardingFlow.done { edit() } else { onboarding.show() } }
+    // The trial card's sentence goes the way a typed one does, aimed at the user's own front app.
+    func tryPrompt(_ text: String) {
+        hidden = false
+        showReply = false
+        front?.activate(options: [])
+        render()
+        context()
+        emit("submit", text: text)
     }
 
     @objc func edit() {
@@ -825,6 +850,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         // DSH's own pointer setting, switched live by the host; off is the fast static pointer.
         if let animations { item("光标飞行动画", animations ? "animations-off" : "animations-on").state = animations ? .on : .off }
         _ = item("检查系统授权", "permissions")
+        _ = item("重新运行新手引导…", "onboarding")
         menu.addItem(.separator())
         _ = item("结束对话", "disable")
         _ = item("退出 Deepfall", "quit")
@@ -896,6 +922,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             render()
             emit(action)
         case "edit": edit()
+        case "onboarding": onboarding.show(from: .welcome)
         case "reply": hidden = false; showReply = true; render()
         case "copy": copyReply()
         case "toggle":
@@ -970,6 +997,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 self?.render()
             }
         case "animations": animations = data["on"] as? Bool; return
+        case "permissions":
+            onboarding.setup.accessibility = data["accessibility"] as? Bool ?? false
+            onboarding.setup.screenRecording = data["screenRecording"] as? Bool ?? false
+            return
         case "speech":
             speech = data["on"] as? Bool ?? false
             if !speech { cancelVoice() }
@@ -1329,7 +1360,8 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {
 
 // Started by the host, the panel's standard input is its pipe (a socket pair
 // from Node, or a FIFO). Opened as Deepfall.app from Finder or Spotlight, it
-// only wakes the running panel, or starts the host's login item, and leaves.
+// only wakes the running panel, or starts the host's login item, and leaves;
+// with no host installed yet it opens the onboarding window, which installs it.
 var standardInput = stat()
 if fstat(0, &standardInput) != 0 || ![S_IFIFO, S_IFSOCK].contains(standardInput.st_mode & S_IFMT) {
     let me = ProcessInfo.processInfo.processIdentifier
@@ -1344,15 +1376,7 @@ if fstat(0, &standardInput) != 0 || ![S_IFIFO, S_IFSOCK].contains(standardInput.
     job.standardError = FileHandle.nullDevice
     var started = false
     if (try? job.run()) != nil { job.waitUntilExit(); started = job.terminationStatus == 0 }
-    if !started {
-        NSApplication.shared.setActivationPolicy(.accessory)
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = "Deepfall 还没有安装好"
-        alert.informativeText = "没有找到 Deepfall 的后台服务。请先运行一键安装脚本，或在终端执行 deepfall install。"
-        alert.runModal()
-        exit(1)
-    }
+    if !started { Bootstrap.run() }
     exit(0)
 }
 

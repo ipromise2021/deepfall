@@ -308,6 +308,17 @@ export function apply(ctx: Context) {
       return
     }
     if (action === 'disable') { await end(); panel.send({type:'reply',text:''}); return }
+    // The onboarding permission card: poll DSH's no-prompt status each second
+    // while it is open, so a grant turns green without a restart. Off stops it.
+    if (action === 'permissions-watch') {
+      clearInterval(watching)
+      watching = undefined
+      if (text === 'on') {
+        void pushPermissions()
+        watching = setInterval(() => void pushPermissions(), 1000)
+      }
+      return
+    }
     if (action === 'permissions') {
       const state = await setup('next', new AbortController().signal)
       if (state.enabled && session) updatePermissions(session.agent, state)
@@ -336,6 +347,12 @@ export function apply(ctx: Context) {
     if (revision === epoch && session?.agent === agent && (action !== 'submit' || stop))
       panel.send({type:'status', ...state})
   }
+  let watching: ReturnType<typeof setInterval> | undefined
+  const pushPermissions = async () => {
+    const state = await ctx.get('cuaAccess')?.systemStatus().catch(() => undefined)
+    if (state?.platform === 'darwin') panel.send({ type:'permissions', accessibility:state.accessibility, screenRecording:state.screenRecording })
+  }
+  ctx.effect(() => () => clearInterval(watching), 'deepfall: stop permission polling')
   const panel = installPanel(ctx, onPanel, end)
   const animations = () => {
     const preference = ctx.get('cuaAnimationPreference')

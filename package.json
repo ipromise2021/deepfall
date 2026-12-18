@@ -47,6 +47,6 @@
   },
   "scripts": {
     "build": "rm -rf lib && npm run panel --silent && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js",
-    "panel": "mkdir -p lib/Deepfall.app/Contents/MacOS lib/Deepfall.app/Contents/Resources && cp native/Whale.svg lib/Deepfall.app/Contents/Resources/ && cp native/Info.plist lib/Deepfall.app/Contents/ && for arch in arm64 x86_64; do swiftc -swift-version 5 -target $arch-apple-macosx15.4 -O native/main.swift -o lib/panel-$arch || exit 1; done && lipo -create lib/panel-arm64 lib/panel-x86_64 -output lib/Deepfall.app/Contents/MacOS/Deepfall && rm lib/panel-arm64 lib/panel-x86_64 && codesign --force --sign - lib/Deepfall.app"
+    "panel": "mkdir -p lib/Deepfall.app/Contents/MacOS lib/Deepfall.app/Contents/Resources && cp native/Whale.svg lib/Deepfall.app/Contents/Resources/ && cp native/Info.plist lib/Deepfall.app/Contents/ && for arch in arm64 x86_64; do swiftc -swift-version 5 -target $arch-apple-macosx15.4 -O native/*.swift -o lib/panel-$arch || exit 1; done && lipo -create lib/panel-arm64 lib/panel-x86_64 -output lib/Deepfall.app/Contents/MacOS/Deepfall && rm lib/panel-arm64 lib/panel-x86_64 && codesign --force ${DEEPFALL_SIGN_IDENTITY:+--options runtime --timestamp --entitlements native/Deepfall.entitlements} --sign \"${DEEPFALL_SIGN_IDENTITY:--}\" lib/Deepfall.app"
   }
 }

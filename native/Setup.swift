@@ -1,0 +1,194 @@
+import AppKit
+import AVFoundation
+
+// Install, account and permission state behind the onboarding cards. The key
+// check, permission polling and hidden main menu follow Freefall (MIT, see
+// third-party/LICENSE.Freefall): KeyCheck.swift, PermissionsModel, main.swift.
+final class Setup: ObservableObject {
+    enum Install: Equatable { case idle, running, done, failed(String) }
+    enum Key: Equatable { case none, checking, saved, rejected(String) }
+    static let service = "app.deepfall.api-key"
+    static let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Deepfall")
+    static let tool = support.appendingPathComponent("home/profiles/deepfall/node_modules/dsh-flash-control/bin/deepfall").path
+    static let daily = (ProcessInfo.processInfo.environment["DAILY_DSH_HOME"] ?? NSHomeDirectory() + "/.dsh") + "/.credentials.yaml"
+
+    // Started by the host through its pipe: installed, and the host answers permission questions.
+    let bridged: Bool
+    var emit: (String, String?) -> Void = { _, _ in }
+    var pickHotkey: (Int) -> Void = { _ in }
+    var tryPrompt: (String) -> Void = { _ in }
+    var hotkeys = [String]()
+    @Published var install: Install
+    @Published var progress = 0.0
+    @Published var step = ""
+    @Published var key: Key = .none
+    @Published var account = UserDefaults.standard.string(forKey: "onboarding.account") {
+        didSet { UserDefaults.standard.set(account, forKey: "onboarding.account") }
+    }
+    @Published var accessibility = false
+    @Published var screenRecording = false
+    @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+    @Published var hotkey = ""
+    let dailyLogin = ((try? FileManager.default.attributesOfItem(atPath: Setup.daily)[.size] as? Int) ?? 0) > 0
+    private var job: Process?, node: String?, poll: Timer?
+
+    init(bridged: Bool) {
+        self.bridged = bridged
+        install = bridged ? .done : .idle
+        // Only asks whether the item exists; reading its value would prompt.
+        if Setup.run("/usr/bin/security", ["find-generic-password", "-s", Setup.service]) == 0 { key = .saved }
+        if account == nil, key == .saved { account = "key" }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.refresh()
+        }
+    }
+
+    @discardableResult static func run(_ path: String, _ args: [String], env: [String: String]? = nil, input: String? = nil) -> Int32 {
+        let p = Process(), feed = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        if let env { p.environment = env }
+        p.standardInput = feed
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return -1 }
+        if let input { feed.fileHandleForWriting.write(Data(input.utf8)) }
+        try? feed.fileHandleForWriting.close()
+        p.waitUntilExit()
+        return p.terminationStatus
+    }
+
+    // The packaged install.sh, silently, with the plugin package beside it; it
+    // prints DEEPFALL_PROGRESS:<percent>:<step> lines and stops before the login item.
+    func startInstall() {
+        guard !bridged, job == nil, install != .done else { return }
+        let res = Bundle.main.resourceURL!
+        guard let script = Bundle.main.path(forResource: "install", ofType: "sh") else {
+            install = .failed("安装包不完整，请重新下载 Deepfall。"); return
+        }
+        var args = [script, "--from-app"]
+        if let tgz = (try? FileManager.default.contentsOfDirectory(atPath: res.path))?.first(where: { $0.hasPrefix("dsh-flash-control-") && $0.hasSuffix(".tgz") }) {
+            args += ["--tgz", res.appendingPathComponent(tgz).path]
+        }
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = args
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["LANG"] = "zh_CN.UTF-8"
+        env["npm_config_yes"] = "true"
+        p.environment = env
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = out
+        p.standardError = out
+        var buffer = Data(), last = ""
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            buffer += h.availableData
+            while let nl = buffer.firstIndex(of: 10) {
+                let line = String(decoding: buffer[..<nl], as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                buffer.removeSubrange(...nl)
+                DispatchQueue.main.async { self?.parse(line, &last) }
+            }
+        }
+        p.terminationHandler = { [weak self] p in
+            out.fileHandleForReading.readabilityHandler = nil
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.job = nil
+                self.install = p.terminationStatus == 0 ? .done : .failed(last.isEmpty ? "安装没有完成。" : last)
+            }
+        }
+        install = .running
+        progress = 0.02
+        step = "准备安装"
+        job = p
+        if (try? p.run()) == nil { job = nil; install = .failed("无法启动安装程序。") }
+    }
+    private func parse(_ line: String, _ last: inout String) {
+        let parts = line.split(separator: ":", maxSplits: 2).map(String.init)
+        if parts.count == 3, parts[0] == "DEEPFALL_PROGRESS", let pct = Double(parts[1]) { progress = pct / 100; step = parts[2] }
+        else if parts.count >= 2, parts[0] == "DEEPFALL_NODE" { node = parts.dropFirst().joined(separator: ":") }
+        else if !line.isEmpty { last = line }
+    }
+    func stopInstall() { job?.terminate() }
+
+    static var agent: [String: String] {
+        let plist = NSHomeDirectory() + "/Library/LaunchAgents/app.deepfall.host.plist"
+        return (NSDictionary(contentsOfFile: plist)?["EnvironmentVariables"] as? [String: String]) ?? [:]
+    }
+    // The running host already uses the chosen account: nothing to restart.
+    var registered: Bool { bridged && (Setup.agent["DEEPFALL_KEYCHAIN_SERVICE"] == Setup.service) == (account == "key") }
+    // Writes the login item with the chosen account; launchd (re)starts the host from it.
+    func activate(_ done: @escaping (Bool) -> Void) {
+        var env = ProcessInfo.processInfo.environment
+        env["DEEPFALL_NODE_DIR"] = node ?? Setup.agent["DEEPFALL_NODE_DIR"]
+        env["DEEPFALL_KEYCHAIN_SERVICE"] = account == "key" ? Setup.service : nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ok = Setup.run(Setup.tool, ["install"], env: env) == 0
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    // One free list-models request before saving: 401/403 refuse, 402/429 are a
+    // valid key with no balance. The key reaches `security` on its standard input only.
+    func verify(_ text: String) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.range(of: "^[A-Za-z0-9_.-]{16,200}$", options: .regularExpression) != nil else {
+            key = .rejected("这不像 DeepSeek API Key，请完整复制后再粘贴。"); return
+        }
+        key = .checking
+        var request = URLRequest(url: URL(string: "https://api.deepseek.com/models")!, timeoutInterval: 12)
+        request.setValue("Bearer " + value, forHTTPHeaderField: "Authorization")
+        URLSession(configuration: .ephemeral).dataTask(with: request) { [weak self] _, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch code {
+                case 200, 402, 429:
+                    let saved = Setup.run("/usr/bin/security", ["-i"],
+                        input: "add-generic-password -U -a Deepfall -s \(Setup.service) -w \"\(value)\"\n") == 0
+                    self.key = saved ? .saved : .rejected("钥匙串没有保存成功，请再试一次。")
+                    if saved { self.account = "key" }
+                case 401, 403: self.key = .rejected("DeepSeek 拒绝了这个 Key，请检查是否复制完整或已被删除。")
+                default: self.key = .rejected("连不上 DeepSeek，请检查网络后重试。")
+                }
+            }
+        }.resume()
+    }
+
+    // Accessibility and screen recording belong to DSH Computer Use: only the host can tell.
+    func watch(_ on: Bool) {
+        poll?.invalidate()
+        poll = on ? Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.microphone = AVCaptureDevice.authorizationStatus(for: .audio) } : nil
+        if bridged { emit("permissions-watch", on ? "on" : "off") }
+        refresh()
+    }
+    func refresh() { microphone = AVCaptureDevice.authorizationStatus(for: .audio) }
+    func open(_ pane: String) {
+        if pane == "Privacy_Microphone", microphone == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.refresh() } }
+            return
+        }
+        // The host asks DSH to request the next missing grant, which lists DSH Computer Use in Settings.
+        if pane != "Privacy_Microphone", bridged { emit("permissions", nil) }
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!)
+    }
+
+    // An accessory app has no menu bar, so ⌘V, ⌘C, ⌘A and ⌘Z reach no SwiftUI
+    // field without a main menu that is never shown.
+    static func installMainMenu() {
+        let main = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem()
+        appItem.submenu = NSMenu()
+        appItem.submenu?.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = NSMenu(title: "编辑")
+        for (title, action, key) in [("撤销", Selector(("undo:")), "z"), ("重做", Selector(("redo:")), "Z"),
+                                     ("剪切", #selector(NSText.cut(_:)), "x"), ("复制", #selector(NSText.copy(_:)), "c"),
+                                     ("粘贴", #selector(NSText.paste(_:)), "v"), ("全选", #selector(NSText.selectAll(_:)), "a")] {
+            edit.addItem(withTitle: title, action: action, keyEquivalent: key)
+        }
+        editItem.submenu = edit
+        main.addItem(appItem)
+        main.addItem(editItem)
+        NSApp.mainMenu = main
+    }
+}
