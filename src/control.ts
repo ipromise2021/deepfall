@@ -124,11 +124,11 @@ const killRefusal = '不能用活动监视器、强制退出或命令行结束�
 // A top menu-bar item opened by invoke keeps its menu tracking: later keys run as menu shortcuts past an open sheet and can deadlock the app.
 const menuRefusal = '不要直接点开菜单栏的顶层菜单，展开的菜单会接走之后的按键并可能卡死应用。菜单命令用 await dfMenu(dfApp, "文件 > 存储") 一步触发，想看菜单内容就只传顶层菜单名给 dfMenu。'
 // Reading these folders makes macOS ask whether node may access them. Never
-// probe them; time a real call, tell the user, and remember a refusal.
+// probe them; time a real call, tell the user, and remember only the system's own refusal.
 const home = homedir()
 const guarded = ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents']
-const folderOf = (args: unknown) => { const text = JSON.stringify(args ?? null); return guarded.find(d => [home, '~', '$HOME'].some(h => text.includes(`${h}/${d}`))) }
-const asking = '系统正在询问是否允许访问该文件夹，请在弹窗里选择；不想允许可点不允许，我会改在界面里完成。'
+const foldersOf = (args: unknown) => { const text = JSON.stringify(args ?? null); return guarded.filter(d => [home, '~', '$HOME'].some(h => text.includes(`${h}/${d}`))) }
+const asking = '若看到系统询问是否允许访问文件夹，请选择；不允许时我会改在界面里完成。'
 const folderDenied = '用户未允许访问该目录，不要重试或换命令绕过，请改在应用界面里完成。'
 // dfPasteFile's nested paste: deepfall-clip:<file|image>:<absolute path>.
 const clipPrefix = /^deepfall-clip:(file|image):(\/.*)$/s
@@ -139,8 +139,8 @@ const clipRefusal = (path: string) => {
   try { const st = statSync(path); if (!st.isFile() || st.size > 32 << 20) return '只能投送 32 MB 以内的普通文件。' }
   catch { return '文件不存在或无法读取。' }
 }
-// A reasonable diff goes as is; otherwise, or after an error, a bounded
-// summary of the same window from dfFind. Never more than the limit.
+// A reasonable diff goes as is, a whole tree in its place is summarized; otherwise,
+// or after an error, a bounded summary of the same window from dfFind. Never more than the limit.
 const refreshLimit = 3500
 const scanLimit = 800
 // Replaces DSH's generic checkpoint request in this session's summaries only.
@@ -244,6 +244,8 @@ await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, liste
     const diff = await target.getAccessibilityTree({ showDiff: true, maxElements: 400 })
     if (pixel && windowId && (pixel > 1 || /^There has been no change/.test(diff))) try { const shot = await target.getScreenshot(); inspect(note); return inspect(shot) } catch {}
     if (diff.length <= limit && !/^Accessibility tree truncated/m.test(diff)) return inspect(diff)
+    // No baseline to compare (first read, new frame, cut or unreadable): the host sent the whole current tree; summarize it, no second read.
+    if (!/^(?:There has been no change|The following is a diff)/.test(diff)) return inspect(dfBrief(diff, [], limit))
   }
   inspect(await dfFind(target, [], limit))
 })(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed, pixel, note: shotNote, listed })})
@@ -725,24 +727,30 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const args = exec.arguments as { timeoutMs?: unknown, run_in_background?: unknown } | undefined
     if (!s || exec.agent !== s.agent || exec.parent) return next()
     const fused = exec.name === 'bash' && args?.timeoutMs === undefined && args?.run_in_background !== true
-    const folder = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? folderOf(args) : undefined
-    const watch = folder !== undefined && !folders.has(folder)
+    const touched = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? foldersOf(args) : []
+    const watch = touched.length > 0
     if (!fused && !watch) return next()
     // Same contract as dsh-tool-call-timeout-policy: swap the signal for the
     // call, restore it, and report only this fuse's own expiry.
     const fuse = new AbortController()
     const timer = fused ? setTimeout(() => fuse.abort(), bashLimit) : undefined
-    const prompt = watch ? setTimeout(() => show(s, 'active', asking), 4000) : undefined
+    const prompt = watch && touched.some(d => !folders.has(d)) ? setTimeout(() => show(s, 'active', asking), 4000) : undefined
     const upstream = exec.signal
     if (fused) exec.signal = AbortSignal.any([upstream, fuse.signal])
     try {
       const result = await next()
       const expired = fuse.signal.aborted && !upstream.aborted
-      if (watch && (expired || /EPERM|EACCES|Operation not permitted/.test(JSON.stringify(result.content) + (result.isError ? result.error.message : '')))) {
-        folders.set(folder, false)
+      // A refusal is the system's EPERM on a failed call: not a cancel, a timeout, a sandbox write
+      // limit (DSH marks it), an ordinary EACCES, or error words inside a successful output.
+      const out = result.content.map(c => c.type === 'text' ? c.text : '').join('\n')
+      const failure = result.isError ? result.error.message + out : /\[exit code: [1-9]/.test(out) ? out.split('[stderr]')[1] ?? '' : undefined
+      const unclear = expired || upstream.aborted || /\[(?:sandbox: file access denied|timed out)/.test(out)
+      if (watch && !unclear && /EPERM|operation not permitted/i.test(failure ?? '')) {
+        // Several folders in one call: which one refused is unknown, so none is remembered.
+        if (touched.length === 1) folders.set(touched[0], false)
         return { content: [{ type: 'text', text: folderDenied }], isError: true, error: { message: folderDenied } }
       }
-      if (watch && !result.isError) folders.set(folder, true)
+      if (watch && !unclear && failure === undefined) for (const d of touched) if (!folders.has(d)) folders.set(d, true)
       if (!expired) return result
       return { content: [{ type: 'text', text: bashTimeout }], isError: true,
         error: { message: bashTimeout, info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' } } }
@@ -966,8 +974,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const kill = exec.name === 'bash' && typeof args?.command === 'string' ? args.command.match(killing) : undefined
       if (kill && (kill[1] !== 'kill' || /\bpgrep\b/.test(String(args?.command)) || kill[2].split(/\s+/).some(w => w && blocklist.selector(w)))) return killRefusal
       if (exec.name === 'bash' && args?.run_in_background === true) return background
-      const folder = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? folderOf(args) : undefined
-      if (folder && folders.get(folder) === false) return folderDenied
+      if (/^(?:read|read_image|bash|document_\w+)$/.test(exec.name) && foldersOf(args).some(d => folders.get(d) === false)) return folderDenied
       show(s, 'active', '正在用文件、命令行或网页工具处理。')
       return
     }

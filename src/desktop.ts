@@ -26,10 +26,12 @@ const windowTargets = String.raw`
 // rare keyword hits with their small container (a table row with its buttons),
 // named controls inside the content area, then window chrome.
 export const helpers = String.raw`
+var dfSecret = /AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i
 var dfBrief = (tree, keywords, maxChars) => {
   const max = Math.max(600, Number(maxChars) || 4000)
   const words = [].concat(keywords ?? []).map(k => String(k).toLowerCase()).filter(Boolean)
-  const raw = String(tree).split("\n").filter(l => l.trim() && !/AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i.test(l))
+  // A numbered read (tab depth, "12 AXButton") takes the plain "  - [12] AXButton" form.
+  const raw = String(tree).replace(/^(\t*)(\d+) (?=AX)/gm, (_, t, id) => "  ".repeat(t.length) + "- [" + id + "] ").split("\n").filter(l => l.trim() && !dfSecret.test(l))
   const depth = raw.map(l => l.match(/^\s*/)[0].length >> 1)
   const rows = raw.map((l, i) => " ".repeat(Math.min(depth[i], 10)) + l.trim()
     .replace(/ (?:expanded=false|selection=\[\d+,\d+\]|selectionWritable=true|subrole=AX(?:Landmark\w+|EmptyGroup)|url="[^"]*")/g, "").slice(0, 160))
@@ -60,6 +62,38 @@ var dfBrief = (tree, keywords, maxChars) => {
 }
 var dfFind = async (target, keywords, maxChars, options) =>
   dfBrief(await target.getAccessibilityTree({ maxElements: 400, ...options }), keywords, maxChars)
+// The text of every web area in one window, read only: no element ids, link targets, field values,
+// or secure and editable subtrees. 6000 characters a call; { from } pages through the same result.
+// A cut or unreadable source tree is said so, since paging cannot fill what was never read.
+var dfReadPage = async (win, { from = 0 } = {}) => {
+  let page = globalThis.dfPage
+  if (!from || page?.win !== win) {
+    const tree = String(await win.getAccessibilityTree({ maxElements: 5000 })), out = []
+    let web = -1, skip = -1, line = ""
+    const flush = () => { if (line.trim()) out.push(line.trim()); line = "" }
+    for (const row of tree.split("\n")) {
+      const m = row.match(/^(\s*)(?:- )?(?:\[\d+\] |\d+ )?(AX\w+)(.*)$/); if (!m) continue
+      const d = m[1].replace(/\t/g, "  ").length, role = m[2]
+      if (web >= 0 && d <= web) { web = -1; flush() }
+      if (skip >= 0 && d <= skip) skip = -1
+      if (role === "AXWebArea") { if (web < 0) web = d; continue }
+      if (web < 0 || skip >= 0) continue
+      if (dfSecret.test(row.replace(/ url="[^"]*"/, "")) || /^AX(?:TextField|TextArea|SearchField|ComboBox)$/.test(role) || /valueWritable=true/.test(m[3])) { skip = d; continue }
+      const text = m[3].match(/(?:^|\s)(?:= )?"((?:[^"\\]|\\.)*)"/)?.[1]?.replace(/\\n/g, " ").replace(/\\(.)/g, "$1").trim()
+      if (role === "AXHeading") { flush(); if (text) out.push("## " + text); continue }
+      if (role === "AXCell") { line += " | "; continue }
+      if (!/^AX(?:StaticText|Link|Image)$/.test(role)) { flush(); continue }
+      if (text && !line.endsWith(text + " ") && out.at(-1) !== "## " + text) line += (role === "AXImage" ? "[图 " + text + "]" : text) + " "
+    }
+    flush()
+    const whole = out.join("\n"), cut = /^Accessibility tree truncated/m.test(tree)
+    const gap = /^\s*\[(?:Child list incomplete|One child could not be read)|^Window discovery incomplete/m.test(tree)
+    page = globalThis.dfPage = { win, whole, note: !/\bAXWebArea\b/.test(tree) ? "这个窗口没有网页区域，请改用 dfFind 或看图。" : !whole ? "网页区域没有可读文字（可能是画布或尚未加载），请看图。" :
+      cut ? "源树已在读取上限处截断：以上只是页面前段，翻页补不齐，需滚动页面后重读或看图，不要说已读完全文。" : gap ? "页面有区域不可读，以上内容可能缺漏，不要说已读完全文。" : "" }
+  }
+  const text = page.whole.slice(from, from + 5800), next = from + 5800 < page.whole.length
+  return inspect(text + (next ? "\n（本次只到第 " + (from + 5800) + " 字，余文用 await dfReadPage(dfWin, { from: " + (from + 5800) + " }) 续读）" : "") + (page.note ? "\n" + page.note : "")), text
+}
 // The tree alone serves the first step when it came back whole and its content
 // (a browser's page, never its shell or the menu bar) shows the request: two of
 // its words beyond the app's own name in text rows, with most leaf rows

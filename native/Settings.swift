@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import EventKit
 import SwiftUI
 
 // The settings window: six panes over controls the tray menu used to hold. The
@@ -299,24 +300,34 @@ struct SettingsView: View {
         }
     }
 
+    // 1 allowed, 0 not asked yet, -1 not allowed. Calendar and reminders show EventKit's own status.
     @ViewBuilder var permissions: some View {
-        let rows: [(String, String, String, Bool, String)] = [
-            ("accessibility", "辅助功能", "DSH Computer Use · 替你点按和输入", setup.accessibility, "Privacy_Accessibility"),
-            ("rectangle.dashed.badge.record", "屏幕录制", "DSH Computer Use · 看清屏幕才知道点哪", setup.screenRecording, "Privacy_ScreenCapture"),
-            ("mic", "麦克风", "Deepfall · 听你说话，只打字可不开", setup.microphone == .authorized, "Privacy_Microphone")]
-        Section {
-            ForEach(rows.indices, id: \.self) { i in
-                let r = rows[i]
-                HStack(spacing: 10) {
-                    dot(r.3)
-                    Image(systemName: r.0).foregroundStyle(whaleBlue).frame(width: 22)
-                    VStack(alignment: .leading, spacing: 2) { Text(r.1); caption(r.2) }
-                    Spacer()
-                    if r.3 { Text("已允许").foregroundStyle(.green) }
-                    else { Button(r.4 == "Privacy_Microphone" && setup.microphone == .notDetermined ? "允许" : "去系统设置开启") { setup.open(r.4) } }
-                }.padding(.vertical, 2)
-            }
-        } footer: { caption("在系统设置里打开后，这里每秒自动刷新变绿，不用重启。") }
+        let ek = { (t: EKEntityType) in [EKAuthorizationStatus.fullAccess: 1, .notDetermined: 0][EKEventStore.authorizationStatus(for: t)] ?? -1 }
+        let groups: [(String, String, [(String, String, String, Int, String)])] = [
+            ("电脑操作（核心必需）", Setup.controlHint + "打开后这里每秒自动刷新变绿，不用重启。", [
+                ("accessibility", "辅助功能", "DSH Computer Use · 替你点按和输入", setup.accessibility ? 1 : -1, "Privacy_Accessibility"),
+                ("rectangle.dashed.badge.record", "屏幕录制", "DSH Computer Use · 看清屏幕才知道点哪", setup.screenRecording ? 1 : -1, "Privacy_ScreenCapture")]),
+            ("按需使用", "用到时由系统询问，拒绝后可在这里前往系统设置。", [
+                ("mic", "麦克风", "Deepfall · 听你说话，只打字可不开", [AVAuthorizationStatus.authorized: 1, .notDetermined: 0][setup.microphone] ?? -1, "Privacy_Microphone"),
+                ("calendar", "日历", "Deepfall · 直接写入日程", ek(.event), "Privacy_Calendars"),
+                ("checklist", "提醒事项", "Deepfall · 直接写入提醒", ek(.reminder), "Privacy_Reminders")])]
+        ForEach(groups.indices, id: \.self) { g in
+            Section {
+                ForEach(groups[g].2.indices, id: \.self) { i in
+                    let r = groups[g].2[i]
+                    HStack(spacing: 10) {
+                        dot(r.3 > 0)
+                        Image(systemName: r.0).foregroundStyle(whaleBlue).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 2) { Text(r.1); caption(r.2) }
+                        Spacer()
+                        if r.3 > 0 { Text("已允许").foregroundStyle(.green) }
+                        else if r.3 == 0, r.4 == "Privacy_Microphone" { Button("允许") { setup.open(r.4) } }
+                        else if r.3 == 0, g > 0 { Text("未询问").foregroundStyle(.secondary) }
+                        else { Button(g > 0 ? "已拒绝 · 去系统设置" : "去系统设置开启") { setup.open(r.4) } }
+                    }.padding(.vertical, 2)
+                }
+            } header: { Text(groups[g].0) } footer: { caption(groups[g].1) }
+        }
     }
 
     @ViewBuilder var blocklist: some View {

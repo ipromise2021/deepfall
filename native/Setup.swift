@@ -197,13 +197,22 @@ final class Setup: ObservableObject {
         refresh()
     }
     func refresh() { microphone = AVCaptureDevice.authorizationStatus(for: .audio) }
+    // Where macOS lists the control grant: Accessibility before 27, Device Control and Data
+    // Access from 27, and from 27.3 possibly the per-app System & App Protection Override.
+    static let controlHint: String = {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        if v.majorVersion < 27 { return "在「辅助功能」列表里打开 DSH Computer Use。" }
+        if v.majorVersion == 27, v.minorVersion < 3 { return "在「设备控制和数据访问」里打开 DSH Computer Use。" }
+        return "系统可能打开「系统与 App 保护覆盖」：找到 DSH Computer Use，按需选择允许控制的应用；屏幕录制需另开。也可手动前往「系统设置 → 隐私与安全性」。"
+    }()
     func open(_ pane: String) {
         if pane == "Privacy_Microphone", microphone == .notDetermined {
             AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.refresh() } }
             return
         }
-        // The host asks DSH to request the next missing grant, which lists DSH Computer Use in Settings.
-        if pane != "Privacy_Microphone", bridged { emit("permissions", nil) }
+        // Bridged, the host has DSH request exactly the clicked grant, which lists DSH Computer Use and opens its pane.
+        let grant = ["Privacy_Accessibility": "accessibility", "Privacy_ScreenCapture": "screenRecording"][pane]
+        if let grant, bridged { return emit("permissions", grant) }
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!)
     }
 

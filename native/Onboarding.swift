@@ -359,7 +359,7 @@ struct OnboardingView: View {
 
     var permissions: some View {
         let rows: [(String, String, String, Bool, String)] = [
-            ("accessibility", "辅助功能", "替你点按和输入。在列表里打开 DSH Computer Use。", setup.accessibility, "Privacy_Accessibility"),
+            ("accessibility", "辅助功能", "替你点按和输入。" + Setup.controlHint, setup.accessibility, "Privacy_Accessibility"),
             ("rectangle.dashed.badge.record", "屏幕录制", "看清屏幕才知道点哪。在列表里打开 DSH Computer Use。", setup.screenRecording, "Privacy_ScreenCapture"),
             ("mic", "麦克风", "听你说话，列表里是 Deepfall。只打字可以先跳过。", setup.microphone == .authorized, "Privacy_Microphone")]
         let first = rows.firstIndex { !$0.3 }
