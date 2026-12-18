@@ -17,7 +17,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkRoutes, flashProvider, installThinking, isThinking, prepareFlash } from './model.ts'
-import { executable, installPanel, ownBuild } from './panel.ts'
+import { installPanel, ownBuild } from './panel.ts'
 import { openPanelSession } from './session.ts'
 import { installControl } from './control.ts'
 import { installBlocklist, refusal } from './blocklist.ts'
@@ -51,8 +51,8 @@ const guidance = (office: boolean) => [
   '优先交付：遵守用户明确要求的操作方式，指定界面操作时全程通过电脑界面完成，不改用网页工具、脚本或文件直编。优先做齐所有必需内容并按要求保存。不要反复调局部细节，核实交付条件后立即结束，不追加未要求的美化或修改。先搭完整结构，填齐内容，再处理外观。优先使用现成布局，新增对象放入空白区域，勿遮挡原内容。局部调整无效就改用简单布局继续，不从头再来。',
   office ? officeRule : '默认在应用界面里完成；只有用户未限定操作方式且点名已有的 docx、xlsx、pptx 并要批量改内容时，才加载 office 技能走文件处理，改前先在应用里保存，改完回到应用重新打开核对。',
   '尽量在后台操作：打字、按键、点击都能在后台送达，不要为了输入先激活应用；按钮优先 invoke，标有 valueWritable=true 的字段优先 setValue，无法表达时才定向点击；仅在核对发现未生效或报错要求前台时才激活。',
-  '后续步骤要用的图片或文件，一律用 curl 下载到会话工作目录，不经浏览器下载、不去访达翻下载文件夹。换桌面壁纸：用 bash 运行 "$DSH_DEEPFALL_SYS" wallpaper <图片路径>（带 sandbox_permissions: danger-full-access），按它返回的 ok 回复，不打开系统设置。查资料在一次 web_search 里传 2～3 个互补查询，默认最多 2 次搜索、3 个网页抓取并在同一轮发出，先出稿。',
-  '涉及日期、闹钟或日程时，回复写明具体日期与星期；若目标软件无法严格表达某日期，先如实说明限制并给备选，不擅自改成周期重复。新建提醒事项或日历日程用 apple_schedule 直接写入，被拒绝就如实告诉用户或改在应用界面里做，不重试；Mac 的闹钟没有系统接口，仍在「时钟」里设置，绝不用提醒事项冒充闹钟。',
+  '后续步骤要用的图片或文件，一律用 curl 下载到会话工作目录，不经浏览器下载、不去访达翻下载文件夹。换桌面壁纸：先用 curl 把图片下载到会话工作目录，再直接调 apple_wallpaper 设置，按它的结果回复，不打开系统设置、预览或自动操作。查资料在一次 web_search 里传 2～3 个互补查询，默认最多 2 次搜索、3 个网页抓取并在同一轮发出，先出稿。',
+  '涉及闹钟或日程时，先对照当前日期与时刻核算实际响铃日：「时钟」的不重复闹钟只在下一个最近的该时刻响（例如周五凌晨 5 点设不重复的 8:30，会在今天周五响，不是明天周六）；软件无法严格表达所求日期时，先如实说明并给备选，不擅自改成周期重复，回复里的日期、星期和重复方式必须与界面实际显示完全一致。新建提醒事项或日历日程用 apple_schedule 直接写入，被拒绝就如实告诉用户或改在应用界面里做，不重试；Mac 的闹钟没有系统接口，仍在「时钟」里设置，绝不用提醒事项冒充闹钟。',
   '用户说打开、查看某个网页时，优先用已开着的浏览器，不用网页抓取代替；若浏览器停在“谁在使用 Chrome？”等资料选择页，绝不点访客模式或新建，停下提醒用户选择常用资料。',
   '二、每轮完成一个可核实的阶段。在 cua_run_code 里串行完成已确定的一组动作，例如定位输入框、聚焦、全选待替换内容、一次粘贴完整多行、读回核对、提交，然后读一次结果；表单字段读回未变就换一种输入方式（写值或粘贴改为逐字输入）重试一次再提交。优先原生快捷键、批量选择和整段粘贴；滚动用一次合适的行数，不要循环盲滚。每次输入检查 dispatched，失败即停止这组操作，核实现状，不重放。遇到布局变化用 await dfFind(win, [关键词]) 在同一程序里定位新目标；若必须重新判断才结束本轮。使用最新控件编号，自绘区域用最近截图像素 win.click([x,y])。末尾只展示一次能证明结果的控件树或截图，不另开一轮重复观察；未展示时插件自动补窗口变化。',
   '在 macOS 上关窗口（⌘W 或红色关闭按钮）不会退出应用，之后再激活没有窗口的应用反而会弹出新窗口。用户要关闭或退出整个应用（例如关闭浏览器）时，直接用 dfMenu 点应用菜单里的“退出…”结束它，不要反复激活、关窗、再开窗。',
@@ -89,6 +89,22 @@ const scheduleTool = (write: (item: object, signal: AbortSignal) => Promise<stri
     if (!value) throw Error('系统授权框未处理或小窗未回应，未确认写入。')
     if (!value.ok) throw Error((value.reason ?? '未写入。') + (value.denied ? '不要重试，如实告诉用户或改在应用界面里完成。' : ''))
     return text!
+  },
+})
+
+// The desktop picture through the panel app: the command-line sandbox may not write its copy or reach the desktop.
+const wallpaperTool = (set: (path: string, signal: AbortSignal) => Promise<string | undefined>): ToolDefinition => ({
+  name: 'apple_wallpaper',
+  description: '把一张已在本机的图片（绝对路径，通常是刚下载到会话工作目录的文件）设为当前屏幕的桌面壁纸，返回读回结果。',
+  parameters: { type: 'object', additionalProperties: false, required: ['path'], properties: { path: { type: 'string' } } },
+  output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+  async execute(args, exec) {
+    exec.signal.throwIfAborted()
+    const text = await set(String((args as { path?: unknown }).path ?? ''), exec.signal)
+    if (text === undefined) throw Error('小窗未回应，未确认壁纸已更换。')
+    const value = JSON.parse(text) as { ok?: boolean, reason?: string }
+    if (!value.ok) throw Error(value.reason ?? '壁纸未更换。')
+    return text
   },
 })
 
@@ -199,10 +215,6 @@ export function apply(ctx: Context) {
     name: 'flash-control:desktop', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE') + 1,
     text: ({ agent }) => agent && enabled(agent) ? rules : '',
   })
-  ctx.inject(['shellEnv'], scope => void scope.shellEnv.register({
-    name: 'deepfall-sys', variables: { DSH_DEEPFALL_SYS: { description: 'Deepfall helper: `wallpaper <image>` sets the desktop picture' } },
-    resolve: () => ({ DSH_DEEPFALL_SYS: executable }),
-  }))
   if (office) ctx.inject(['shellEnv'], scope => void scope.shellEnv.register({
     name: 'deepfall-office', variables: { DSH_OFFICE_PYTHON: { description: 'Python with python-docx, openpyxl, python-pptx and lxml for editing office files' },
       DSH_OFFICE_LIB: { description: 'Folder with dfoffice.py helpers' } },
@@ -268,7 +280,7 @@ export function apply(ctx: Context) {
     command(agent, { sessionId: agent.session.id, action, text, at }, signal)
 
   async function start() {
-    const handle = await openPanelSession(ctx, [scheduleTool(panel.schedule)])
+    const handle = await openPanelSession(ctx, [scheduleTool(panel.schedule), wallpaperTool(panel.wallpaper)])
     session = handle
     try {
       await call(handle.agent, 'start')

@@ -1140,6 +1140,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "clip": clip(data["path"] as? String ?? "", image: data["as"] as? String == "image", id: data["id"] as? String); return
         case "clipRestore": clipRestore(); return
         case "schedule": Schedule.add(data) { self.send($0, as: "scheduleResult", id: data["id"] as? String) }; return
+        case "wallpaper": send(wallpaper(data["path"] as? String ?? ""), as: "wallpaperResult", id: data["id"] as? String); return
         case "scan":
             // The resident helper's warm text models, off the main thread; the
             // answer goes back through the same pipe, written on the main thread.
@@ -1659,16 +1660,12 @@ enum Schedule {
     }
 }
 
-// `wallpaper <image>` keeps a copy in Application Support (the desktop survives
-// a cleaned temp folder), sets it on the main screen and reads it back. No permission.
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "wallpaper" {
-    let say = { (value: [String: Any]) -> Never in
-        print(String(decoding: (try? JSONSerialization.data(withJSONObject: value)) ?? Data(), as: UTF8.self))
-        exit(value["ok"] as? Bool == true ? 0 : 2)
-    }
-    let source = URL(fileURLWithPath: CommandLine.arguments[2]), files = FileManager.default
-    guard NSImage(contentsOf: source)?.isValid == true else { say(["ok": false, "reason": "不是可读取的图片。"]) }
-    guard let screen = NSScreen.main ?? NSScreen.screens.first else { say(["ok": false, "reason": "没有找到屏幕。"]) }
+// The desktop picture, set here in the panel app outside the command-line sandbox. A copy stays in
+// Application Support (the desktop survives a cleaned temp folder); read back. No permission.
+func wallpaper(_ path: String) -> [String: Any] {
+    let source = URL(fileURLWithPath: path), files = FileManager.default
+    guard path.hasPrefix("/"), NSImage(contentsOf: source)?.isValid == true else { return ["ok": false, "reason": "不是可读取的图片。"] }
+    guard let screen = NSScreen.main ?? NSScreen.screens.first else { return ["ok": false, "reason": "没有找到屏幕。"] }
     let dir = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Deepfall/wallpapers")
     // A new name each time: the system keeps showing a cached picture for a reused path.
     let copy = dir.appendingPathComponent("current-\(Int(Date().timeIntervalSince1970 * 1000)).\(source.pathExtension.isEmpty ? "png" : source.pathExtension)")
@@ -1676,11 +1673,11 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "wallpaper" {
     do {
         try files.createDirectory(at: dir, withIntermediateDirectories: true)
         try files.copyItem(at: source, to: copy)
-    } catch { say(["ok": false, "reason": error.localizedDescription]) }
+    } catch { return ["ok": false, "reason": error.localizedDescription] }
     do { try NSWorkspace.shared.setDesktopImageURL(copy, for: screen, options: [:]) }
-    catch { try? files.removeItem(at: copy); say(["ok": false, "reason": error.localizedDescription]) }
+    catch { try? files.removeItem(at: copy); return ["ok": false, "reason": error.localizedDescription] }
     let now = NSWorkspace.shared.desktopImageURL(for: screen)
-    say(["ok": now?.resolvingSymlinksInPath() == copy.resolvingSymlinksInPath(), "screen": screen.localizedName, "path": now?.path ?? ""])
+    return ["ok": now?.resolvingSymlinksInPath() == copy.resolvingSymlinksInPath(), "screen": screen.localizedName, "path": now?.path ?? ""]
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "scan" {

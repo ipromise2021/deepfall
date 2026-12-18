@@ -101,7 +101,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       let msg: Message
       try { msg = JSON.parse(line) } catch { return }
       if (typeof msg?.action !== 'string') return
-      if (/^(?:scan|clip|schedule)(?:Result|Error)$/.test(msg.action)) {
+      if (/^(?:scan|clip|schedule|wallpaper)(?:Result|Error)$/.test(msg.action)) {
         if (msg.id) scans.get(msg.id)?.(msg.action === 'scanError' ? undefined : msg.text ?? '')
         return
       }
@@ -179,6 +179,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   const clipRestore = () => send({ type: 'clipRestore' })
   // A reminder or calendar event written by the signed app, which holds the EventKit grant; JSON text, or undefined.
   const schedule = (item: object, signal: AbortSignal) => child?.stdin.writable ? ask({ type: 'schedule', ...item }, 60000, signal) : Promise.resolve(undefined)
+  // The desktop picture, set by the panel app outside the command-line sandbox; JSON text, or undefined.
+  const wallpaper = (path: string, signal: AbortSignal) => child?.stdin.writable ? ask({ type: 'wallpaper', path }, 15000, signal) : Promise.resolve(undefined)
   if (process.platform === 'darwin') start()
   ctx.effect(() => () => {
     const app = child
@@ -186,5 +188,5 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     child = undefined
     app?.stdin.end()
   }, 'deepfall: stop floating panel')
-  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, clip, clipRestore, schedule }
+  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, clip, clipRestore, schedule, wallpaper }
 }

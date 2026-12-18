@@ -105,7 +105,7 @@ const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringi
 // tool. Office tools appear after the office skill loads. The job tools
 // reach a command DSH moved to the background after its timeout.
 export const open = new Set(['read', 'bash', 'job_output', 'job_list', 'job_kill',
-  'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate', 'apple_schedule'])
+  'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate', 'apple_schedule', 'apple_wallpaper'])
 // A bash call without its own timeoutMs ends here instead of DSH's 120 s
 // default: one stuck command must not consume the whole task.
 const bashLimit = 15000
