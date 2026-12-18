@@ -113,6 +113,7 @@ export function installBlocklist(ctx: Context, catalog: () => readonly Known[], 
       }
     },
     selector: (s: string) => seen.get(fold(s)),
+    app: (handle?: string) => handle ? handles.get(handle) : undefined,
   }
 }
 export type Blocklist = ReturnType<typeof installBlocklist>

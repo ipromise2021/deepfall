@@ -82,7 +82,8 @@ type Control = {
   yieldId?: string
   continuation?: string
   needsRead?: boolean
-  focus: Map<string, { windowId?: string, focusedWindowId?: string }>
+  // menus: ids of the top menu-bar items in the app's newest full read.
+  focus: Map<string, { windowId?: string, focusedWindowId?: string, menus?: string[] }>
   selectors: Map<string, string>
   windows: Map<string, string[]>
   helpers?: boolean
@@ -117,6 +118,11 @@ const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自�
 // Launching from the shell (open -a/-b, open X.app, a bundle's binary) skips the app-access gate.
 const launching = /\bopen\s+(?:-\S+\s+)*-[a-z]*[ab]\b|\bopen\b[^;&|\n]*\.app(?:["'\s/]|$)|(?:^|[;&|(\n])\s*(?:exec\s+|nohup\s+)?["']?\/[^;&|\n]*?\.app\/Contents\/MacOS\//u
 const launchRefusal = '启动应用请走官方电脑操作接口，不要用命令行启动。'
+// Ending a desktop app by name, or by the pid of an app seen here, loses its unsaved documents; so does its Activity Monitor.
+const killing = /(?:^|[;&|(\n`]|\b(?:sudo|xargs|exec)\s+)\s*(?:\/(?:usr\/)?bin\/)?(killall|pkill|kill)\b(?!\s+-[0l]\b)([^;&|\n]*)/u
+const killRefusal = '不能用活动监视器、强制退出或命令行结束应用：会丢掉用户没保存的内容。应用卡死或无响应时立即停手，如实告诉用户由用户决定；查看进程用 ps。'
+// A top menu-bar item opened by invoke keeps its menu tracking: later keys run as menu shortcuts past an open sheet and can deadlock the app.
+const menuRefusal = '不要直接点开菜单栏的顶层菜单，展开的菜单会接走之后的按键并可能卡死应用。菜单命令用 await dfMenu(dfApp, "文件 > 存储") 一步触发，想看菜单内容就只传顶层菜单名给 dfMenu。'
 // Reading these folders makes macOS ask whether node may access them. Never
 // probe them; time a real call, tell the user, and remember a refusal.
 const home = homedir()
@@ -804,15 +810,15 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       // Re-reading an already displayed AX tree adds latency and can invalidate
       // the element numbers Flash is about to use. Keep the fallback for hidden
       // reads, failed operations and cross-window transitions.
-      if (!failed && run.read?.appHandle === target.appHandle && run.read.windowId === target.windowId &&
+      const pixel = !failed && run.pixel && run.shot <= run.input && target.windowId
+      if (!failed && !pixel && run.read?.appHandle === target.appHandle && run.read.windowId === target.windowId &&
           content.some(c => c.type === 'text' && 'text' in c && typeof c.text === 'string' && /\[\d+\] AX\w+/.test(c.text)))
         return void expLog('refresh', { skipped: 'tree' })
       const t0 = Date.now()
       try {
         await wait(150, undefined, { signal: exec.signal })
-        const pixel = !failed && run.pixel && run.shot <= run.input && target.windowId
-          ? s.progress?.drawn?.has(digest(target.appHandle, target.windowId)) ? 2 : 1 : 0
-        const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed, pixel, s.windows.get(target.appHandle)),
+        const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed,
+          pixel ? s.progress?.drawn?.has(digest(target.appHandle, target.windowId)) ? 2 : 1 : 0, s.windows.get(target.appHandle)),
           description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
         const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
         if (text.startsWith(shotNote)) {
@@ -957,6 +963,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (listed) return s.failure = refusal(listed.name)
       if (exec.name === 'bash' && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
       if (exec.name === 'bash' && typeof args?.command === 'string' && launching.test(args.command)) return launchRefusal
+      const kill = exec.name === 'bash' && typeof args?.command === 'string' ? args.command.match(killing) : undefined
+      if (kill && (kill[1] !== 'kill' || /\bpgrep\b/.test(String(args?.command)) || kill[2].split(/\s+/).some(w => w && blocklist.selector(w)))) return killRefusal
       if (exec.name === 'bash' && args?.run_in_background === true) return background
       const folder = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? folderOf(args) : undefined
       if (folder && folders.get(folder) === false) return folderDenied
@@ -974,6 +982,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       s.failure = refused
       return refused
     }
+    const p = op.params as { appHandle?: string, elementId?: unknown }
+    if (isInput(op) && /^com\.apple\.(?:ActivityMonitor|loginwindow)$/.test(blocklist.app(p.appHandle)?.id ?? '')) return killRefusal
+    if (/^(?:invoke|performAction|click)$/.test(op.method) && s.focus.get(p.appHandle ?? '')?.menus?.includes(String(p.elementId))) return menuRefusal
     // A long loop can consume the entire program before the next model
     // turn. DSH accepts multi-line deltas and can observe in the same program.
     const run = runs.get(exec.parent.token)
@@ -1061,7 +1072,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const state = result.value
       const focusedWindowId = state && typeof state === 'object' && 'focusedWindowId' in state &&
         typeof state.focusedWindowId === 'string' ? state.focusedWindowId : undefined
-      s.focus.set(op.params.appHandle, { windowId: op.params.windowId, focusedWindowId })
+      const menus = op.params.showDiff === true ? s.focus.get(op.params.appHandle)?.menus
+        : state && typeof state === 'object' && 'tree' in state && typeof state.tree === 'string' ? state.tree.match(/(?<=\[)\d+(?=\] AXMenuBarItem\b)/g) ?? [] : []
+      s.focus.set(op.params.appHandle, { windowId: op.params.windowId, focusedWindowId, menus })
       // Pair each dispatched batch with just its first read of the same target.
       // Only the same input reaching the same state again counts as a repeat:
       // an unchanged tree alone proves nothing for a canvas or a picture.
