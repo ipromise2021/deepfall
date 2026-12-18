@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createHash, randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImageBlock, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
@@ -24,7 +26,7 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 
 type Phase = 'off' | 'ready' | 'active' | 'stopping' | 'paused' | 'blocked'
-type Status = { phase: Phase, detail: string, yieldId?: string }
+type Status = { phase: Phase, detail: string, yieldId?: string, yields?: number }
 type Step = {
   tools: ToolStep
   signal: AbortSignal
@@ -41,7 +43,7 @@ type Step = {
 // the order of its child results: n counts them, input and shot mark the last
 // dispatched input and the last screenshot.
 type Target = { appHandle: string, windowId?: string }
-type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number, tree?: string, read?: Target,
+type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number, sent: number, tree?: string, read?: Target,
   scrolls?: { target: string, count: number },
   refresh?: (content: readonly { type: string }[]) => Promise<void> }
 type Control = {
@@ -51,13 +53,18 @@ type Control = {
   cleanup?: Promise<void>
   step?: Step
   progress?: {
-    seen: Set<string>, repeats: number, reads: number, since: number, recent: string[]
+    seen: Set<string>, views: Set<string>, repeats: number, reads: number, since: number, stale: number, recent: string[]
     pointing?: { target: string, count: number }
     lastFrame?: { id: string, table: string }
     anchor?: { target: string, labels: Set<string>, digest: string }
     input?: { appHandle: string, windowId?: string, digest: string }
   }
   userText?: string
+  // Set by a new task, extended by a redirect, kept across handoffs until the task ends.
+  goal?: string
+  yields?: number
+  // This turn's inputs and errors; unconfirmed until a later dispatched input is read back.
+  tally?: { inputs: number, errors: number, unconfirmed?: boolean | 'read' }
   outcome?: string
   reply?: string
   failure?: string
@@ -98,6 +105,22 @@ const background = '本会话的命令只在前台运行，请去掉 run_in_back
 const scripting = /\bosascript\b|tell\s+application/iu
 const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
 const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
+// Reading these folders makes macOS ask whether node may access them. Never
+// probe them; time a real call, tell the user, and remember a refusal.
+const home = homedir()
+const guarded = ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents']
+const folderOf = (args: unknown) => { const text = JSON.stringify(args ?? null); return guarded.find(d => [home, '~', '$HOME'].some(h => text.includes(`${h}/${d}`))) }
+const asking = '系统正在询问是否允许访问该文件夹，请在弹窗里选择；不想允许可点不允许，我会改在界面里完成。'
+const folderDenied = '用户未允许访问该目录，不要重试或换命令绕过，请改在应用界面里完成。'
+// dfPasteFile's nested paste: deepfall-clip:<file|image>:<absolute path>.
+const clipPrefix = /^deepfall-clip:(file|image):(\/.*)$/s
+const clipRefusal = (path: string) => {
+  if (path.split('/').some(part => part.startsWith('.')) || path.startsWith(`${home}/Library/`) || !/^\/(?:Users|tmp|private\/tmp|Volumes)\//.test(path))
+    return '这个位置的文件不能放进剪贴板。'
+  if (guarded.some(d => path.startsWith(`${home}/${d}/`))) return
+  try { const st = statSync(path); if (!st.isFile() || st.size > 32 << 20) return '只能投送 32 MB 以内的普通文件。' }
+  catch { return '文件不存在或无法读取。' }
+}
 // A reasonable diff goes as is; otherwise, or after an error, a bounded
 // summary of the same window from dfFind. Never more than the limit.
 const refreshLimit = 3500
@@ -116,6 +139,7 @@ const receipt = '已完成'
 const bare = (text: string) => text.replace(/[\s\p{P}]/gu, '')
 export const silent = (text: string) => bare(text) === receipt
 export const maybeSilent = (text: string) => receipt.startsWith(bare(text))
+const unconfirmed = '最后一步没有确认生效，请核对窗口。'
 const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hostFrame, '')
 function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean) {
   return helpers + String.raw`
@@ -145,8 +169,11 @@ function isInput(op: CuaOperation) {
 
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>,
   desk: () => { frontmost?: Front, order: Front[] },
-  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, done?: boolean) => void) {
+  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error') => void,
+  clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void }) {
   let current: Control | undefined
+  // Protected folders this host run has read (true) or the user refused (false).
+  const folders = new Map<string, boolean>()
   const probe = expOn ? coordProbe() : undefined
 
   function status(agent: Agent): Status {
@@ -158,9 +185,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (s !== current) return
     s.view = { phase, detail }
     if (phase === 'paused' && s.yieldId && !queued(s.agent) && !s.deadline)
-      s.view = { phase, detail: '已暂停，正在让出键鼠。空闲 3 秒后继续。', yieldId: s.yieldId }
+      s.view = { phase, detail: '已暂停，正在让出键鼠，空闲后继续。', yieldId: s.yieldId, yields: s.yields }
     const reply = phase === 'ready' ? s.failure ?? s.reply ?? s.outcome : undefined
-    notify(s.agent, s.view, reply, !s.failure && !!reply && silent(reply))
+    // A bare receipt never covers a last step that failed or was not confirmed.
+    const done = !s.failure && !!reply && silent(reply), held = done && !!s.tally?.unconfirmed
+    if (done) expLog('receipt', { inputs: s.tally?.inputs ?? 0, errors: s.tally?.errors ?? 0, held })
+    notify(s.agent, s.view, held ? unconfirmed : reply, held ? 'error' : done ? 'done' : undefined)
   }
 
   function forget(s: Control) {
@@ -223,6 +253,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     if (!s || s.agent !== agent || s.view.phase !== 'active' || !s.step || s.failure || s.cleanup) return
     s.yieldId = randomUUID()
+    s.yields = (s.yields ?? 0) + 1
     s.revision++
     expLog('input-yield')
     void halt(s)
@@ -329,7 +360,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       return Promise.resolve({ kind: 'reject' as const })
     }
     if (fresh) {
-      s.progress = { seen: new Set(), repeats: 0, reads: 0, since: 0, recent: [] }
+      s.progress = { seen: new Set(), views: new Set(), repeats: 0, reads: 0, since: 0, stale: 0, recent: [] }
+      delete s.tally
       s.focus.clear()
       delete s.failure
       delete s.deadline
@@ -341,6 +373,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const blocks = fresh.id === s.continuation ? [] : fresh.id === s.redirectId ? fresh.content.slice(1) : fresh.content
       delete s.continuation
       s.userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text : undefined
+      if (!s.needsRead) {
+        s.goal = fresh.id === s.redirectId ? [s.goal, s.userText].filter(Boolean).join('\n改口：') || undefined : s.userText
+        delete s.yields
+      }
       if (s.userText && messages.filter(m => m.source.kind === 'user').length === 1) {
         const apps = names()
         s.step.local = instant(s.userText, name => apps.get(name))
@@ -377,7 +413,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       progress.since = progress.reads = progress.repeats = progress.recent.length = 0
       delete progress.anchor
       delete progress.pointing
-      const goal = s.userText && s.userText.length <= 640 ? '本次指令（仅供核对，已完成的不要重做）' + s.userText + '\n' : ''
+      const goal = s.goal && s.goal.length <= 640 ? '本次指令（仅供核对，已完成的不要重做）' + s.goal + '\n' : ''
       const reason = pointing >= 7 ? '已在同一窗口连续点击或拖动多次。若是可选调整，立即跳过，转到下一项。若属于必做步骤但无效，换用原生批量操作或其他控件。' : stalled ? '近期反复停在相似界面。若用户要求的结果没有实质进展，立即放下当前局部调整，先完成其余必需项；仅当它挡住后续步骤才换路径。不要重放已发出的操作。' : '任务已进行多轮，先核对还缺哪项必需结果。'
       // Loop requests are frozen. Admit the reminder once, as a non-user
       // notice scoped to the ongoing task in the panel's in-memory log.
@@ -544,23 +580,53 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/execute', async (exec, next) => {
     const s = current
     const args = exec.arguments as { timeoutMs?: unknown, run_in_background?: unknown } | undefined
-    if (!s || exec.agent !== s.agent || exec.name !== 'bash' || exec.parent ||
-        args?.timeoutMs !== undefined || args?.run_in_background === true) return next()
+    if (!s || exec.agent !== s.agent || exec.parent) return next()
+    const fused = exec.name === 'bash' && args?.timeoutMs === undefined && args?.run_in_background !== true
+    const folder = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? folderOf(args) : undefined
+    const watch = folder !== undefined && !folders.has(folder)
+    if (!fused && !watch) return next()
     // Same contract as dsh-tool-call-timeout-policy: swap the signal for the
     // call, restore it, and report only this fuse's own expiry.
     const fuse = new AbortController()
-    const timer = setTimeout(() => fuse.abort(), bashLimit)
+    const timer = fused ? setTimeout(() => fuse.abort(), bashLimit) : undefined
+    const prompt = watch ? setTimeout(() => show(s, 'active', asking), 4000) : undefined
     const upstream = exec.signal
-    exec.signal = AbortSignal.any([upstream, fuse.signal])
+    if (fused) exec.signal = AbortSignal.any([upstream, fuse.signal])
     try {
       const result = await next()
-      if (!fuse.signal.aborted || upstream.aborted) return result
+      const expired = fuse.signal.aborted && !upstream.aborted
+      if (watch && (expired || /EPERM|EACCES|Operation not permitted/.test(JSON.stringify(result.content) + (result.isError ? result.error.message : '')))) {
+        folders.set(folder, false)
+        return { content: [{ type: 'text', text: folderDenied }], isError: true, error: { message: folderDenied } }
+      }
+      if (watch && !result.isError) folders.set(folder, true)
+      if (!expired) return result
       return { content: [{ type: 'text', text: bashTimeout }], isError: true,
         error: { message: bashTimeout, info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' } } }
     } finally {
       clearTimeout(timer)
+      clearTimeout(prompt)
       exec.signal = upstream
     }
+  })
+
+  // dfPasteFile: after the guard (block list, keyboard focus) the helper
+  // writes the clipboard, the same call becomes ⌘V for the same target, and
+  // the original clipboard returns 600 ms later unless someone wrote since.
+  ctx.on('tools/execute', async (exec, next) => {
+    const op = exec.arguments as CuaOperation | undefined
+    const m = exec.name === 'cua' && exec.parent && current?.agent === exec.agent && op?.method === 'paste' ? op.params.text.match(clipPrefix) : null
+    if (!m || op?.method !== 'paste') return next()
+    const refused = clipRefusal(m[2])
+    if (refused) throw new Error(refused)
+    const written = await clip.write(m[1], m[2])
+    if (written === undefined) clip.restore()
+    if (written !== '') throw new Error(written ?? '系统可能正在询问文件夹访问权限，请在弹窗里选择；本次未粘贴，不要重试。')
+    try {
+      const { appHandle, windowId } = op.params
+      ;(exec as { arguments: unknown }).arguments = { method: 'pressKey', params: { appHandle, ...windowId ? { windowId } : {}, key: 'v', modifiers: ['command'] } }
+      return await next()
+    } finally { void wait(600).then(clip.restore) }
   })
 
   // After every program that dispatched input, and after a failed program
@@ -577,8 +643,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         s.helpers = true
       } catch { /* The model's own program still runs; dfFind stays undefined. */ }
     }
-    const run: Run = { n: 0, input: 0, shot: 0 }
+    const run: Run = { n: 0, input: 0, shot: 0, sent: 0 }
     runs.set(exec.token, run)
+    const code = (exec.arguments as { code?: unknown } | undefined)?.code
+    if (expOn && typeof code === 'string') for (const name of new Set(code.match(/\bdf(?:Find|Menu|Dialog|PasteFile)\b/g))) expLog('helper', { name })
     let result
     try { result = await next() }
     catch (error) { runs.delete(exec.token); throw error }
@@ -608,7 +676,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed),
           description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
         const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
-        if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text
+        if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text +
+          (/\bAXSheet\b|(?:save|open)-panel/.test(text) && /\bAXTextField\b/.test(text) ? '\n这是存储或打开面板时，用 await dfDialog(dfApp, "/绝对路径/文件名") 一步到位，不逐层点目录。' : '')
         expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed, refreshFailed: false })
       } catch { expLog('refresh', { ms: Date.now() - t0, failed, refreshFailed: true }) /* The program's own result stands. */ }
     }
@@ -690,6 +759,11 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         progress.recent.push(view)
         if (progress.recent.length > 6) progress.recent.shift()
       } else progress.recent.length = 0
+      // Measure only: a first-seen screen, this round's inputs, rounds since the last new screen.
+      const first = !!view && !progress.views.has(view)
+      if (view) progress.views.add(view)
+      progress.stale = first ? 0 : progress.stale + 1
+      expLog('round', { tool: program, first, inputs: run.sent, stale: progress.stale })
     }
     const extra = [run.extra, table].filter((t): t is string => !!t).map(text => ({ type: 'text' as const, text }))
     return extra.length ? { ...decision, content: [...content, ...extra] } : decision
@@ -720,6 +794,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       }
       if (exec.name === 'bash' && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
       if (exec.name === 'bash' && args?.run_in_background === true) return background
+      const folder = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? folderOf(args) : undefined
+      if (folder && folders.get(folder) === false) return folderDenied
       if (mutating.has(exec.name)) step.attempted = true
       show(s, 'active', '正在用文件、命令行或网页工具处理。')
       return
@@ -763,6 +839,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/result', (exec, result) => {
     const s = current
     if (!s || exec.agent !== s.agent || !s.step || s.step.tools !== exec.toolStep) return
+    const tally = s.tally ??= { inputs: 0, errors: 0 }
+    if (!exec.parent) {
+      if (result.isError) tally.errors++
+      if (result.isError && exec.name === program) tally.unconfirmed = true
+      if (exec.name !== program) expLog('round', { tool: exec.name, error: !!result.isError })
+    }
     if (exec.name === program) {
       s.step.parents.delete(exec.token)
       const local = s.step.local
@@ -794,11 +876,15 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (code === 'SESSION_LOCKED' || (op.method === 'getCapabilities' && !result.isError && result.value &&
         typeof result.value === 'object' && 'sessionLocked' in result.value && result.value.sessionLocked === true))
       s.failure = '屏幕已锁定，已停止。请解锁后重新指定操作。'
+    if (result.isError && isInput(op)) tally.unconfirmed = true
     if (result.isError || s.failure) {
       show(s, 'active', s.failure ?? '本次操作未确认，请先核对窗口。')
       return
     }
-    if (op.method === 'getState' || op.method === 'screenshot') delete s.needsRead
+    if (op.method === 'getState' || op.method === 'screenshot') {
+      delete s.needsRead
+      if (tally.unconfirmed === 'read') delete tally.unconfirmed
+    }
     blocklist.record(op, result.value)
     const run = runs.get(exec.parent.token)
     const value = result.value
@@ -843,8 +929,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       show(s, 'active', '已读取目标，正在核对。')
     } else if (isInput(op)) {
       if (value && typeof value === 'object' && 'dispatched' in value && value.dispatched === false) {
+        tally.unconfirmed = true
         show(s, 'active', '动作未派发，请先检查当前窗口。')
       } else {
+        tally.inputs++
+        if (tally.unconfirmed) tally.unconfirmed = 'read'
+        delete s.yields
         if (s.progress && 'appHandle' in op.params && value && typeof value === 'object' &&
             'dispatched' in value && value.dispatched === true) {
           // Include earlier inputs in the batch, even if every batch ends with the same key.
@@ -865,7 +955,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
             digest: digest(same ? previous.digest : undefined, op.method, { ...op.params, snapshotId: undefined }),
           }
         }
-        if (run) { run.input = run.n; delete run.read }
+        if (run) { run.input = run.n; run.sent++; delete run.read }
         if (run && 'appHandle' in op.params) {
           run.last = { appHandle: op.params.appHandle, windowId: 'windowId' in op.params ? op.params.windowId : undefined }
         }
@@ -907,6 +997,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     if (!s || s.agent !== agent) return
     if (status === 'idle' && s.view.phase === 'active') {
+      delete s.goal
+      delete s.yields
       show(s, 'ready', s.failure ?? s.reply ?? s.outcome ?? '本轮已结束，请核对目标窗口。')
     } else if (status === 'running') {
       if (s.view.phase === 'ready') show(s, 'active', '正在准备本轮操作。')

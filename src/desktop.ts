@@ -107,8 +107,98 @@ var dfDiscover = async (head, aliases, front, order, words) => {
   if (shot) try { inspect(await win.getScreenshot()) } catch { /* The tree alone still serves the first step. */ }
   inspect("现场已就绪：dfApp、dfWin 是可直接调用的应用和窗口对象（不是字符串），上面的编号来自刚读的控件树" + (shot ? "、坐标来自上面这张刚截的图" : "") +
     "，现在就能用，例如 await dfWin.click(\"编号\")" + (shot ? " 或 await dfWin.click([x, y])" : "；这个窗口控件树齐全，按编号操作，遇到树里没有的自绘区域再截图") +
-    "。除 dfFind(dfWin, [关键词]) 外没有别的 df 助手函数。下一步直接操作，不要再截图、读树或检查变量。")
+    "。可用助手：dfFind(dfWin, [关键词]) 定位控件；dfMenu(dfApp, \"文件 > 另存为\") 后台触发菜单命令；dfDialog(dfApp, \"/绝对路径/文件名\") 一步填好系统存储或打开面板；" +
+    "dfPasteFile(dfApp, \"/绝对路径\") 把临时目录里的图片或文件贴到已点好的插入位置。下一步直接操作，不要再截图、读树或检查变量。")
   return { app, win }
+}
+// Menu-bar direct invoke with fail-closed matching, after Cua Driver invoke_menu and Peekaboo MenuService (MIT).
+// The Apple menu, recent-item lists, path-like titles and submenus over 30 items never reach the model.
+var dfMenuRows = tree => {
+  const rows = [], path = []; let base = -1, top = 0
+  for (const line of tree.split("\n")) {
+    const m = line.match(/^(\s*)- (?:\[(\d+)\] )?(AX\w+)(.*)$/); if (!m) continue
+    const d = m[1].length >> 1
+    if (m[3] === "AXMenuBar") { base = d; continue }
+    if (base < 0 || m[3] === "AXMenu") continue
+    if (d <= base) break
+    const level = (d - base - 1) >> 1, title = m[4].match(/ "((?:[^"\\]|\\.)*)"/)?.[1]
+    if (!level) top++
+    path.length = level; path[level] = title ?? ""
+    if (top > 1 && title) rows.push({ id: m[2], path: [...path], key: path.join("\n"), off: /^[^"]* disabled\b/.test(m[4]) || !m[2] })
+  }
+  const kids = new Map(rows.map(r => [r.key, 0]))
+  for (const r of rows) { const p = r.path.slice(0, -1).join("\n"); if (kids.has(p)) kids.set(p, kids.get(p) + 1) }
+  return rows.map(r => ({ ...r, kids: kids.get(r.key), hide: r.path.some((t, i) => /最近|recent|\/\S+\//i.test(t) || kids.get(r.path.slice(0, i).join("\n")) > 30) }))
+}
+var dfMenu = async (app, want, retried) => {
+  const norm = s => String(s).trim().replace(/(?:…|\.{3})$/, "").replace(/\s*\(&?\w\)$/, "").replace(/&/g, "").toLowerCase()
+  const tree = await app.getAccessibilityTree({ includeMenus: true, maxDepth: 8, maxElements: 6000 })
+  const rows = dfMenuRows(tree), parts = String(want).split(">").map(norm).filter(Boolean)
+  const show = r => r.path.join(" > ") + (r.off ? "（灰色）" : r.kids ? "（有子菜单）" : "")
+  const hits = rows.filter(parts.length > 1 ? r => r.path.length === parts.length && r.path.every((t, i) => norm(t) === parts[i])
+    : r => !r.hide && norm(r.path.at(-1)) === parts[0])
+  if (hits.length !== 1) {
+    // Wording differs ("另存为" vs "保存为…"): list the deepest matched parent's items, then substring matches, then the top menus.
+    const under = k => rows.filter(r => !r.hide && r.path.length === k + 1 && r.path.slice(0, k).every((t, i) => norm(t) === parts[i]))
+    let near = hits
+    for (let k = parts.length - 1; !near.length && k > 0; k--) near = under(k)
+    if (!near.length) near = rows.filter(r => !r.hide && parts.some(p => norm(r.path.at(-1)).includes(p)))
+    if (!near.length) near = under(0)
+    return inspect((hits.length ? "有 " + hits.length + " 个同名菜单项，请改用完整路径" : "没有找到菜单项「" + want + "」" +
+      (/truncated \(maxElements/.test(tree) ? "（菜单没读全）" : "")) + "，未触发。候选：\n" + near.slice(0, 20).map(show).join("\n"))
+  }
+  const hit = hits[0], label = hit.path.join(" > ")
+  // A native app in the background reports stale grey items: bring it forward once and read again.
+  if (hit.off && !retried) { await app.activate(); return dfMenu(app, want, true) }
+  if (hit.off) return inspect("「" + label + "」当前是灰色，未触发。常见原因：没有选中对象、没有打开文稿、有对话框挡着。")
+  if (hit.kids) return inspect("「" + label + "」是子菜单，未触发。下一级：\n" + (rows.filter(r => !r.hide && r.path.length === hit.path.length + 1 &&
+    r.key.startsWith(hit.key + "\n")).map(show).join("\n") || "（不列出，请给出完整路径）"))
+  let done = (await app.invoke(hit.id)).dispatched
+  if (!done) for (const a of (await app.listActions(hit.id)).filter(a => /^(?:AX)?(?:Press|Pick)$/.test(a))) if (!done) done = (await app.performAction(hit.id, a)).dispatched
+  if (!done) throw Error("菜单项「" + label + "」没有派发成功，请读取窗口核对。")
+  return inspect("已后台触发菜单「" + label + "」。窗口编号已更新，以下面的最新窗口变化为准。"), true
+}
+// Standard save and open panels by full path through Go to Folder, after Peekaboo DialogService file-dialog navigation (MIT).
+// Paths under the protected user folders are never stat'ed here (that would raise the system folder prompt).
+var dfDialog = async (app, path, menuPath) => {
+  const fs = await import("node:fs/promises"), home = (await import("node:os")).homedir(), pause = ms => new Promise(r => setTimeout(r, ms))
+  if (!/^\/(?!.*\/\.\.?(?:\/|$))/.test(path)) return inspect("dfDialog 需要绝对路径，未操作。")
+  const guarded = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].some(d => path.startsWith(home + "/" + d + "/"))
+  const existed = !guarded && !!(await fs.stat(path).catch(() => undefined))
+  if (!guarded && !existed && !(await fs.stat(path.replace(/\/[^/]*$/, "") || "/").catch(() => undefined))?.isDirectory())
+    return inspect("目录不存在：" + path.replace(/\/[^/]*$/, "") + "，未发任何按键。")
+  const read = () => app.getAccessibilityTree({ details: true, maxDepth: 6 }), panel = t => /\bid="(?:save|open)-panel"/.test(t)
+  const fields = t => t.split("\n").filter(l => /^\s*- \[\d+\] AX(?:TextField|ComboBox)\b[^\n]*valueWritable=true/.test(l))
+  let tree = await read()
+  if (!panel(tree) && menuPath) {
+    if (await dfMenu(app, menuPath) !== true) return
+    for (let i = 0; i < 12 && !panel(tree = await read()); i++) await pause(250)
+  }
+  if (!panel(tree)) return inspect("没有打开的系统存储或打开面板（应用自绘的对话框请在对话框里直接操作），未发任何按键。")
+  const before = fields(tree).length
+  if (!(await app.pressKey("g", ["command", "shift"])).dispatched) throw Error("前往文件夹快捷键没有派发成功，请读取窗口核对。")
+  let go
+  for (let i = 0; i < 6 && !go; i++) { await pause(250); const f = fields(tree = await read()); go = f.length > before && f.find(l => /\bfocused\b/.test(l)) }
+  if (!go) throw Error("没有出现前往文件夹输入框，请读取窗口核对。")
+  const id = go.match(/\[(\d+)\]/)[1]
+  if (!(await app.setValue(id, path)).dispatched) { await app.pressKey("a", ["command"]); await app.typeText(path) }
+  await app.pressKey("return")
+  let closed = false
+  for (let i = 0; i < 6 && !closed; i++) { await pause(250); closed = fields(tree = await read()).length <= before }
+  if (!closed) { await app.pressKey("escape"); return inspect("无法切换到该路径，请确认目录存在：" + path + "。已关闭前往框，面板保持原样。") }
+  await app.pressKey("return")
+  for (let i = 0; i < 20 && panel(tree); i++) { await pause(250); tree = await read() }
+  if (panel(tree)) throw Error("文件面板还开着，未确认保存或打开，请读取窗口核对。")
+  if (/\bAXSheet\b|subrole=AXDialog/.test(tree)) return inspect("面板已关闭，但出现了新的对话框，未处理：\n" + dfBrief(tree, [], 1500))
+  const size = !guarded && !existed && (await fs.stat(path).catch(() => undefined))?.size
+  return inspect(existed ? "已选定并打开 " + path : size ? "已保存到 " + path + "（" + size + " 字节）" : "已在面板里确认 " + path + "，面板已关闭。"), true
+}
+// Clipboard delivery of a file reference (default) or a PNG bitmap, temporary-write and owned-only
+// restore semantics after Peekaboo ClipboardTemporaryWrite (MIT). The host writes, pastes with ⌘V and restores.
+var dfPasteFile = async (app, path, as = "file") => {
+  if (!(await app.paste("deepfall-clip:" + (as === "image" ? "image" : "file") + ":" + path)).dispatched)
+    throw Error("图片或文件没有粘贴成功，请读取窗口核对。")
+  return inspect("已把 " + path + " 粘贴到当前插入位置，请读取窗口核对落点。"), true
 }
 `
 

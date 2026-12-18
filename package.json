@@ -25,6 +25,8 @@
     "bin/deepfall",
     "third-party/LICENSE.Freefall",
     "third-party/LICENSE.DSH",
+    "third-party/LICENSE.Peekaboo",
+    "third-party/LICENSE.Cua",
     "native"
   ],
   "dsh": {
