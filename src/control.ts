@@ -33,7 +33,6 @@ type Step = {
   parents: Map<ToolExecutionToken, string>
   local?: Instant
   localId?: string
-  attempted?: boolean
   started?: number
   generating?: boolean
   retried?: boolean
@@ -104,7 +103,9 @@ const background = '本会话的命令只在前台运行，请去掉 run_in_back
 // Scripting another app raises the system automation prompt nobody can answer.
 const scripting = /\bosascript\b|tell\s+application/iu
 const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
-const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
+// Launching from the shell (open -a/-b, open X.app, a bundle's binary) skips the app-access gate.
+const launching = /\bopen\s+(?:-\S+\s+)*-[a-z]*[ab]\b|\bopen\b[^;&|\n]*\.app(?:["'\s/]|$)|(?:^|[;&|(\n])\s*(?:exec\s+|nohup\s+)?["']?\/[^;&|\n]*?\.app\/Contents\/MacOS\//u
+const launchRefusal = '启动应用请走官方电脑操作接口，不要用命令行启动。'
 // Reading these folders makes macOS ask whether node may access them. Never
 // probe them; time a real call, tell the user, and remember a refusal.
 const home = homedir()
@@ -793,10 +794,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         return s.failure
       }
       if (exec.name === 'bash' && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
+      if (exec.name === 'bash' && typeof args?.command === 'string' && launching.test(args.command)) return launchRefusal
       if (exec.name === 'bash' && args?.run_in_background === true) return background
       const folder = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? folderOf(args) : undefined
       if (folder && folders.get(folder) === false) return folderDenied
-      if (mutating.has(exec.name)) step.attempted = true
       show(s, 'active', '正在用文件、命令行或网页工具处理。')
       return
     }
@@ -822,18 +823,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     // Mac keys are sent to the focused window of the app. Keep DSH's
     // native control and snapshot checks, and reject a known focus conflict
-    // even across program calls. A local plan requires positive proof.
+    // even across program calls.
     if (keyboard.has(op.method) && 'appHandle' in op.params) {
       const target = s.focus.get(op.params.appHandle)
       if (target?.windowId && target.focusedWindowId && target.windowId !== target.focusedWindowId)
         return '键盘焦点在另一个窗口，请重新核对目标。'
-      if (step.local && !step.local.summary && (!target?.windowId || !target.focusedWindowId))
-        return '无法确认目标窗口的键盘焦点，已停止写入。'
     }
-    if (isInput(op)) {
-      step.attempted = true
-      show(s, 'active', '正在操作目标，请留意窗口变化。')
-    }
+    if (isInput(op)) show(s, 'active', '正在操作目标，请留意窗口变化。')
   })
 
   ctx.on('tools/result', (exec, result) => {
@@ -848,20 +844,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (exec.name === program) {
       s.step.parents.delete(exec.token)
       const local = s.step.local
-      // A read-only observation still belongs to Flash. Once the local
-      // program dispatched input, never let a failed check replay it.
-      if (local && !local.summary && s.step.localId === exec.callId && s.step.attempted) {
-        const receipt = !result.isError && result.content.flatMap(c => c.type === 'text' ? [c.text] : [])
-          .join('\n').match(/已核对：([^\n'"]{1,120}。)/u)
-        if (receipt) s.outcome = receipt[1]
-        else s.failure ??= result.isError && result.error.message.includes('滑块读数未变化，未确认端点。')
-          ? '滑块读数未变化，未确认端点。' : '已尝试操作，结果未确认，已停止。请检查目标窗口。'
-        return
-      }
-      if (local?.summary && s.step.localId === exec.callId && !result.isError) {
-        const text = result.content.find(c => c.type === 'text')?.text
-        s.outcome = text?.match(/计算器显示[^\n'"]{1,80}/u)?.[0] ?? local.summary
-      }
+      if (local?.summary && s.step.localId === exec.callId && !result.isError) s.outcome = local.summary
       return
     }
     if (exec.name !== 'cua' || !exec.parent || !s.step.parents.has(exec.parent.token)) return

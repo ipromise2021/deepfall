@@ -1065,8 +1065,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 let item = NSPasteboardItem()
                 if let png { item.setData(png, forType: .png) }
                 board.clearContents()
-                // A folder this app may not read (Downloads, Desktop, Documents) fails the write: put the old clipboard back.
-                guard board.writeObjects([png == nil ? url as NSURL as NSPasteboardWriting : item]) else {
+                // A folder this app may not read (Downloads, Desktop, Documents) fails the write, or reports
+                // success yet leaves the board empty: either way put the old clipboard back.
+                guard board.writeObjects([png == nil ? url as NSURL as NSPasteboardWriting : item]),
+                      !(board.pasteboardItems ?? []).isEmpty else {
                     self.clipSaved = saved
                     self.clipOwned = board.changeCount
                     self.clipRestore()

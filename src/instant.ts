@@ -1,4 +1,4 @@
-import { calculate, observe, openApp, program } from './desktop.ts'
+import { observe, openApp, program } from './desktop.ts'
 
 // Like Freefall instant, match the entire request or leave it to the planner.
 // Quoted text and the lines below a header are data, never command syntax.
@@ -10,14 +10,6 @@ export type Instant = {
 }
 
 function desktop(command: string, quoted: string[], localizedId: (name: string) => string | undefined): Instant | undefined {
-  const math = command.match(/^(?:仅用(?:内置\s*cua\s*)?电脑操作[，,]?\s*)?(?:打开|用|在|使用)?\s*(?:Mac\s*(?:自带的)?)?\s*(?:计算器|Calculator)(?:[（(]Calculator(?:[，,]\s*com\.apple\.calculator)?[）)])?(?:中|里)?[，,]?\s*(?:在标准模式下?)?\s*(?:计算|算一下|算出|算)?\s*(\d{1,6})\s*(加上?|减去?|乘以?|除以?|[+＋\-−x×*÷/])\s*(\d{1,6})(?:[，,]\s*(?:读回(?:显示)?结果|告诉我结果|不碰其他窗口|不查?看历史|不碰其他窗口、不查?看历史))*$/iu)
-  if (math && !quoted.length) {
-    const op = math[2].replace(/[加＋]上?/u,'+').replace(/[减−]去?/u,'-').replace(/[乘×x]以?/iu,'*').replace(/(?:除以|÷)/u,'/')
-    // “甲除乙” can mean 乙 ÷ 甲. Only “除以” is unambiguous.
-    if (op === '除' || (op === '/' && !Number(math[3]))) return
-    const expression = math[1] + op + math[3]
-    return { name: program, args: { code: calculate(expression), description: '操作计算器并核对读数' }, summary: '已操作计算器，请查看显示结果。' }
-  }
   const open = command.match(/^(?:打开|切换到)\s*(.+)$/u)
   const target = open?.[1]
   const app = target === '\0' ? quoted.shift() : target
@@ -44,10 +36,5 @@ export function instant(text: string, localizedId: (name: string) => string | un
   if (!/切换|切到|点按|点击|选中|选择|输入|写入|显示|调到|调至|拖到|改成|改为|设置为|打开|查找|搜索/u.test(action)) return
   const id = localizedId(app)
   if (/deepfall/iu.test(id ?? '')) return
-  const request = command.slice(target[0].length - action.length)
-  const slider = request.match(/^([\p{L}\d ]{1,32}?)\s*滑块(?:调到|调至|拖到)最([左右])(?:边|端)?(?:[，,]其他不变)?$/u)
-  const cell = request.match(/^(?:当前)?空白(?:表格|工作表)(?:的)?\s*([A-Z]{1,3}[1-9]\d{0,6})\s*(?:输入|写入)公式\s*=(\d{1,6})([+*/-])(\d{1,6})[，,]回车(?:确认)?[，,]不保存$/iu)
-  const plan = slider ? { label: slider[1].trim(), right: slider[2] === '右' } :
-    cell && (cell[3] !== '/' || Number(cell[4])) ? { cell: cell[1].toUpperCase(), expression: cell[2] + cell[3] + cell[4] } : undefined
-  return { name: program, observeOnly: !plan, args: { code: observe(app, id, plan), description: plan ? '操作并核对指定控件' : '读取指定应用的窗口和控件' } }
+  return { name: program, observeOnly: true, args: { code: observe(app, id), description: '读取指定应用的窗口和控件' } }
 }
