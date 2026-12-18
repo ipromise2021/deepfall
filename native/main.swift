@@ -341,7 +341,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         caption.isEditable = false
         caption.isSelectable = false
         log.isEditable = false
-        log.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        log.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
         drawerWin.level = panel.level
         drawerWin.collectionBehavior = panel.collectionBehavior
         drawerWin.backgroundColor = .clear
@@ -390,6 +390,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         setup.tryPrompt = { [weak self] text in self?.tryPrompt(text) }
         onboarding.finished = { [weak self] in self?.say("按 " + (self?.shortcut ?? "") + " 唤醒语音，随时开始") }
+        // An upgrade over a version without the onboarding: started by the installed
+        // login item with no onboarding ever begun, so the user is already set up.
+        if !OnboardingFlow.done, FileManager.default.fileExists(atPath: Settings.plist),
+           UserDefaults.standard.object(forKey: "onboarding.card") == nil { OnboardingFlow.done = true }
         if !OnboardingFlow.done { onboarding.show() }
         // Back from an account change that restarted the host: the same pane again.
         if let pane = UserDefaults.standard.object(forKey: "settings.reopen") as? Int {
@@ -1130,7 +1134,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if tracing, let layout = log.layoutManager, let container = log.textContainer {
             log.setFrameSize(NSSize(width: width - 12, height: log.frame.height))
             layout.ensureLayout(for: container)
-            drawerHeight = max(48, min(200, ceil(layout.usedRect(for: container).height) + 10))
+            // Two or three of the latest lines, kept scrolled to the end: a strip, not a pane.
+            drawerHeight = max(30, min(64, ceil(layout.usedRect(for: container).height) + 10))
         }
         let height = 34 + extra
         let safeTop = min(screen.frame.maxY - screen.safeAreaInsets.top, screen.visibleFrame.maxY)
@@ -1207,7 +1212,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if tracing {
             drawer.frame = NSRect(x: 6, y: 6, width: width - 12, height: drawerHeight)
             log.minSize = drawer.contentSize
-            if toggled { log.scrollToEndOfDocument(nil) }
+            if toggled || running { log.scrollToEndOfDocument(nil) }
         }
     }
     func showDrawer(_ frame: NSRect?) {

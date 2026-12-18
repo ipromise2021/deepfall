@@ -132,7 +132,8 @@ export DEEPFALL_KEYCHAIN_SERVICE
 # 5. Deepfall.app for Finder and Spotlight, then the login item, which starts the host.
 mkdir -p "$apps"
 rm -rf "$apps/Deepfall.app"
-ditto "$pkg/lib/Deepfall.app" "$apps/Deepfall.app"
+ditto "$pkg/lib/panel-bundle" "$apps/Deepfall.app"
+codesign --verify --deep --strict "$apps/Deepfall.app" 2>/dev/null || fail "Deepfall.app 签名校验不通过：$apps/Deepfall.app"
 "$pkg/bin/deepfall" stop >/dev/null
 i=0; while "$pkg/bin/deepfall" status | grep -q '^宿主：运行中' && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
 "$pkg/bin/deepfall" install

@@ -6,6 +6,9 @@ import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
+import * as z from 'zod/mini'
+import type { ZodType } from 'zod'
 
 const model = 'deepseek-flash'
 const native = new Map([
@@ -55,7 +58,31 @@ export async function flashProvider(ctx: Context) {
   return undefined
 }
 
-export async function prepareFlash(ctx: Context, agent: Agent, signal: AbortSignal) {
+export const thinkingLevels = ['off', 'low', 'medium', 'high'] as const
+export type Thinking = typeof thinkingLevels[number]
+export const isThinking = (v: unknown): v is Thinking => thinkingLevels.includes(v as Thinking)
+
+// The settings' thinking level, kept like the block list in one DSH storage
+// domain of this profile. Low by default.
+export function installThinking(ctx: Context) {
+  let value: Thinking = 'low'
+  let domain: { global: { get(): { thinking: Thinking }, set(v: { thinking: Thinking }): Promise<void> }, close(): Promise<void> } | undefined
+  const loaded = (async () => {
+    const storage = ctx.get('storageDomain')
+    if (!storage) return
+    const opened = await storage.open(defineDomain({ name: 'deepfall_settings', version: 1, tables: {}, global: {
+      schema: z.object({ thinking: z.enum(thinkingLevels) }) as unknown as ZodType<{ thinking: Thinking }>, initial: { thinking: 'low' } } }))
+    domain = opened as unknown as typeof domain
+    value = domain!.global.get().thinking
+  })().catch(e => ctx.logger.warn('Deepfall 思考等级读取失败：%s', e))
+  ctx.effect(() => () => { void loaded.then(() => domain?.close()) }, 'deepfall: close settings')
+  return {
+    get: async () => { await loaded; return value },
+    set: async (next: Thinking) => { await loaded; value = next; await domain?.global.set({ thinking: next }) },
+  }
+}
+
+export async function prepareFlash(ctx: Context, agent: Agent, signal: AbortSignal, thinking: Thinking = 'low') {
   const current = agent.model.current()?.provider
   const provider = !current || current === 'deepseek-official' ? await flashProvider(ctx) : current
   if (!provider) throw Error('请用安装器的 --setup-key 设置 DeepSeek API Key，或先在 DSH 登录官方账号。')
@@ -65,8 +92,10 @@ export async function prepareFlash(ctx: Context, agent: Agent, signal: AbortSign
   if (!listed.some(m => m.id === model)) throw Error('未找到 Flash，请检查 DeepSeek 账号、API Key 和网络。')
   const info = await ctx.llm.resolveModelInfo(provider, model, signal)
   if (!info.inputModalities?.includes('image')) throw Error('当前 Flash 配置未提供图像输入。')
+  // DSH lists the model's own efforts from least to most (DeepSeek: off, low,
+  // high, max); the four levels take them in order, the highest when fewer.
   const efforts = info.reasoning?.efforts ?? []
-  const effort = efforts.find(e => e.id === 'off') ?? efforts.find(e => e.id === 'low')
+  const effort = efforts[Math.min(thinkingLevels.indexOf(thinking), efforts.length - 1)]
   if (effort) target.reasoningEffort = effort.id
   await ctx.llm.resolveCallConfig(target, signal)
   signal.throwIfAborted()

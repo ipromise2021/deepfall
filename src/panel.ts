@@ -1,18 +1,33 @@
-import { execFile, execFileSync, spawn } from 'node:child_process'
+import { type ChildProcess, execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, createReadStream, mkdtempSync, openSync, rmSync } from 'node:fs'
 import { Socket } from 'node:net'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
+import type { Readable, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Known } from './blocklist.ts'
 import { expLog } from './exp-log.ts'
 
-const bundle = fileURLToPath(new URL('./Deepfall.app', import.meta.url))
-export const executable = join(bundle, 'Contents/MacOS/Deepfall')
+// The plugin's own panel has no .app suffix, so Spotlight and Launchpad never
+// list it beside the installed Deepfall.app.
+const own = fileURLToPath(new URL('./panel-bundle', import.meta.url))
+export const executable = join(own, 'Contents/MacOS/Deepfall')
+const build = (app: string) => {
+  try { return execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleVersion', 'raw', '-o', '-', join(app, 'Contents/Info.plist')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() }
+  catch { return undefined }
+}
+// DEEPFALL_PANEL_APP first; then the installed Deepfall.app of this very build,
+// so users run the one app that holds the microphone grant and an isolated
+// newer plugin never starts an older installed app; else the plugin's own copy.
+function panelApp() {
+  if (process.env.DEEPFALL_PANEL_APP) return process.env.DEEPFALL_PANEL_APP
+  const mine = build(own)
+  return ['/Applications/Deepfall.app', join(homedir(), 'Applications/Deepfall.app')].find(app => mine && build(app) === mine) ?? own
+}
 type Message = { action: string, id?: string, text?: string }
 export type Front = { name: string, id: string, pid: number }
 // The user's foreground app and front-to-back windows, excluding Deepfall and
@@ -28,18 +43,28 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   const scans = new Map<string, (text?: string) => void>()
   function start() {
     if (process.platform !== 'darwin') throw Error('顶部悬浮窗仅适用于 Mac。')
-    // Launch Services starts Deepfall.app as its own responsible process, so the
-    // microphone grant is Deepfall's, never node's or a terminal's. Two named
-    // pipes in a private 0700 folder carry the JSON lines.
-    const dir = mkdtempSync(join(tmpdir(), 'deepfall-panel-')), pipes = [join(dir, 'in'), join(dir, 'out')]
-    execFileSync('/usr/bin/mkfifo', ['-m', '600', ...pipes])
-    const stdin = new Socket({ fd: openSync(pipes[0], constants.O_RDWR), readable: false, writable: true })
-    // On macOS a large panel write can fill the FIFO before a socket read
-    // event fires. Keep a file read pending so the writer can finish the line.
-    const stdout = createReadStream(pipes[1])
-    // Its own session: closing the terminal that started the host never hangs it up.
-    const app = Object.assign(spawn('/usr/bin/open', ['-n', '-W', '-a', bundle, '--stdin', pipes[0], '--stdout', pipes[1]],
-      { stdio: 'ignore', detached: true }), { stdin, stdout })
+    const bundle = panelApp()
+    let dir: string | undefined, pipes: string[] = []
+    let app: ChildProcess & { stdin: Writable, stdout: Readable }
+    if (bundle.endsWith('.app')) {
+      // Launch Services starts Deepfall.app as its own responsible process, so the
+      // microphone grant is Deepfall's, never node's or a terminal's. Two named
+      // pipes in a private 0700 folder carry the JSON lines.
+      dir = mkdtempSync(join(tmpdir(), 'deepfall-panel-')); pipes = [join(dir, 'in'), join(dir, 'out')]
+      execFileSync('/usr/bin/mkfifo', ['-m', '600', ...pipes])
+      const stdin = new Socket({ fd: openSync(pipes[0], constants.O_RDWR), readable: false, writable: true })
+      // On macOS a large panel write can fill the FIFO before a socket read
+      // event fires. Keep a file read pending so the writer can finish the line.
+      const stdout = createReadStream(pipes[1])
+      // Its own session: closing the terminal that started the host never hangs it up.
+      app = Object.assign(spawn('/usr/bin/open', ['-n', '-W', '-a', bundle, '--stdin', pipes[0], '--stdout', pipes[1]],
+        { stdio: 'ignore', detached: true }), { stdin, stdout })
+    } else {
+      // A folder without the suffix is no app to Launch Services: run its executable on a socket pair.
+      const direct = spawn(join(bundle, 'Contents/MacOS/Deepfall'), [], { stdio: ['pipe', 'pipe', 'ignore'], detached: true })
+      app = Object.assign(direct, { stdin: direct.stdin!, stdout: direct.stdout! })
+    }
+    const { stdin, stdout } = app
     child = app
     app.once('error', e => ctx.logger.warn('Deepfall 面板未启动：%s', e.message))
     const lines = createInterface({ input: stdout, crlfDelay: Infinity })
@@ -75,11 +100,11 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       lines.close()
       stdin.destroy()
       // Unblock a pending FIFO open if Launch Services failed before a writer attached.
-      if (stdout.pending) {
+      if (dir && 'pending' in stdout && stdout.pending) {
         try { closeSync(openSync(pipes[1], constants.O_RDWR)) } catch {}
       }
       stdout.destroy()
-      rmSync(dir, { recursive: true, force: true })
+      if (dir) rmSync(dir, { recursive: true, force: true })
       for (const done of scans.values()) done()
       if (app !== child) return
       child = undefined

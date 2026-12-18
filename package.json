@@ -1,6 +1,6 @@
 {
   "name": "dsh-flash-control",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "Deepfall · Mac 顶部悬浮窗，使用 DeepSeek Flash 操作电脑、随时改口和接管",
   "type": "module",
   "private": true,
@@ -49,6 +49,6 @@
   },
   "scripts": {
     "build": "rm -rf lib && npm run panel --silent && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js",
-    "panel": "mkdir -p lib/Deepfall.app/Contents/MacOS lib/Deepfall.app/Contents/Resources && cp native/Whale.svg lib/Deepfall.app/Contents/Resources/ && cp native/Info.plist lib/Deepfall.app/Contents/ && for arch in arm64 x86_64; do swiftc -swift-version 5 -target $arch-apple-macosx15.4 -O native/*.swift -o lib/panel-$arch || exit 1; done && lipo -create lib/panel-arm64 lib/panel-x86_64 -output lib/Deepfall.app/Contents/MacOS/Deepfall && rm lib/panel-arm64 lib/panel-x86_64 && codesign --force ${DEEPFALL_SIGN_IDENTITY:+--options runtime --timestamp --entitlements native/Deepfall.entitlements} --sign \"${DEEPFALL_SIGN_IDENTITY:--}\" lib/Deepfall.app"
+    "panel": "b=lib/panel-bundle/Contents && mkdir -p $b/MacOS $b/Resources && cp native/Whale.svg native/AppIcon.icns $b/Resources/ && cp native/Info.plist $b/ && for arch in arm64 x86_64; do swiftc -swift-version 5 -target $arch-apple-macosx15.4 -O native/*.swift -o lib/panel-$arch || exit 1; done && lipo -create lib/panel-arm64 lib/panel-x86_64 -output $b/MacOS/Deepfall && rm lib/panel-arm64 lib/panel-x86_64 && codesign --force ${DEEPFALL_SIGN_IDENTITY:+--options runtime --timestamp --entitlements native/Deepfall.entitlements} --sign \"${DEEPFALL_SIGN_IDENTITY:--}\" lib/panel-bundle"
   }
 }

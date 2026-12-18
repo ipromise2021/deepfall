@@ -112,7 +112,7 @@ status)
   else echo "托管：未安装开机自启"
   fi
   p=$(pids) && echo "宿主：运行中（进程 $(echo $p)）" || echo "宿主：未运行"
-  pgrep -qf 'Deepfall(\.app)?/Contents/MacOS/Deepfall' && echo "小窗：运行中" || echo "小窗：未运行"
+  pgrep -qf '/Contents/MacOS/Deepfall' && echo "小窗：运行中" || echo "小窗：未运行"
   pgrep -qx dsh-cua-native && echo "电脑操作辅助进程：运行中" || echo "电脑操作辅助进程：未运行"
   ;;
 *) echo "用法：deepfall run | install | start | stop | uninstall [--all] | status" >&2; exit 2 ;;

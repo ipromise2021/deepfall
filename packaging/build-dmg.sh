@@ -26,12 +26,15 @@ else unset DEEPFALL_SIGN_IDENTITY; echo "没有找到 Developer ID Application �
 fi
 [ -z "$profile" ] || [ -n "$id" ] || fail "公证需要 Developer ID 签名。"
 
-# The plugin package carries lib/Deepfall.app with the same signing identity as
-# the app in the dmg, so the microphone grant belongs to one app.
+# The plugin package carries the panel as lib/panel-bundle, with no .app suffix
+# so Spotlight and Launchpad list only the installed Deepfall.app; it is signed
+# with the same identity as the app in the dmg, so the microphone grant belongs to one app.
 npm run build --silent
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
 app="$stage/Deepfall.app"; res="$app/Contents/Resources"
-ditto lib/Deepfall.app "$app"
+codesign --verify --deep --strict lib/panel-bundle || fail "面板签名校验不通过。"
+ditto lib/panel-bundle "$app"
+[ -f "$res/AppIcon.icns" ] || fail "应用图标缺失。"
 npm pack --silent --pack-destination "$res" >/dev/null
 cp packaging/install.sh "$res/"
 (cd "$res" && shasum -a 256 dsh-flash-control-*.tgz >SHA256SUMS)

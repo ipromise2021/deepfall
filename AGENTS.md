@@ -28,7 +28,7 @@ This file is the engineering contract for contributors and coding agents. Read i
 | `src/model.ts` | 模型选择（固定 DeepSeek Flash）与账号来源 |
 | `src/instant.ts` | 整句匹配的本地快捷指令，匹配不上就交给规划器 |
 | `src/exp-log.ts` | 基准测试统计记录，默认关闭 |
-| `native/main.swift`、`native/Info.plist` | 原生小窗。编译成 `arm64` + `x86_64` 双架构，ad-hoc 签名后打包到 `lib/Deepfall.app` |
+| `native/main.swift`、`native/Info.plist` | 原生小窗。编译成 `arm64` + `x86_64` 双架构，签名后打包到 `lib/panel-bundle`（不带 `.app` 后缀，避免聚焦里出现第二个 Deepfall；安装时拷成 `Deepfall.app`） |
 | `cua.patch.yml`、`cordis.patch.yml` | 对 DSH 配置的声明式补丁，随包分发 |
 | `bin/deepfall` | 命令行入口（`run`、`install`、`start`、`stop`、`status`、`uninstall`） |
 | `packaging/install.sh` | 一键安装与升级脚本，按 `SHA256SUMS` 校验发布包 |
@@ -37,7 +37,7 @@ This file is the engineering contract for contributors and coding agents. Read i
 
 ## 3. 构建、签名与发版
 
-**构建会改变签名。** `npm run build` 会先删掉 `lib/`，重新编译并重新 ad-hoc 签名 `lib/Deepfall.app`。二进制哈希一变，系统会要求用户重新允许麦克风。所以：
+**构建会改变签名。** `npm run build` 会先删掉 `lib/`，重新编译并重新签名 `lib/panel-bundle`。二进制哈希一变，系统会要求用户重新允许麦克风。所以：
 
 - 发版验证通过后直接 `npm pack`，不要为了“保险”再重建一次；
 - 只改文档时不需要构建。
@@ -45,8 +45,8 @@ This file is the engineering contract for contributors and coding agents. Read i
 **改了代码必须全部通过：**
 
 1. `npm run build`
-2. `lipo -info lib/Deepfall.app/Contents/MacOS/Deepfall`（必须同时含 `arm64` 和 `x86_64`）
-3. `codesign -v lib/Deepfall.app`
+2. `lipo -info lib/panel-bundle/Contents/MacOS/Deepfall`（必须同时含 `arm64` 和 `x86_64`）
+3. `codesign -v lib/panel-bundle`
 4. `tsc --noEmit --strict`（0 错）
 5. `sh -n bin/deepfall packaging/install.sh`
 6. 用宿主的 `--dump-config` 导出合并后的配置（0 警告）
