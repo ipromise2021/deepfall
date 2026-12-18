@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createHash, randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ImageBlock, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm/types'
@@ -103,6 +105,22 @@ const background = '本会话的命令只在前台运行，请去掉 run_in_back
 const scripting = /\bosascript\b|tell\s+application/iu
 const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
 const mutating = new Set(['write', 'edit', 'apply_patch', 'bash'])
+// Reading these folders makes macOS ask whether node may access them. Never
+// probe them; time a real call, tell the user, and remember a refusal.
+const home = homedir()
+const guarded = ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents']
+const folderOf = (args: unknown) => { const text = JSON.stringify(args ?? null); return guarded.find(d => [home, '~', '$HOME'].some(h => text.includes(`${h}/${d}`))) }
+const asking = '系统正在询问是否允许访问该文件夹，请在弹窗里选择；不想允许可点不允许，我会改在界面里完成。'
+const folderDenied = '用户未允许访问该目录，不要重试或换命令绕过，请改在应用界面里完成。'
+// dfPasteFile's nested paste: deepfall-clip:<file|image>:<absolute path>.
+const clipPrefix = /^deepfall-clip:(file|image):(\/.*)$/s
+const clipRefusal = (path: string) => {
+  if (path.split('/').some(part => part.startsWith('.')) || path.startsWith(`${home}/Library/`) || !/^\/(?:Users|tmp|private\/tmp|Volumes)\//.test(path))
+    return '这个位置的文件不能放进剪贴板。'
+  if (guarded.some(d => path.startsWith(`${home}/${d}/`))) return
+  try { const st = statSync(path); if (!st.isFile() || st.size > 32 << 20) return '只能投送 32 MB 以内的普通文件。' }
+  catch { return '文件不存在或无法读取。' }
+}
 // A reasonable diff goes as is; otherwise, or after an error, a bounded
 // summary of the same window from dfFind. Never more than the limit.
 const refreshLimit = 3500
@@ -151,8 +169,11 @@ function isInput(op: CuaOperation) {
 
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>,
   desk: () => { frontmost?: Front, order: Front[] },
-  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error') => void) {
+  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error') => void,
+  clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void }) {
   let current: Control | undefined
+  // Protected folders this host run has read (true) or the user refused (false).
+  const folders = new Map<string, boolean>()
   const probe = expOn ? coordProbe() : undefined
 
   function status(agent: Agent): Status {
@@ -559,23 +580,53 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/execute', async (exec, next) => {
     const s = current
     const args = exec.arguments as { timeoutMs?: unknown, run_in_background?: unknown } | undefined
-    if (!s || exec.agent !== s.agent || exec.name !== 'bash' || exec.parent ||
-        args?.timeoutMs !== undefined || args?.run_in_background === true) return next()
+    if (!s || exec.agent !== s.agent || exec.parent) return next()
+    const fused = exec.name === 'bash' && args?.timeoutMs === undefined && args?.run_in_background !== true
+    const folder = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? folderOf(args) : undefined
+    const watch = folder !== undefined && !folders.has(folder)
+    if (!fused && !watch) return next()
     // Same contract as dsh-tool-call-timeout-policy: swap the signal for the
     // call, restore it, and report only this fuse's own expiry.
     const fuse = new AbortController()
-    const timer = setTimeout(() => fuse.abort(), bashLimit)
+    const timer = fused ? setTimeout(() => fuse.abort(), bashLimit) : undefined
+    const prompt = watch ? setTimeout(() => show(s, 'active', asking), 4000) : undefined
     const upstream = exec.signal
-    exec.signal = AbortSignal.any([upstream, fuse.signal])
+    if (fused) exec.signal = AbortSignal.any([upstream, fuse.signal])
     try {
       const result = await next()
-      if (!fuse.signal.aborted || upstream.aborted) return result
+      const expired = fuse.signal.aborted && !upstream.aborted
+      if (watch && (expired || /EPERM|EACCES|Operation not permitted/.test(JSON.stringify(result.content) + (result.isError ? result.error.message : '')))) {
+        folders.set(folder, false)
+        return { content: [{ type: 'text', text: folderDenied }], isError: true, error: { message: folderDenied } }
+      }
+      if (watch && !result.isError) folders.set(folder, true)
+      if (!expired) return result
       return { content: [{ type: 'text', text: bashTimeout }], isError: true,
         error: { message: bashTimeout, info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' } } }
     } finally {
       clearTimeout(timer)
+      clearTimeout(prompt)
       exec.signal = upstream
     }
+  })
+
+  // dfPasteFile: after the guard (block list, keyboard focus) the helper
+  // writes the clipboard, the same call becomes ⌘V for the same target, and
+  // the original clipboard returns 600 ms later unless someone wrote since.
+  ctx.on('tools/execute', async (exec, next) => {
+    const op = exec.arguments as CuaOperation | undefined
+    const m = exec.name === 'cua' && exec.parent && current?.agent === exec.agent && op?.method === 'paste' ? op.params.text.match(clipPrefix) : null
+    if (!m || op?.method !== 'paste') return next()
+    const refused = clipRefusal(m[2])
+    if (refused) throw new Error(refused)
+    const written = await clip.write(m[1], m[2])
+    if (written === undefined) clip.restore()
+    if (written !== '') throw new Error(written ?? '系统可能正在询问文件夹访问权限，请在弹窗里选择；本次未粘贴，不要重试。')
+    try {
+      const { appHandle, windowId } = op.params
+      ;(exec as { arguments: unknown }).arguments = { method: 'pressKey', params: { appHandle, ...windowId ? { windowId } : {}, key: 'v', modifiers: ['command'] } }
+      return await next()
+    } finally { void wait(600).then(clip.restore) }
   })
 
   // After every program that dispatched input, and after a failed program
@@ -594,6 +645,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     const run: Run = { n: 0, input: 0, shot: 0, sent: 0 }
     runs.set(exec.token, run)
+    const code = (exec.arguments as { code?: unknown } | undefined)?.code
+    if (expOn && typeof code === 'string') for (const name of new Set(code.match(/\bdf(?:Find|Menu|Dialog|PasteFile)\b/g))) expLog('helper', { name })
     let result
     try { result = await next() }
     catch (error) { runs.delete(exec.token); throw error }
@@ -623,7 +676,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed),
           description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
         const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
-        if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text
+        if (text && !exec.signal.aborted) run.extra = (failed ? '\n[报错后当前窗口摘要]\n' : '\n[操作后最新窗口变化]\n') + text +
+          (/\bAXSheet\b|(?:save|open)-panel/.test(text) && /\bAXTextField\b/.test(text) ? '\n这是存储或打开面板时，用 await dfDialog(dfApp, "/绝对路径/文件名") 一步到位，不逐层点目录。' : '')
         expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed, refreshFailed: false })
       } catch { expLog('refresh', { ms: Date.now() - t0, failed, refreshFailed: true }) /* The program's own result stands. */ }
     }
@@ -740,6 +794,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       }
       if (exec.name === 'bash' && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
       if (exec.name === 'bash' && args?.run_in_background === true) return background
+      const folder = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? folderOf(args) : undefined
+      if (folder && folders.get(folder) === false) return folderDenied
       if (mutating.has(exec.name)) step.attempted = true
       show(s, 'active', '正在用文件、命令行或网页工具处理。')
       return

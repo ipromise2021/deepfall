@@ -49,8 +49,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       let msg: Message
       try { msg = JSON.parse(line) } catch { return }
       if (typeof msg?.action !== 'string') return
-      if (msg.action === 'scanResult' || msg.action === 'scanError') {
-        if (msg.id) scans.get(msg.id)?.(msg.action === 'scanResult' ? msg.text ?? '' : undefined)
+      if (/^(?:scan|clip)(?:Result|Error)$/.test(msg.action)) {
+        if (msg.id) scans.get(msg.id)?.(msg.action === 'scanError' ? undefined : msg.text ?? '')
         return
       }
       if (msg.action === 'names' && msg.text) {
@@ -103,21 +103,28 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       try { return (await promisify(execFile)(executable, ['scan', path], { timeout: timeoutMs, signal, maxBuffer: 1 << 16 })).stdout }
       catch { return }
     }
+    return ask({ type: 'scan', path }, timeoutMs, signal)
+  }
+  // One numbered request to the helper; a timeout or stop resolves undefined at once.
+  function ask(message: object, timeoutMs: number, signal?: AbortSignal): Promise<string | undefined> {
     const id = randomUUID()
     return new Promise(resolve => {
       const done = (text?: string) => {
         clearTimeout(timer)
-        signal.removeEventListener('abort', abort)
+        signal?.removeEventListener('abort', abort)
         scans.delete(id)
         resolve(text)
       }
       const abort = () => done()
       const timer = setTimeout(abort, timeoutMs)
-      signal.addEventListener('abort', abort, { once: true })
+      signal?.addEventListener('abort', abort, { once: true })
       scans.set(id, done)
-      send({ type: 'scan', id, path })
+      send({ ...message, id })
     })
   }
+  // Clipboard delivery: '' once written, the helper's reason, or undefined when it never answered.
+  const clip = (as: string, path: string) => child?.stdin.writable ? ask({ type: 'clip', as, path }, 4000) : Promise.resolve('悬浮窗未运行，无法使用剪贴板。')
+  const clipRestore = () => send({ type: 'clipRestore' })
   if (process.platform === 'darwin') start()
   ctx.effect(() => () => {
     const app = child
@@ -125,5 +132,5 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     child = undefined
     app?.stdin.end()
   }, 'deepfall: stop floating panel')
-  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan }
+  return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, clip, clipRestore }
 }

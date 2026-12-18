@@ -228,6 +228,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var speech = false, keyHeld = false, awaitingPermission = false
     var voice: Voice?
     var queue = [Data](), pending: String?
+    var clipSaved: [[NSPasteboard.PasteboardType: Data]]?, clipOwned = 0, clipTimer: Timer?
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
         (UInt32(kVK_Space), UInt32(optionKey), "⌥ 空格"), (UInt32(kVK_Space), UInt32(optionKey | controlKey), "⌃⌥ 空格"),
@@ -742,6 +743,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        clipRestore()
         trackInputOff()
         cancelVoice()
         if let hotkey { UnregisterEventHotKey(hotkey) }
@@ -998,6 +1000,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             }
             return
         case "quit": NSApp.terminate(nil); return
+        case "clip": clip(data["path"] as? String ?? "", image: data["as"] as? String == "image", id: data["id"] as? String); return
+        case "clipRestore": clipRestore(); return
         case "scan":
             // The resident helper's warm text models, off the main thread; the
             // answer goes back through the same pipe, written on the main thread.
@@ -1010,6 +1014,47 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         default: return
         }
         render()
+    }
+
+    // Temporary clipboard write for a file reference or a PNG-only bitmap (never TIFF as well), restored
+    // only while the clipboard is still ours: semantics after Peekaboo ClipboardTemporaryWrite (MIT).
+    func clip(_ path: String, image: Bool, id: String?) {
+        clipRestore()
+        let url = URL(fileURLWithPath: path)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let png = image ? NSImage(contentsOf: url)?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) } : nil
+            DispatchQueue.main.async {
+                if image && png == nil { return self.emit("clipError", text: "读不到这张图片。", id: id) }
+                let board = NSPasteboard.general
+                let saved = (board.pasteboardItems ?? []).map { item in
+                    Dictionary(item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }, uniquingKeysWith: { a, _ in a }) }
+                if saved.reduce(0, { $0 + $1.values.reduce(0) { $0 + $1.count } }) > 32 << 20 { return self.emit("clipError", text: "剪贴板内容过大，未改动。", id: id) }
+                let item = NSPasteboardItem()
+                if let png { item.setData(png, forType: .png) }
+                board.clearContents()
+                board.writeObjects([png == nil ? url as NSURL as NSPasteboardWriting : item])
+                self.clipSaved = saved
+                self.clipOwned = board.changeCount
+                self.clipTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { _ in self.clipRestore() }
+                self.emit("clipResult", id: id)
+            }
+        }
+    }
+
+    func clipRestore() {
+        clipTimer?.invalidate()
+        clipTimer = nil
+        guard let saved = clipSaved else { return }
+        clipSaved = nil
+        let board = NSPasteboard.general
+        // Someone copied something newer meanwhile: keep theirs.
+        guard board.changeCount == clipOwned else { return }
+        board.clearContents()
+        board.writeObjects(saved.map { types in
+            let item = NSPasteboardItem()
+            for (type, data) in types { item.setData(data, forType: type) }
+            return item
+        })
     }
 
     func render() {
