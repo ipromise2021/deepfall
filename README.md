@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/Deepfall-0.16.0.dmg"><strong>下载 Deepfall-0.16.0.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
+  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/Deepfall-0.16.1.dmg"><strong>下载 Deepfall-0.16.1.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
 </p>
 
 <p align="center">
@@ -19,6 +19,16 @@
 - **下载即用，不动你的环境。** 一个约 2.3 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
 
 > 目前是**实验版**。长任务可能要几分钟，复杂界面仍可能出错。先在没有隐私内容的窗口里试，重要操作让它停在确认前。
+
+## 0.16.1 修复与体验
+
+- **macOS 27.3 上引导页的权限按钮点了有反应。** 新手引导和设置里的权限按钮每次都会重新打开系统设置，27.3 起“辅助功能”会落到“隐私与安全性”页面，不再点了没动静。
+- **从挂载的安装盘直接打开，麦克风也会正常询问。** 第一次点麦克风会弹出系统授权框，不再悄悄被拒；被拒后会说清去哪打开，或者改用打字。
+- **戴蓝牙耳机、AirPods 开麦不再卡住。** 开麦时耳机切到通话模式，小窗会自动接上新的声音输入继续听，不再一直停在“正在听”；耳机断开又没有别的麦克风时，会提示并关麦。
+- **输入框跟着内容长高。** 1～4 行自动拉高，再多就在框内按整行滚动，顶部不露半截字；回车发送，⇧ 回车换行。
+- **出状况会主动弹出来说清楚。** 小窗收起时遇到失败、需要你核对的停止或禁止名单拦截，会自动弹出并用橙色提示；等系统授权时小窗上也会写明。
+- **网页打不开会换个来源。** 没有代理时同一个网站连续两次打不开，会改找别的来源，不在同一个地方反复撞墙。
+- **说话更像人。** 小窗提示和回复都改成一两句自然的大白话，不带格式符号和术语。
 
 ## 0.16.0 新亮点
 
@@ -138,14 +148,14 @@ Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/de
 
 ### 方式一（推荐，零终端）：下载 `.dmg`
 
-1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.0) 下载 **[`Deepfall-0.16.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/Deepfall-0.16.0.dmg)**（约 2.3 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
+1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.1) 下载 **[`Deepfall-0.16.1.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/Deepfall-0.16.1.dmg)**（约 2.3 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
 2. 打开 `.dmg`，把 `Deepfall` 拖进“应用程序”，再双击打开。
 3. 第一次安装就跟着 5 步新手引导走完：引导会联网自动装好专用后台（新电脑没装过 DSH 或 Node.js 也会自动装好，通常 1～2 分钟，不碰你的日常 DSH），帮你连上 DeepSeek、打开系统权限、选好唤醒快捷键，最后试跑一句。从旧版升级的，双击打开新应用一次即可，见上面的[从旧版升级](#从旧版升级)。
 
 ### 方式二：命令行安装
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/install.sh | sh
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/install.sh | sh
 ```
 
 安装器会校验发布包，缺 Node.js 时装一份只给 Deepfall 用的独立运行时，装好专用 DSH 宿主（0.3.0-rc.3）和插件，把 `Deepfall.app` 放进 `~/Applications` 并启动。需要能访问 GitHub、npm 和 DeepSeek，缺 Node 时还要访问 nodejs.org。重跑同一条命令就是重装。
@@ -155,7 +165,7 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16
 日常 DSH 里已有官方登录或密钥的，在引导的“连接”一步或设置窗“DeepSeek 账号”里一键复用。没有的话，到 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 拿一个 API Key 粘贴进去，验证通过后才存进本机钥匙串。命令行安装也可以加 `--setup-key`：
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/install.sh | sh -s -- --setup-key
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/install.sh | sh -s -- --setup-key
 ```
 
 Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把密钥填进小窗的输入框。
@@ -167,9 +177,9 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 <details>
 <summary><strong>手动安装、从源码构建、换路径</strong></summary>
 
-- **手动下载发布包**　从 [v0.16.0 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.0) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.16.0.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.16.0.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
+- **手动下载发布包**　从 [v0.16.1 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.1) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.16.1.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.16.1.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
 - **指定版本**　`DEEPFALL_VERSION=x.y.z sh install.sh` 安装某一个发布版本；不指定时安装最新发布版本。
-- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.16.0.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
+- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.16.1.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
 - **换路径**　`DEEPFALL_HOME`、`DEEPFALL_HOST`、`DAILY_DSH_HOME`、`DEEPFALL_NODE_DIR` 可分别覆盖数据目录、宿主目录、日常 DSH 目录和 node 所在目录。
 
 </details>

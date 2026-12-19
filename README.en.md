@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md"><strong>简体中文</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/Deepfall-0.16.0.dmg"><strong>Download Deepfall-0.16.0.dmg</strong></a>　·　<a href="#install">Install</a>　·　<a href="#permissions-and-privacy">Privacy</a>　·　<a href="#faq">FAQ</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">Feedback</a>
+  <a href="README.md"><strong>简体中文</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/Deepfall-0.16.1.dmg"><strong>Download Deepfall-0.16.1.dmg</strong></a>　·　<a href="#install">Install</a>　·　<a href="#permissions-and-privacy">Privacy</a>　·　<a href="#faq">FAQ</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">Feedback</a>
 </p>
 
 <p align="center">
@@ -19,6 +19,16 @@
 - **Download and go, and your setup stays as it is.** A `.dmg` of about 2.3 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
 
 > **Experimental.** The interface is mostly Chinese. Longer tasks can take several minutes and complex layouts can still trip it up. Start with windows that hold nothing private, and ask it to stop before consequential actions.
+
+## What's new in 0.16.1
+
+- **Permission buttons respond on macOS 27.3.** The permission buttons in the onboarding and Settings open System Settings again every time, and from 27.3 Accessibility lands on Privacy & Security instead of doing nothing.
+- **The microphone asks even when opened straight from the disk image.** The first click on the microphone shows the macOS prompt instead of a silent refusal; after a refusal it says where to turn it on, or to type instead.
+- **Bluetooth headsets and AirPods no longer get stuck.** When the headset switches to its call mode as the mic opens, the panel picks up the new audio input and keeps listening instead of staying on "listening" forever; if the headset drops and no other microphone is left, it says so and closes the mic.
+- **The input box grows with your text.** It grows from one to four lines and then scrolls inside in whole lines, with no half-cut line at the top. Return sends, Shift+Return adds a line.
+- **Problems surface on their own.** With the panel collapsed, a failure, a stop that needs your check or a block-list refusal opens it with an orange notice; waiting on a system prompt is shown in the bar too.
+- **Another source when a page will not load.** Without a proxy, two failed fetches from the same site in a row make it look for another source instead of retrying the same place.
+- **It talks like a person.** Panel notices and replies are a sentence or two in everyday words, without formatting symbols or jargon.
 
 ## What's new in 0.16.0
 
@@ -138,14 +148,14 @@ macOS 15.4 or later, on Apple Silicon or Intel. No administrator rights, and no 
 
 ### Option 1 (recommended, no terminal): download the `.dmg`
 
-1. From [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.0), download **[`Deepfall-0.16.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/Deepfall-0.16.0.dmg)** (about 2.3 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
+1. From [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.1), download **[`Deepfall-0.16.1.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/Deepfall-0.16.1.dmg)** (about 2.3 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
 2. Open the `.dmg`, drag `Deepfall` into Applications and double-click it.
 3. On a first install, follow the five-step onboarding. It installs the dedicated background service over the network (on a new Mac without DSH or Node.js too, usually in 1–2 minutes, without touching your everyday DSH), connects DeepSeek, walks you through the permissions, lets you pick the wake shortcut and ends with a test run. Upgrading from an earlier version only needs the new app opened once; see [Upgrading from an earlier version](#upgrading-from-an-earlier-version).
 
 ### Option 2: command line
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/install.sh | sh
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/install.sh | sh
 ```
 
 The installer checks the release package, installs a Node.js runtime used only by Deepfall if Node is missing, installs the dedicated DSH host (0.3.0-rc.3) and the plugin, then puts `Deepfall.app` in `~/Applications` and opens it. It needs access to GitHub, npm and DeepSeek, plus nodejs.org when Node is missing. Running the same command again reinstalls.
@@ -155,7 +165,7 @@ The installer checks the release package, installs a Node.js runtime used only b
 If your everyday DSH already has an official sign-in or key, reuse it with one click in the onboarding's Connect step or in the settings window's DeepSeek Account pane. Otherwise get an API key from the [DeepSeek Platform](https://platform.deepseek.com/api_keys) and paste it in. It is stored in your Mac's keychain only after it passes a check. The command-line installer also takes `--setup-key`:
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/install.sh | sh -s -- --setup-key
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/install.sh | sh -s -- --setup-key
 ```
 
 Deepfall is free and open source. DeepSeek API usage may incur charges. Never paste a key into the panel's input box.
@@ -167,9 +177,9 @@ The onboarding's Permissions step takes you to grant **DSH Computer Use** Access
 <details>
 <summary><strong>Manual install, building from source and other paths</strong></summary>
 
-- **Manual download**　From the [v0.16.0 release page](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.0), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-0.16.0.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-0.16.0.tgz`. The script checks the package against `SHA256SUMS` first.
+- **Manual download**　From the [v0.16.1 release page](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.1), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-0.16.1.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-0.16.1.tgz`. The script checks the package against `SHA256SUMS` first.
 - **A specific version**　`DEEPFALL_VERSION=x.y.z sh install.sh` installs one release. Without it, the latest release is installed.
-- **Build from source**　You need an Xcode toolchain with a macOS 15.4 or newer SDK. In the source directory run `npm ci && npm run build && npm pack`, then `sh packaging/install.sh --tgz dsh-flash-control-0.16.0.tgz`. To build your own `.dmg`, run `sh packaging/build-dmg.sh`.
+- **Build from source**　You need an Xcode toolchain with a macOS 15.4 or newer SDK. In the source directory run `npm ci && npm run build && npm pack`, then `sh packaging/install.sh --tgz dsh-flash-control-0.16.1.tgz`. To build your own `.dmg`, run `sh packaging/build-dmg.sh`.
 - **Other paths**　`DEEPFALL_HOME`, `DEEPFALL_HOST`, `DAILY_DSH_HOME` and `DEEPFALL_NODE_DIR` override the data directory, the host directory, the everyday DSH directory and the directory that holds node.
 
 </details>
