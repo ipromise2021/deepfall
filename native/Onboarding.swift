@@ -149,9 +149,9 @@ final class Upgrade: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.integer(forKey: "upgrade.failed") == Setup.ownBuild { setup.install = .failed("上次没有成功，可点「重试」再试一次。") }
         else { start() }
     }
-    // The login item's state before the first attempt, kept for a retry. None counts as off:
-    // it is written for the new plugin, then kept off.
-    lazy var disabled = Setup.agent.isEmpty || Setup.loginDisabled
+    // Rewriting the login item keeps its switch (bin/deepfall install). None before the first
+    // attempt, kept for a retry, counts as off: it is written for the new plugin, then kept off.
+    lazy var disabled = Setup.agent.isEmpty
     func start() {
         let me = ProcessInfo.processInfo.processIdentifier
         setup.install = .idle

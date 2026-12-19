@@ -15,7 +15,12 @@ main() {
 set -eu
 repo="${DEEPFALL_REPO:-https://github.com/kingcharleslzy-ai/deepfall}"
 root="$HOME/Library/Application Support/Deepfall"
+# An upgrade keeps the login item's folders, unless this run names its own.
+plist="${LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/app.deepfall.host.plist"
+old() { plutil -extract "EnvironmentVariables.$1" raw -o - "$plist" 2>/dev/null || true; }
+: "${DEEPFALL_HOME:=$(old DEEPFALL_HOME)}" "${DEEPFALL_HOST:=$(old DEEPFALL_HOST)}" "${DAILY_DSH_HOME:=$(old DAILY_DSH_HOME)}"
 export DEEPFALL_HOME="${DEEPFALL_HOME:-$root/home}" DEEPFALL_HOST="${DEEPFALL_HOST:-$root/host}"
+[ -z "$DAILY_DSH_HOME" ] || export DAILY_DSH_HOME
 apps="${DEEPFALL_APPS_DIR:-$HOME/Applications}"
 tgz=""
 setup_key=no
@@ -120,10 +125,8 @@ if [ "$from_app" = yes ]; then
 fi
 
 # 4. Preserve a previous choice on upgrades. Only the OS prompt sees the key.
-plist="${LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/app.deepfall.host.plist"
-if [ -z "${DEEPFALL_KEYCHAIN_SERVICE+x}" ] && [ -f "$plist" ] &&
-   [ "$(plutil -extract EnvironmentVariables.DEEPFALL_HOME raw -o - "$plist" 2>/dev/null || true)" = "$DEEPFALL_HOME" ]; then
-  DEEPFALL_KEYCHAIN_SERVICE=$(plutil -extract EnvironmentVariables.DEEPFALL_KEYCHAIN_SERVICE raw -o - "$plist" 2>/dev/null || true)
+if [ -z "${DEEPFALL_KEYCHAIN_SERVICE+x}" ] && [ "$(old DEEPFALL_HOME)" = "$DEEPFALL_HOME" ]; then
+  DEEPFALL_KEYCHAIN_SERVICE=$(old DEEPFALL_KEYCHAIN_SERVICE)
 fi
 if [ "$setup_key" = no ] && [ -z "${DEEPFALL_KEYCHAIN_SERVICE:-}" ] && [ ! -s "${DAILY_DSH_HOME:-$HOME/.dsh}/.credentials.yaml" ]; then
   echo "未发现日常 DSH 凭据。可在 https://platform.deepseek.com/api_keys 获取 API Key，或以后重跑安装器并加 --setup-key。"

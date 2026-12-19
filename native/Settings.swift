@@ -173,9 +173,8 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
         let installed = [Setup.agent["DEEPFALL_HOST"], Setup.agent["DEEPFALL_HOME"]].compactMap { $0 }
             .map { URL(fileURLWithPath: $0).appendingPathComponent("bin/deepfall").path }
             .first { FileManager.default.isExecutableFile(atPath: $0) }
-        // -1: no script left to run, so nothing it could stop.
-        guard [0, -1].contains(Setup.run(installed ?? Setup.tool, ["uninstall", "--all"], env: env)) else {
-            busy = "卸载没有完成：后台没有退出，数据都还在，请稍后重试。"; return
+        guard Setup.run(installed ?? Setup.tool, ["uninstall", "--all"], env: env) == 0 else {
+            busy = "卸载没有完成：后台没有退出或文件没有删掉，应用还在，请稍后重试。"; return
         }
         for path in ["/Applications/Deepfall.app", NSHomeDirectory() + "/Applications/Deepfall.app"]
             where Bundle(path: path)?.bundleIdentifier == "app.deepfall.panel" {
