@@ -28,7 +28,8 @@ declare module '@deepseek-ai/dsh-llm' {
 
 type Phase = 'off' | 'ready' | 'active' | 'stopping' | 'paused' | 'blocked'
 // target: the app of this step's latest input, so the panel yields only to the user's own input there.
-type Status = { phase: Phase, detail: string, yieldId?: string, yields?: number, target?: string }
+// next: a redirect or a continuation is on its way, so the panel is not idle until it runs.
+type Status = { phase: Phase, detail: string, yieldId?: string, yields?: number, target?: string, next?: boolean }
 type Step = {
   tools: ToolStep
   signal: AbortSignal
@@ -83,6 +84,7 @@ type Control = {
   redirectId?: string
   yieldId?: string
   continuation?: string
+  next?: boolean
   needsRead?: boolean
   // menus: ids of the top menu-bar items in the app's newest full read.
   focus: Map<string, { windowId?: string, focusedWindowId?: string, menus?: string[] }>
@@ -282,7 +284,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
 
   function show(s: Control, phase: Phase, detail: string) {
     if (s !== current) return
-    s.view = { phase, detail, target: s.target }
+    if (phase === 'active') delete s.next
+    s.view = { phase, detail, target: s.target, next: s.next }
     if (phase === 'paused' && s.yieldId && !queued(s.agent) && !s.deadline)
       s.view = { phase, detail: '已暂停，你先忙，我歇会儿。', yieldId: s.yieldId, yields: s.yields, target: s.target }
     const reply = phase === 'ready' ? s.failure ?? s.reply ?? s.outcome : undefined
@@ -371,6 +374,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       content: [{ type: 'text', text: '键鼠已空闲，继续刚才未完成的任务。先重新读取目标窗口，再按原要求处理剩余部分。上一步可能已生效，不重放输入。保留用户改动，目标不明或存在冲突时停下说明。' }],
     })
     s.continuation = message.id
+    s.next = true
     show(s, 'ready', '键鼠已空闲，正在重新核对目标窗口。')
     expLog('input-resume')
     agent.followup(message)
@@ -387,6 +391,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     const s = current
     if (!s || s.agent !== agent) throw new Error('当前会话未开启电脑控制。')
+    // A submit outside ready redirects: busy through its stop until the follow-up runs.
+    s.next = action === 'submit' && s.view.phase !== 'ready'
     if (s.yieldId) {
       delete s.yieldId
       if (s.view.yieldId) show(s, 'paused', '已暂停，键鼠已释放。')

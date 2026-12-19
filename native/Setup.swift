@@ -90,7 +90,7 @@ final class Setup: ObservableObject {
         guard !bridged, job == nil, install != .done else { return }
         let res = Bundle.main.resourceURL!
         guard let script = Bundle.main.path(forResource: "install", ofType: "sh") else {
-            install = .failed("安装包不完整，请重新下载 Deepfall。"); return
+            install = .failed("安装包不完整，请重新下载 Deepfall。"); installed(false); return
         }
         var args = [script, "--from-app"]
         if let tgz = (try? FileManager.default.contentsOfDirectory(atPath: res.path))?.first(where: { $0.hasPrefix("dsh-flash-control-") && $0.hasSuffix(".tgz") }) {
@@ -129,7 +129,7 @@ final class Setup: ObservableObject {
         progress = 0.02
         step = "准备安装"
         job = p
-        if (try? p.run()) == nil { job = nil; install = .failed("无法启动安装程序。") }
+        if (try? p.run()) == nil { job = nil; install = .failed("无法启动安装程序。"); installed(false) }
     }
     private func parse(_ line: String, _ last: inout String) {
         let parts = line.split(separator: ":", maxSplits: 2).map(String.init)

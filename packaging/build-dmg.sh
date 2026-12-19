@@ -63,6 +63,8 @@ fw="$app/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$app/Contents/Frameworks" && ditto "$sparkle/Sparkle.framework" "$fw"
 # Sparkle's XPC services are for sandboxed apps only.
 rm -rf "$fw/XPCServices" "$fw/Versions/B/XPCServices"
+# Sparkle's MIT notice travels with the app that carries it.
+cp third-party/LICENSE.Sparkle "$res/LICENSE.Sparkle"
 [ -z "$feed" ] || /usr/libexec/PlistBuddy -c "Set :SUFeedURL $feed" "$app/Contents/Info.plist"
 [ -z "$edkey" ] || /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $edkey" "$app/Contents/Info.plist"
 # Inside out, never --deep; Sparkle's helpers get no entitlements of the app.

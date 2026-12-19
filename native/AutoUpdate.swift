@@ -58,12 +58,16 @@ final class AutoUpdate: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem, state: SPUUserUpdateState) {
         consented = choice == .install
     }
+    // From the consent to install until the app quits or the session ends, new tasks are held back.
     @MainActor fileprivate func whenQuiet() async -> SPUUserUpdateChoice {
-        if !app.busy { return .install }
         app.holding = true
-        app.say("手上这件做完我就自动升级。不想等的话，点菜单栏图标选「先不升级」", seconds: 0)
+        if !app.busy { return .install }
+        app.say(AutoUpdate.line, seconds: 0)
         return await withCheckedContinuation { waiting = $0 }
     }
+    static let line = "手上这件做完我就自动升级。不想等的话，点菜单栏图标选「先不升级」"
+    // Only the wait can be skipped from the tray menu.
+    var waits: Bool { waiting != nil }
     // Called on each render of the panel: the first quiet moment installs.
     func settled() { if waiting != nil, !app.busy { finish(.install) } }
     // On this step .skip cancels the prepared install, so nothing installs on quit, and does not
@@ -73,12 +77,27 @@ final class AutoUpdate: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
         app.say("好，这次先不升级。想升级了，去设置里点「检查更新」", seconds: 5)
         finish(.skip)
     }
+    // Taken and cleared before it resumes; handed to Sparkle, the hold stays.
     private func finish(_ choice: SPUUserUpdateChoice) {
-        guard let waiting else { return }
+        let waiting = self.waiting
         self.waiting = nil
-        app.holding = false
+        app.holding = choice == .install
         if choice != .install { consented = false }
-        waiting.resume(returning: choice)
+        waiting?.resume(returning: choice)
+    }
+    // Checks switched off: a background check already scheduled does not go out (SPUUpdater.m
+    // reschedules a second later); a check by hand still does.
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        if updateCheck == .updatesInBackground, !updater.automaticallyChecksForUpdates {
+            throw NSError(domain: SUSparkleErrorDomain, code: Int(SUError.noUpdateError.rawValue), userInfo: [NSLocalizedDescriptionKey: "Automatic checks are off."])
+        }
+    }
+    // The session ended, the installer gone included: a wait still open is settled once with .skip,
+    // input comes back and the waiting line goes.
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) { ended() }
+    private func ended() {
+        finish(.skip)
+        if app.notice == AutoUpdate.line { app.notice = ""; app.render() }
     }
 
     // A menu bar app: a scheduled find also shows in the tray menu, which brings the alert forward.
@@ -89,7 +108,7 @@ final class AutoUpdate: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) { app.newVersion = nil }
     func standardUserDriverWillFinishUpdateSession() {
         app.newVersion = nil
-        consented = false
+        ended()
     }
 }
 

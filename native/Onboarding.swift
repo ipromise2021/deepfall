@@ -180,8 +180,9 @@ final class Upgrade: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard ok, Setup.pluginBuild == Setup.ownBuild else { self?.fail(ok ? "安装后的后台插件版本仍不一致。" : nil); return }
             self?.restart()
         }
-        // The plugin of this build is already in place (an earlier try): restart the background only.
-        if Setup.pluginBuild == Setup.ownBuild { setup.install = .done; setup.progress = 0.9; restart() } else { setup.startInstall() }
+        // The plugin of this build is already in place (an earlier try): restart the background only,
+        // unless that already failed at this build; then Retry installs the package again.
+        if Setup.pluginBuild == Setup.ownBuild, UserDefaults.standard.integer(forKey: "upgrade.failed") != Setup.ownBuild { setup.install = .done; setup.progress = 0.9; restart() } else { setup.startInstall() }
     }
     private func restart() {
         let disabled = self.disabled
@@ -206,8 +207,12 @@ final class Upgrade: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UserDefaults.standard.set(Setup.ownBuild, forKey: "upgrade.failed")
         if let why { setup.install = .failed(why) }
     }
-    // Closing the window must not cut install.sh off while it rewrites the plugin.
-    func windowShouldClose(_ sender: NSWindow) -> Bool { setup.install != .running }
+    // Closing the window must not cut off writing the plugin, restarting the background or the wait
+    // for the new panel; waiting for the old version to quit, or after a failure, it closes.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if case .failed = setup.install { return true }
+        return setup.install == .idle
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     // Closed after a failure: the old version runs as before; this build is not tried again on its own.
     func applicationWillTerminate(_ notification: Notification) {

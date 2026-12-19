@@ -121,7 +121,7 @@ export function apply(ctx: Context) {
     if (session?.agent !== agent) return
     if (view.phase === 'ready') lastDoneAt = Date.now()
     if (reply === undefined || view.phase !== 'active') {
-      panel.send({ type:'status', phase:view.phase, yieldId:view.yieldId, yields:view.yields, target:view.target, detail:notices.get(agent) ?? (reply ? '就绪' : view.detail) })
+      panel.send({ type:'status', phase:view.phase, yieldId:view.yieldId, yields:view.yields, target:view.target, next:view.next, detail:notices.get(agent) ?? (reply ? '就绪' : view.detail) })
     }
     if (view.phase === 'blocked' || (view.phase === 'paused' && !view.detail.startsWith('已暂停'))) panel.send({type:'error',text:view.detail})
     // The model's bare receipt for a plain operation: the bar says so, no bubble.
@@ -417,7 +417,8 @@ export function apply(ctx: Context) {
     if (action === 'stop') listening?.abort()
     const stop = ['stop','pause','takeover'].includes(action) ||
       (action === 'submit' && stopPhrase.test((text ?? '').normalize('NFKC').trim().replace(/[。！!.?？]+$/u,'')))
-    if (stop && !opening && !session) return
+    // Nothing to stop: the panel's sent line is answered with the idle state.
+    if (stop && !opening && !session) return panel.send({type:'status', phase:'off', detail:'随时开始'})
     if (action === 'submit' && !text?.trim()) return
     // Ten idle minutes after the last task: drop the old screenshots and start clean
     // (already done when the input box opened, which also warms the new session).

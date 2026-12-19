@@ -306,9 +306,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     // accepted update waiting for the work below to settle, which holds new tasks back.
     var newVersion: String?, holding = false, submitted = false
     // Work an update must not cut: a task running, stopping or not confirmed stopped, a task
-    // handed back to the user, a line sent with no answer yet, or speech still being transcribed.
+    // handed back to the user, a line being typed or sent with no answer yet (a redirect or a
+    // continuation until it runs), or speech still being transcribed.
     var working: Bool { ["active", "stopping", "blocked"].contains(phase) || yieldId != nil }
-    var busy: Bool { working || submitted || pending != nil || !queue.isEmpty }
+    var busy: Bool { working || submitted || panel.editing || pending != nil || !queue.isEmpty }
+    // An accepted update holds back new tasks: a line or speech begun while nothing is working.
+    // What was already typed, recorded or redirecting goes through, as do stopping and redirecting.
+    func held() -> Bool {
+        guard holding, !working else { return false }
+        say("马上就升级了，升级好再跟我说", seconds: 5)
+        return true
+    }
     var clipSaved: [[NSPasteboard.PasteboardType: Data]]?, clipOwned = 0, clipTimer: Timer?
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
@@ -319,10 +327,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     func emit(_ action: String, text: String? = nil, id: String? = nil) {
         var message = ["action": action]
         // Typed, spoken and tried lines alike go into this session's history.
-        if action == "submit" { lockPaused = false; if let text { input.remember(text) } }
-        // Stopping and redirecting the task at hand still go through.
-        if action == "submit", holding, !working { say("马上就升级了，升级好再跟我说这句", seconds: 5); return }
-        if action == "submit" { submitted = true }
+        if action == "submit" { lockPaused = false; submitted = true; if let text { input.remember(text) } }
         message["text"] = text
         message["id"] = id
         guard var data = try? JSONSerialization.data(withJSONObject: message) else { return }
@@ -850,7 +855,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         let session = Voice()
         session.gate.utterance = { [weak self, weak session] audio in
-            guard let self, let session, self.voice === session, !self.hidden else { return }
+            guard let self, let session, self.voice === session, !self.hidden, !self.held() else { return }
             guard self.queue.count < 2 else {
                 self.cancelVoice(); self.say("说得太快我没跟上，先关麦了，后面几句没做"); return
             }
@@ -915,6 +920,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
     // The trial card's sentence goes the way a typed one does, aimed at the user's own front app.
     func tryPrompt(_ text: String) {
+        guard !held() else { return }
         hidden = false
         showReply = false
         front?.activate(options: [])
@@ -924,7 +930,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     @objc func edit() {
-        guard recorder == nil else { return }
+        guard recorder == nil, panel.editing || !held() else { return }
         hidden = false
         if !panel.editing {
             cancelVoice()
@@ -957,6 +963,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         input.string = ""
         input.undoManager?.removeAllActions()
         showReply = false
+        // Busy before the box closes and redraws, so a waiting update never takes this moment.
+        submitted = true
         finishEditing(submitted: true)
         render()
         context()
@@ -1000,7 +1008,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         _ = item("输入指令", "edit")
         if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
         if let v = newVersion { _ = item("安装新版本 \(v)…", "update") }
-        if holding { _ = item("先不升级", "update-cancel") }
+        #if DEEPFALL_SPARKLE
+        if updates?.waits == true { _ = item("先不升级", "update-cancel") }
+        #endif
         if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
         if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
         if phase == "active" || yieldId != nil { _ = item("停止当前任务", "stop") }
@@ -1127,8 +1137,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         // The heard line must not sit on top of the answer to it.
         if type == "done" || (type == "reply" || type == "error") && !text.isEmpty, notice.hasPrefix("已听清") { hint?.invalidate(); notice = "" }
-        // The empty reply that clears the bubble on a submit is no answer yet.
-        if type == "status" || type == "done" || (type == "reply" || type == "error") && !text.isEmpty { submitted = false }
+        // The empty reply that clears the bubble on a submit is no answer yet, nor is a status whose follow-up is still on its way.
+        if type == "status" || type == "done" || (type == "reply" || type == "error") && !text.isEmpty { submitted = type == "status" && data["next"] as? Bool == true }
         switch type {
         case "status":
             let wasYielding = yieldId != nil
