@@ -11,6 +11,7 @@ import { buildSessionHeader, checkSessionLog, type SessionId } from '@deepseek-a
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { open } from './control.ts'
 import { program } from './desktop.ts'
+import { teachIdentity } from './teach.ts'
 
 // An empty directory outside the home tree: no project files to scan and no
 // AGENTS.md or CLAUDE.md up the chain. DSH's sandbox writes only here and /tmp.
@@ -36,7 +37,7 @@ const parts: [string, object?][] = [['tool-bash', { enableRunInBackground: false
 const compaction: [string, object?][] = [['compaction-basic'],
   ['compaction-tool-result-pruner', { thresholdChars: 8192, headChars: 4096, tailChars: 1024 }]]
 
-export async function openPanelSession(ctx: Context, own: ToolDefinition[] = []): Promise<{ agent: Agent, close: () => Promise<void> }> {
+export async function openPanelSession(ctx: Context, own: ToolDefinition[] = [], teach = false): Promise<{ agent: Agent, close: () => Promise<void> }> {
   const loader = ctx.get('loader')
   const defaults = ctx.get('agentDefaultModel')
   const service = ctx.get('sessionData')
@@ -55,16 +56,17 @@ export async function openPanelSession(ctx: Context, own: ToolDefinition[] = [])
     // The existing start command pins Flash before the first turn. No model-switch notices.
     agentOptions: defaults.currentSelection(),
     async setup(agentCtx) {
-      await load(agentCtx, parts)
+      // A teaching session mounts no shell, file, web, skill or document tool and none of its own: the program only.
+      await load(agentCtx, teach ? [] : parts)
       await load(agentCtx.isolate('compaction').isolate('toolResultPruner'), compaction)
       // Host-level tools (MCP servers, other plugins), also ones that connect
       // later, stay out; this session's own tools and cua_run_code remain.
       agentCtx.tools.restrict({ allow: [] })
-      for (const tool of own) agentCtx.tools.register(tool)
-      agentCtx.systemPrompt.section({ name: persona, order: agentCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), text: identity })
+      for (const tool of teach ? [] : own) agentCtx.tools.register(tool)
+      agentCtx.systemPrompt.section({ name: persona, order: agentCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), text: teach ? teachIdentity : identity })
       agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
         const assembly = await next()
-        return { ...assembly, sections: assembly.sections.map(s => kept.has(s.name) || s.retire ? s : { ...s, text: '' }),
+        return { ...assembly, sections: assembly.sections.map(s => kept.has(s.name) && !(teach && /^tool:(?!cua_run_code$)/.test(s.name)) || s.retire ? s : { ...s, text: '' }),
           contexts: assembly.contexts.filter(c => contexts.has(c.name)) }
       })
     },

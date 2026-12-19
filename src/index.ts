@@ -23,6 +23,7 @@ import { installMemo } from './memo.ts'
 import { installBlocklist, refusal } from './blocklist.ts'
 import { expLog, installExpLog } from './exp-log.ts'
 import { hear } from './voice.ts'
+import { teachRules } from './teach.ts'
 
 export const name = 'flash-control'
 export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
@@ -116,10 +117,12 @@ export function apply(ctx: Context) {
   // When the last task settled; a new instruction after ten idle minutes starts a clean session.
   let lastDoneAt = 0
   let memoDirty = false
+  // The open session's mode (只教我 or doing it), and the panel's count of the submit a frame answers.
+  let teach = false, asked: number | undefined
   const memo = installMemo(ctx, items => panel.send({ type:'memo', items }))
   const thinking = installThinking(ctx)
   const blocklist = installBlocklist(ctx, () => panel.apps(), apps => panel.send({ type:'blocklist', apps }))
-  const controller = installControl(ctx, () => panel.names(), () => panel.apps(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply, kind) => {
+  const controller = installControl(ctx, () => panel.names(), () => panel.apps(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply, kind, mark) => {
     if (session?.agent !== agent) return
     if (view.phase === 'ready') lastDoneAt = Date.now()
     if (reply === undefined || view.phase !== 'active') {
@@ -129,6 +132,7 @@ export function apply(ctx: Context) {
     // The model's bare receipt for a plain operation: the bar says so, no bubble.
     if (kind === 'done') panel.send({ type:'done' })
     else if (reply) panel.send({ type:kind ?? 'reply', text:reply.replace(/^本机操作 · /, '') })
+    if (mark) panel.send({ type:'mark', ...mark, n:asked })
   }, { write: (as, path) => panel.clip(as, path), restore: () => panel.clipRestore() },
   (agent, trace) => { if (session?.agent === agent) panel.send({ type:'trace', ...trace }) }, () => memo.text())
   const notices = new WeakMap<Agent, string>()
@@ -215,7 +219,7 @@ export function apply(ctx: Context) {
   const rules = guidance(office)
   ctx.systemPrompt.section({
     name: 'flash-control:desktop', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE') + 1,
-    text: ({ agent }) => agent && enabled(agent) ? rules : '',
+    text: ({ agent }) => agent && enabled(agent) ? teach && session?.agent === agent ? teachRules : rules : '',
   })
   if (office) ctx.inject(['shellEnv'], scope => void scope.shellEnv.register({
     name: 'deepfall-office', variables: { DSH_OFFICE_PYTHON: { description: 'Python with python-docx, openpyxl, python-pptx and lxml for editing office files' },
@@ -246,7 +250,8 @@ export function apply(ctx: Context) {
       if (!cua || !ctx.get('cuaPrograms')) throw Error('还没打开「自动电脑操作」，在 DSH 内置插件里开一下我才能动手。')
       starting.add(agent)
       try {
-        const [choice, permissions] = await Promise.all([thinking.get().then(level => prepareFlash(ctx, agent, signal, level)), cua.systemStatus()])
+        // Teaching takes the local opening read, which needs thinking off.
+        const [choice, permissions] = await Promise.all([(request.text === 'teach' ? Promise.resolve('off' as const) : thinking.get()).then(level => prepareFlash(ctx, agent, signal, level)), cua.systemStatus()])
         signal.throwIfAborted()
         if (!starting.has(agent) || agent.status !== 'idle' || ctx.agents.turnBoundaryOf(agent.session).lastTurn !== 0)
           throw Error('会话刚刚变了，换个空白会话重新开一下。')
@@ -255,7 +260,7 @@ export function apply(ctx: Context) {
         notices.delete(agent)
         const original = agent.model.current()
         agent.model.select(choice)
-        try { await controller.command(agent, 'start') }
+        try { await controller.command(agent, 'start', request.text) }
         catch (error) { if (original) agent.model.select(original); throw error }
       } finally { starting.delete(agent) }
     } else {
@@ -279,13 +284,14 @@ export function apply(ctx: Context) {
   const call = (agent: Agent, action: Action, text?: string, at?: number, signal = new AbortController().signal) =>
     command(agent, { action, text, at }, signal)
 
-  async function start() {
+  async function start(mode = false) {
     await memo.ready
     memoDirty = false
-    const handle = await openPanelSession(ctx, [scheduleTool(panel.schedule), wallpaperTool(panel.wallpaper)])
+    teach = mode
+    const handle = await openPanelSession(ctx, [scheduleTool(panel.schedule), wallpaperTool(panel.wallpaper)], mode)
     session = handle
     try {
-      await call(handle.agent, 'start')
+      await call(handle.agent, 'start', mode ? 'teach' : undefined)
       lastDoneAt = 0
       const m = handle.agent.model.current()
       expLog('session', { provider: m?.provider, model: m?.model, effort: m?.reasoningEffort })
@@ -296,10 +302,10 @@ export function apply(ctx: Context) {
       throw e
     }
   }
-  async function activeAgent() {
+  async function activeAgent(mode = false) {
     if (opening) return opening
     if (session) return session.agent
-    opening = start()
+    opening = start(mode)
     try { return await opening } finally { opening = undefined }
   }
   async function end() {
@@ -312,12 +318,12 @@ export function apply(ctx: Context) {
     session = undefined
     await handle.close()
   }
-  const onPanel = async ({ action, text, id, only }: { action: string, text?: string, id?: string, only?: boolean }) => {
+  const onPanel = async ({ action, text, id, only, mode, n }: { action: string, text?: string, id?: string, only?: boolean, mode?: string, n?: number }) => {
     // The input box opened: open and warm the private session while the user
     // types, with no model request; a submit then awaits the same opening.
     if (action === 'shown') {
       if (stale()) { lastDoneAt = 0; await end().catch(() => undefined) }
-      if (!session && !opening) void activeAgent().then(() => expLog('prewarm', { ok: true }), () => expLog('prewarm', { ok: false }))
+      if (!session && !opening) void activeAgent(mode === 'teach').then(() => expLog('prewarm', { ok: true }), () => expLog('prewarm', { ok: false }))
       return
     }
     if (action === 'activity' || action === 'idle') {
@@ -431,14 +437,18 @@ export function apply(ctx: Context) {
     if (action === 'submit' && !text?.trim()) return
     // Ten idle minutes after the last task: drop the old screenshots and start clean
     // (already done when the input box opened, which also warms the new session).
-    if (action === 'submit' && !stop && stale()) {
-      lastDoneAt = 0
-      await end().catch(() => undefined)
+    // The mode is locked as the line is taken: the other mode starts a new session, only from a settled one, never as a redirect.
+    if (action === 'submit' && !stop) {
+      if (opening) await opening.catch(() => undefined)
+      const other = !!session && teach !== (mode === 'teach'), view = session && controller.status(session.agent)
+      if (other && !(view?.phase === 'ready' || view?.phase === 'paused' && !view.yieldId)) return panel.send({ type:'error', text:'上一件还没停稳，这句没发出去。等它停下再发。' })
+      if (stale() || other) { lastDoneAt = 0; await end().catch(() => undefined) }
+      asked = n
     }
     const revision = ++epoch
     if (action === 'submit' || stop) panel.send({type:'reply',text:''})
     if (!opening && !session) panel.send({type:'status',phase:'active',detail:'连接 DeepSeek Flash…'})
-    const agent = await activeAgent()
+    const agent = await activeAgent(mode === 'teach')
     if (revision !== epoch || agent !== session?.agent) return
     const state = await command(agent, { action: action as Action, text, at, only: only === true && action === 'submit' && !stop }, new AbortController().signal)
       .catch(e => { if (e instanceof Error && e.message === unsent) return; throw e })

@@ -393,7 +393,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     #endif
     // From the updater (AutoUpdate.swift): a found version offered in the tray menu, and an
     // accepted update waiting for the work below to settle, which holds new tasks back.
-    var newVersion: String?, holding = false, submitted = false
+    var newVersion: String?, submitted = false
+    // Accepted: the update starts at the next quiet moment; a frame on screen does not hold it back and goes now.
+    var holding = false { didSet { if holding { guide.clear() } } }
     // Work an update must not cut: a task running, stopping or not confirmed stopped, a task
     // handed back to the user, a line being typed or sent with no answer yet (a redirect or a
     // continuation until it runs), or speech still being transcribed.
@@ -409,6 +411,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         return true
     }
     var clipSaved: [[NSPasteboard.PasteboardType: Data]]?, clipOwned = 0, clipTimer: Timer?
+    // 只教我: each line goes as a lesson until switched off, or ten minutes after the last one; the frame it draws.
+    var teach = false, teachAt = 0.0, asks = 0
+    let guide = Guide(), unmark = NSButton()
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
         (UInt32(kVK_Space), UInt32(optionKey), "⌥ 空格"), (UInt32(kVK_Space), UInt32(optionKey | controlKey), "⌃⌥ 空格"),
@@ -419,6 +424,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         var message: [String: Any] = ["action": action]
         // Typed, spoken and tried lines alike go into this session's history.
         if action == "submit" { lockPaused = false; submitted = true; if let text { input.remember(keep ?? text) } }
+        let now = ProcessInfo.processInfo.systemUptime
+        if action == "shown", teach, now - teachAt > 600 { teach = false }
+        if teach, action == "submit" || action == "shown" { message["mode"] = "teach"; teachAt = now }
+        // A new line, a stop or the end of the session takes the frame down; a frame for an earlier line never comes back.
+        if ["submit", "stop", "pause", "disable"].contains(action) { asks += 1; message["n"] = asks; guide.clear() }
         message["text"] = text
         message["id"] = id
         if only { message["only"] = true }
@@ -484,6 +494,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         title.imagePosition = .imageLeading
         title.alignment = .left
         button(stop, nil, "停止", #selector(stopNow), .systemRed)
+        button(unmark, nil, "收起标注", #selector(unmarkNow), blue)
+        guide.gone = { [weak self] in self?.render() }
         button(closeButton, "xmark.circle.fill", "收起并关麦", #selector(collapse))
         closeButton.isHidden = true
         surface.hover = { [weak self] inside in self?.closeButton.isHidden = !inside; self?.bubble.hover(inside) }
@@ -551,7 +563,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         input.insertionPointColor = blue
         input.setAccessibilityLabel("输入电脑操作指令")
         input.submit = { [weak self] in self?.submit() }
-        input.cancel = { [weak self] in self?.finishEditing(); self?.render() }
+        // Esc (once the input method has its turn) takes a frame down first.
+        input.cancel = { [weak self] in if self?.guide.shown == true { self?.guide.clear() } else { self?.finishEditing(); self?.render() } }
         input.changed = { [weak self] in self?.render() }
         box.wantsLayer = true
         box.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
@@ -910,6 +923,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     private func suspendForLock() {
         if phase == "active" || phase == "stopping" || yieldId != nil { emit("pause"); lockPaused = true }
         keepAwake(false)
+        guide.clear()
         activityTimer?.invalidate()
         activityTimer = nil
         collapse()
@@ -925,6 +939,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if !down { keyHeld = false; return }
         guard !keyHeld, recorder == nil else { return }
         keyHeld = true
+        // A frame on screen: the first press only takes it down.
+        if guide.shown { return guide.clear() }
         // Shown but not listening (typing, or a reply on screen): the shortcut opens the microphone.
         if !hidden { if voice != nil || awaitingPermission { collapse() } else { toggleVoice() }; return }
         hidden = false
@@ -1015,6 +1031,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         clipRestore()
+        guide.clear()
         trackInputOff()
         cancelVoice()
         if let hotkey { UnregisterEventHotKey(hotkey) }
@@ -1104,6 +1121,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         render()
         emit("stop")
     }
+    @objc func unmarkNow() { guide.clear() }
     @objc func collapse() {
         hidden = true
         if recorder != nil { endRecording(nil); hidden = true }
@@ -1135,6 +1153,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         _ = item((hidden ? "唤醒语音   " : "收起并关麦   ") + shortcut, "toggle")
         _ = item("输入指令", "edit")
+        item("只教我：圈出来，你自己点", "teach").state = teach ? .on : .off
         if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
         if let v = newVersion { _ = item("安装新版本 \(v)…", "update") }
         #if DEEPFALL_SPARKLE
@@ -1303,6 +1322,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             render()
             emit(action)
         case "edit": edit()
+        case "teach": teach.toggle(); teachAt = ProcessInfo.processInfo.systemUptime; say(teach ? "只教我：我只圈出来不动手，你自己点" : "回到替你操作")
         case "settings": openSettings()
         case "trace": toggleTrace()
         case "reply": hidden = false; showReply = true; render()
@@ -1437,6 +1457,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             }
             return
         case "quit": NSApp.terminate(nil); return
+        // Only for the line just sent and only once it settled; the reply above it is its line.
+        case "mark": if data["n"] as? Int == asks, phase == "ready" { guide.show(data, text: reply) }
         case "unsent": submitted = false; note((input.history.last ?? "快捷动作") + " · 未发送"); return
         case "memo": memo = data["items"] as? [String] ?? []; settings.changed(); return
         case "memoSaved", "memoError":
@@ -1536,7 +1558,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let beating = phase == "active" && yieldId == nil && !beat.isEmpty
         // Open during a task, and after it while its reply or receipt is on screen.
         let tracing = traceOn && !editing && (running || (showReply || finished) && !log.string.isEmpty)
-        let compact: CGFloat = editing ? (running ? 270 : 232) : (running ? (beating ? 300 : 256) : 188)
+        let marking = guide.shown && !running
+        let compact: CGFloat = (editing ? (running ? 270 : 232) : (running ? (beating ? 300 : 256) : 188)) + (marking ? 64 : 0)
         // A notice or the handoff line is shown whole: the bar widens for it instead of cutting it off.
         let aside = yieldId != nil ? idleLabel : notice
         let said = ceil((aside as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width)
@@ -1585,7 +1608,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         glass.layer?.cornerRadius = 17
         let listening = voice != nil
         let status = ["active": "在忙", "stopping": "正在停", "blocked": "要你看下", "paused": "歇会儿"]
-        let state = finished ? "已完成" : beating ? beat : status[phase] ?? "Deepfall"
+        let state = finished ? "已完成" : beating ? beat : status[phase] ?? (teach ? "只教我" : "Deepfall")
         let prompt = pending != nil ? "识别中" : voice.map { !$0.watch.ready ? "准备中…" : $0.gate.speaking ? "在听你说…" : "正在听" } ?? "点击打字"
         let label = yieldId != nil ? idleLabel : notice.isEmpty ? prompt : notice
         if !finished && !running && !listening, let logo = whale.image {
@@ -1605,11 +1628,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let micX = width - (running ? 81 : 36)
         // After a task the arrow stays while there is a log to open again.
         let peeking = !editing && (running || tracing || (showReply || finished) && !log.string.isEmpty)
-        let right = peeking ? micX - 24 : micX
+        let right = (peeking ? micX - 24 : micX) - (marking ? 64 : 0)
+        unmark.isHidden = !marking
+        unmark.frame = NSRect(x: right + 2, y: y + 2, width: 60, height: 24)
         title.frame = NSRect(x: 14, y: y, width: right - 15, height: 28)
         title.isHidden = editing
         // The bar's title is hidden while typing, so a notice shows in the empty box instead.
-        input.placeholder = editing ? notice : ""
+        input.placeholder = editing ? notice.isEmpty && teach ? "只教我：想学哪一步？我圈出来你自己点" : notice : ""
         closeButton.frame = NSRect(x: 1, y: height - 16, width: 22, height: 22)
         stop.isHidden = !running
         stop.frame = NSRect(x: width - 49, y: y + 2, width: 42, height: 24)

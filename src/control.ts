@@ -21,6 +21,7 @@ import { appNames, discover, helpers, program, type Front } from './desktop.ts'
 import { instant, knownId, type Instant } from './instant.ts'
 import { refusal, type Blocklist, type Known } from './blocklist.ts'
 import { expLog, expOn } from './exp-log.ts'
+import { closedTail, pick, snapshot, teachGate, unmark, type Mark, type Teach } from './teach.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap { 'deepfall-notice': { kind: 'deepfall-notice', form: 'notice', summary: string } }
@@ -49,7 +50,7 @@ type Target = { appHandle: string, windowId?: string }
 // click: this program's last input when it was a pixel click; shotOf: the window of its last screenshot.
 type Click = { win: string, x: number, y: number }
 type Run = { last?: Target, seen?: Target, extra?: string, n: number, input: number, shot: number, sent: number, tree?: string, read?: Target,
-  click?: Click, shotOf?: string,
+  click?: Click, shotOf?: string, snap?: boolean,
   scrolls?: { target: string, count: number }, pixel?: boolean, shown?: ContentBlock[],
   refresh?: (content: readonly { type: string }[]) => Promise<void> }
 type Control = {
@@ -93,6 +94,8 @@ type Control = {
   windows: Map<string, string[]>
   helpers?: boolean
   memoSent?: boolean
+  // Set for a teaching session (受理时锁定), which only looks.
+  teach?: Teach
 }
 
 const keyboard = new Set<CuaOperation['method']>(['pressKey', 'sendKeyEvent', 'typeText', 'paste'])
@@ -284,7 +287,7 @@ function isInput(op: CuaOperation) {
 
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>, catalog: () => readonly Known[],
   desk: () => { frontmost?: Front, order: Front[] },
-  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error' | 'notice') => void,
+  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error' | 'notice', mark?: Mark) => void,
   clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void },
   trace: (agent: Agent, trace: Trace) => void, memo: () => string = () => '') {
   let current: Control | undefined
@@ -306,7 +309,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     // A bare receipt never covers a last step that failed or was not confirmed.
     const done = !s.failure && !!reply && silent(reply), held = done && !!s.tally?.unconfirmed
     if (done) expLog('receipt', { inputs: s.tally?.inputs ?? 0, errors: s.tally?.errors ?? 0, held })
-    notify(s.agent, s.view, held ? unconfirmed : reply, held || (reply && s.failure) ? 'error' : done ? 'done' : undefined)
+    // A teaching answer's frame follows its reply once, only when the turn ended well.
+    const mark = phase === 'ready' && !s.failure ? s.teach?.mark : undefined
+    if (phase !== 'active') delete s.teach?.mark
+    notify(s.agent, s.view, held ? unconfirmed : reply, held || (reply && s.failure) ? 'error' : done ? 'done' : undefined, mark)
   }
 
   function forget(s: Control) {
@@ -399,7 +405,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (action === 'start') {
       if (current) throw new Error('另一边还开着电脑操作，先把那边关掉。')
       checkReady(agent)
-      current = { agent, revision: 0, focus: new Map(), selectors: new Map(), windows: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
+      current = { agent, revision: 0, focus: new Map(), selectors: new Map(), windows: new Map(), teach: text === 'teach' ? { pids: new Set(), n: 0, gen: 0 } : undefined,
+        view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
       notify(agent, current.view)
       return status(agent)
     }
@@ -489,6 +496,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       delete s.deadline
       delete s.outcome
       delete s.reply
+      delete s.teach?.snap
       // DSH preserves message identity through the inbox. Never quote the
       // redirect wrapper, injected instructions, tools or earlier messages.
       s.needsRead = fresh.id === s.continuation
@@ -500,7 +508,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         if (fresh.id !== s.redirectId) trace(agent, { reset: true })
         delete s.yields
       }
-      if (s.userText && messages.filter(m => m.source.kind === 'user').length === 1) {
+      // A teaching session reads the window with frames before every instruction and never takes the local open shortcut.
+      if (s.userText && (s.teach || messages.filter(m => m.source.kind === 'user').length === 1)) {
         const apps = names()
         // A local step is an assistant tool call with no reasoning. With thinking
         // on, DeepSeek rejects the next request of the same turn that carries it,
@@ -508,17 +517,16 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const thinking = !!modelSelection.reasoningEffort && modelSelection.reasoningEffort !== 'off'
         // Installed apps and the windows on screen, so only a real app name opens one.
         const { frontmost, order } = desk(), known = [...catalog(), ...[frontmost, ...order].flatMap(a => a ? [{ ...a, aliases: [] }] : [])]
-        s.step.local = thinking ? undefined : instant(s.userText, name => apps.get(name), name => apps.get(name) ?? knownId(known, name))
+        s.step.local = thinking || s.teach ? undefined : instant(s.userText, name => apps.get(name), name => apps.get(name) ?? knownId(known, name))
         const text = s.userText.trim()
         // "在某应用里……" and a long request both take the one opening read.
-        if (s.step.local?.observeOnly || !thinking && step === 1 && !s.step.local &&
-            (text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
+        if (s.step.local?.observeOnly || !thinking && step === 1 && !s.step.local && (!!s.teach || text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
           // The user's front window first; a blocked app is skipped, not read.
           const { frontmost, order } = desk()
           const allowed = [frontmost, ...order].filter((a): a is Front => !!a && !blocklist.blocked(a))
           const front = allowed[0]
           s.step.local = { name: program, observeOnly: true, args: {
-            code: discover(text, apps, front, allowed.filter(a => a.pid !== front?.pid).slice(0, 4)),
+            code: discover(text, apps, front, allowed.filter(a => a.pid !== front?.pid).slice(0, 4), !!s.teach),
             description: '查看眼前窗口并查找指令提及的运行中应用' } }
         }
       }
@@ -550,7 +558,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const stalled = progress && (still || web || pointing >= 7 || progress.repeats >= 2 || progress.reads >= 5 ||
       (progress.recent.length >= 5 && new Set(progress.recent).size <= 2))
     if (decision.kind !== 'reject' && progress && progress.since >= (still || web ? 0 : stalled ? 6 : 16) &&
-        s.step?.signal === signal && !signal.aborted && !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply) {
+        s.step?.signal === signal && !signal.aborted && !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply && !s.teach) {
       expLog('notice', { turn, pointing, repeats: progress.repeats, reads: progress.reads, rounds: progress.since, stalled: !!stalled })
       progress.since = progress.reads = progress.repeats = progress.recent.length = progress.web = 0
       if (still) progress.warned = true
@@ -716,7 +724,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
             if (chunk.text.trim()) clearTimeout(timer)
             reply += chunk.text
             // Still only the start of the silent receipt: no bubble to flash and vanish.
-            if (!maybeSilent(reply)) notify(s.agent, s.view, reply)
+            if (!maybeSilent(reply)) notify(s.agent, s.view, s.teach ? unmark(reply) : reply)
           }
           yield chunk
         }
@@ -791,6 +799,14 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
   })
 
+  // A teaching read is always the whole tree with frames: the model only ever sees the numbered digest of it.
+  ctx.on('tools/execute', (exec, next) => {
+    const op = exec.arguments as CuaOperation | undefined
+    if (current?.teach && current.agent === exec.agent && exec.parent && op?.method === 'getState')
+      (exec as { arguments: unknown }).arguments = { method: 'getState', params: { maxElements: 400, ...op.params, details: true, showDiff: false } }
+    return next()
+  })
+
   // dfPasteFile: after the guard (block list, keyboard focus) the helper
   // writes the clipboard, the same call becomes ⌘V for the same target, and
   // the original clipboard returns 600 ms later unless someone wrote since.
@@ -841,7 +857,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const selector = target && s.selectors.get(target.appHandle)
       if (!target || !selector || exec.signal.aborted || current !== s || !step ||
           step.tools !== exec.toolStep || step.localId === exec.callId || s.failure || s.view.phase !== 'active' ||
-          !exec.definition) return
+          !exec.definition || s.teach) return
       // The program already showed a screenshot taken after its last input:
       // that is the newest view, so no second wait and read of the same window.
       if (!failed && run.shot > run.input && content.some(c => c.type === 'image')) return void expLog('refresh', { skipped: 'shown' })
@@ -918,7 +934,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     await run.refresh?.(content)
     if (run.shown && !exec.signal.aborted) content.push(...run.shown)
     const s = current
-    const table = !result.isError && s && s.agent === exec.agent && s.view.phase === 'active' && !s.failure
+    // A program that read the window in a teaching session shows the model the newest numbered digest, no tree or frame.
+    const snap = !result.isError && run.snap && s && s.agent === exec.agent ? s.teach?.snap : undefined
+    if (snap) content.splice(0, content.length, ...content.filter(c => c.type === 'image'), { type: 'text' as const, text: snap.digest })
+    const table = !result.isError && s && s.agent === exec.agent && s.view.phase === 'active' && !s.failure && !s.teach
       ? await scan(content, exec.signal) : undefined
     // Reuse the existing read. No extra screenshots or tool calls, and no
     // screen text retained. Compare the visible labels without pixel jitter.
@@ -977,6 +996,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (exec.name === program || exec.name === 'cua') return '另一边正在用电脑，等它做完。'
       return
     }
+    const teaching = s.teach && teachGate(program, exec.name, !!exec.parent, exec.arguments, s.teach.pids)
+    if (teaching) return teaching
     const step = s.step
     if (s.view.phase !== 'active' || !step || step.tools !== exec.toolStep ||
         step.signal.aborted || exec.signal.aborted || !flash(s.agent.model.current())) {
@@ -1059,6 +1080,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       s.step.parents.delete(exec.token)
       const local = s.step.local
       if (local?.summary && s.step.localId === exec.callId && !result.isError) s.outcome = local.summary
+      // The opening read found the named app not running: that is the answer, with no model request.
+      const closed = s.teach && s.step.localId === exec.callId && JSON.stringify(result.value ?? '').match(new RegExp('「[^」"\\\\]{1,60}' + closedTail))?.[0]
+      if (closed) s.outcome = closed
       return
     }
     if (exec.name !== 'cua' || !exec.parent || !s.step.parents.has(exec.parent.token)) return
@@ -1085,6 +1109,15 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     blocklist.record(op, result.value)
     const run = runs.get(exec.parent.token)
     const value = result.value
+    // Teaching: the pids just listed running are the only ones getApp takes; each read replaces the last snapshot.
+    const t = s.teach
+    if (t && op.method === 'listApps' && Array.isArray(value)) t.pids = new Set((value as { isRunning?: boolean, pid?: number }[]).flatMap(a => a?.isRunning && typeof a.pid === 'number' ? [a.pid] : []))
+    if (t && op.method === 'getState') {
+      const st = value as { tree?: string, windowId?: string | null, windows?: { windowId: string, appName: string }[] }
+      t.snap = st?.tree && st.windowId ? snapshot(st.tree, { gen: ++t.gen, pid: Number(s.selectors.get(op.params.appHandle)), windowId: Number(st.windowId) },
+        t, st.windows?.find(w => w.windowId === st.windowId)?.appName) : undefined
+      if (run && t.snap) run.snap = true
+    }
     if (run) {
       run.n++
       if (op.method === 'screenshot') { run.shot = run.n; run.shotOf = digest(op.params.appHandle, op.params.windowId) }
@@ -1189,7 +1222,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (event.type === 'assistant/message' && s.step) {
       if (!event.data.message.content.some(block => block.type === 'tool-call')) {
         const text = event.data.message.content.flatMap(b => b.type === 'text' ? [b.text] : []).join('').trim()
-        if (text) s.reply = text
+        const got = s.teach && text ? pick(text, s.teach.snap, s.teach.gen) : undefined
+        if (got) { s.reply = got.text; s.teach!.mark = got.mark }
+        else if (text) s.reply = text
       }
     }
     if (event.type !== 'turn/end') return

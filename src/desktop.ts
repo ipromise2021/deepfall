@@ -1,6 +1,7 @@
 // Local decisions use DSH's own tool. No additional desktop tool
 // or window/element abstraction is exposed to the planner.
 import type { Known } from './blocklist.ts'
+import { closedTail } from './teach.ts'
 
 export const program = 'cua_run_code'
 
@@ -116,7 +117,7 @@ var dfEnough = (brief, words, appName) => {
 }
 // The opening read: target app, its one window and its tree with the request's
 // words; a screenshot the post-execute scan reuses only when the tree is not enough.
-var dfDiscover = async (head, aliases, front, order, words) => {
+var dfDiscover = async (head, aliases, front, order, words, teach) => {
   const show = a => a.name + " | " + a.id + " | " + a.pid
   inspect("frontmost: " + (front ? show(front) : "未知") + "\nwindowOrder: " + JSON.stringify(order.map(show)))
   const caps = await cua.getCapabilities()
@@ -130,7 +131,8 @@ var dfDiscover = async (head, aliases, front, order, words) => {
   const named = apps.filter(a => a.pid && (aliases.some(([,id]) => id === a.id) || candidates.some(c => c.id === a.id)))
   // A stopped target or a short alias is not a reason to inspect another
   // application's document. Let Flash resolve the target from the app list.
-  if (!named.length && (aliases.length || /打开|启动|切换到|进入|\b(?:open|launch|start|switch to)\b/iu.test(head))) return
+  if (!named.length && (aliases.length || /打开|启动|切换到|进入|\b(?:open|launch|start|switch to)\b/iu.test(head)))
+    return teach && aliases.length ? inspect("「" + aliases[0][0] + "${closedTail}") : undefined
   const match = named.length ? (named.length === 1 ? named[0] : undefined) : front && apps.find(a => a.pid === front.pid)
   if (!match || /deepfall/i.test(match.displayName + " " + match.id)) return
   const app = await cua.getApp(String(match.pid))
@@ -142,6 +144,8 @@ var dfDiscover = async (head, aliases, front, order, words) => {
   const list = windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds])
   if (!pick) return inspect({ dfApp: match.displayName, windows: list }), { app }
   const win = await app.getWindow(pick.windowId)
+  // Teaching only looks: the whole tree with frames, which the host turns into a numbered digest.
+  if (teach) return inspect(await win.getAccessibilityTree({ details: true, maxElements: 400 })), { app, win }
   const brief = await dfFind(win, words, 12000), shot = !dfEnough(brief, words, match.displayName)
   inspect("dfApp = 应用「" + match.displayName + "」的对象，dfWin = 窗口 " + pick.windowId + " 的对象，均可直接调用。" + (targets.length === 1 ? "" :
     "dfWin 是该应用最前面的窗口，下面只读了它；若用户原话指的是列表里的别的窗口，用 dfApp.getWindow(id) 切换：" + JSON.stringify(list)), brief)
@@ -350,7 +354,7 @@ export type Front = { name: string, id: string, pid: number }
 // Hints only. A name in the request never grants access or chooses a window.
 // One running app the request names is read first, otherwise the front app;
 // the caller has already removed blocked apps from the front candidates.
-export function discover(text: string, names: ReadonlyMap<string, string>, front?: Front, order: Front[] = []) {
+export function discover(text: string, names: ReadonlyMap<string, string>, front?: Front, order: Front[] = [], teach = false) {
   const head = text.split(/[，,。；;\n]/u, 1)[0].slice(0, 120).toLowerCase()
   const aliases = [...names].filter(([name]) => name.length > 1 && head.includes(name.toLowerCase()))
   // Generic words from the request: quoted text, codes such as order numbers, short phrases.
@@ -358,7 +362,7 @@ export function discover(text: string, names: ReadonlyMap<string, string>, front
     .concat(text.match(/[A-Za-z0-9][\w.-]{2,}/g) ?? [], text.split(/[\s，,。；;：:、！!？?“”"「」『』‘’'（）()]+|的|和|与|把|将|并|再|然后/u)
       .filter(w => w && w.length >= 2 && w.length <= 6)))].slice(0, 8)
   return String.raw`
-var dfFound = typeof dfDiscover === "function" ? await dfDiscover(${JSON.stringify(head)},${JSON.stringify(aliases)},${JSON.stringify(front ?? null)},${JSON.stringify(order)},${JSON.stringify(words)}) : undefined
+var dfFound = typeof dfDiscover === "function" ? await dfDiscover(${JSON.stringify(head)},${JSON.stringify(aliases)},${JSON.stringify(front ?? null)},${JSON.stringify(order)},${JSON.stringify(words)}${teach ? ',true' : ''}) : undefined
 var dfApp = dfFound?.app, dfWin = dfFound?.win, dfTree = undefined
 `
 }
