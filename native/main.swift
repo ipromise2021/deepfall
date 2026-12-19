@@ -568,10 +568,24 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // Not readLine(): it holds stdin's FILE lock while it waits, and Foundation's XPath, which
+        // Sparkle runs on the main thread for the appcast, takes that lock and would wait forever.
         DispatchQueue.global(qos: .userInitiated).async {
-            while let line = readLine() {
+            var pending = [UInt8](), chunk = [UInt8](repeating: 0, count: 4096)
+            let deliver = { (bytes: ArraySlice<UInt8>) in
+                let line = String(decoding: bytes.last == 13 ? bytes.dropLast() : bytes, as: UTF8.self)
                 DispatchQueue.main.async { self.receive(line) }
             }
+            while true {
+                let n = Darwin.read(STDIN_FILENO, &chunk, chunk.count)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { break }
+                pending += chunk[..<n]
+                var start = 0
+                while let i = pending[start...].firstIndex(of: 10) { deliver(pending[start..<i]); start = i + 1 }
+                pending.removeFirst(start)
+            }
+            if !pending.isEmpty { deliver(pending[...]) }
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }

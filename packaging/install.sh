@@ -116,9 +116,13 @@ else
 fi
 echo "安装 Deepfall 插件…"
 progress 80 "安装 Deepfall 插件"
+# pnpm takes an installed copy of the same version as up to date even with files missing, so a
+# reinstall of that version, or of a copy missing its version file, unpacks it afresh.
+[ -f "$pkg/package.json" ] && [ "$(node -p 'require(process.argv[1]).version' "$pkg/package.json" 2>/dev/null)" != \
+  "$(node -p 'require(process.argv[1]).version' "$work/package/package.json")" ] || rm -rf "$pkg"
 PATH="$DEEPFALL_HOST/node_modules/.bin:$PATH" DSH_HOME="$DEEPFALL_HOME" \
   dsh plugin --profile deepfall add "$tgz" --config.update-notifier=false </dev/null
-[ -x "$pkg/bin/deepfall" ] || fail "插件没有装好：$pkg"
+[ -x "$pkg/bin/deepfall" ] && [ -f "$pkg/lib/index.js" ] || fail "插件没有装好：$pkg"
 # Run from inside the dmg's app: the window border animator it carries goes into the host.
 case "$0" in */Contents/Resources/install.sh)
   "$pkg/bin/deepfall" animator "${0%/Contents/Resources/install.sh}" || echo "窗口蓝框动画没有装上，不影响操作电脑。" ;;
