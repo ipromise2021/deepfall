@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/Deepfall-0.16.1.dmg"><strong>下载 Deepfall-0.16.1.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
+  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17.0/Deepfall-0.17.0.dmg"><strong>下载 Deepfall-0.17.0.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
 </p>
 
 <p align="center">
@@ -16,9 +16,24 @@
 
 - **说人话就行。** 按快捷键直接开口，或点一下小窗打字。Chrome、WPS、Finder 和其他桌面应用，它自己点、自己输、自己核对。
 - **不跟你抢鼠标。** 你在别的应用里动鼠标、滚动、打字，它照常干活；你一碰它正在操作的那个应用，它立刻停手让给你，等你停手 3 秒，重新看一遍窗口再接着做。
-- **下载即用，不动你的环境。** 一个约 2.3 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
+- **下载即用，不动你的环境。** 一个约 3.3 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
 
 > 目前是**实验版**。长任务可能要几分钟，复杂界面仍可能出错。先在没有隐私内容的窗口里试，重要操作让它停在确认前。
+
+## 0.17.0 新亮点
+
+- **应用自己更新，点一次就好。** `.dmg` 装的 Deepfall 内置 [Sparkle 2](https://sparkle-project.org) 应用内更新：打开时查一次，之后每 12 小时再看一次。有新版会弹窗问你，点一次“安装更新”就是全部确认；手上有任务在跑，它先等这件事做完再升级，等的时候小窗会写明，顶栏菜单里也能“这次先跳过”。新版清单和安装包都带签名校验，对不上就不装。
+- **“启动时自动检查更新”随时能关。** 在设置 › 关于与卸载 › 更新里，默认打开；关掉后不再自动联网检查，想查时点“检查更新”。用命令行或 npm 装的没有内置更新程序，照旧点“检查更新”打开发布页手动升级。
+- **开箱就有窗口蓝框和指针动画。** 操作软件时窗口边缘亮起蓝框、指针飞到要点的地方，一眼看清它在点哪。动画程序来自 DSH 官方、随 `.dmg` 一起签名公证。不想要就在设置 › 体验里关掉“操作时显示蓝框和指针动画”，只静态标出位置，会略快一点。
+- **几处不该停的不再停。** 手轻搭在鼠标上不再让任务卡住；还没选定要操作的软件时，你在别处打字（比如输密码）不会把它叫停；做完的事不再误报成“没核实”；说“打开某某再做某事”时，不会去打开一个不存在的应用。
+- **升级失败能自己修好。** 升级中途出错时点“重试”，会重新装一遍随包带的插件，缺了文件的旧插件也能补齐；查更新时小窗不再卡住。
+
+<p align="center">
+  <img src="assets/v017-settings-experience.png" width="48%" alt="设置窗“体验”：第一个开关“操作时显示蓝框和指针动画”已打开，说明写着操作软件时窗口边缘亮起蓝框、指针飞到要点的地方，关掉后只静态标出位置、会略快一点；下面是默认展开实时操作与代码抽屉、没有麦克风时提示改用打字两个开关，以及思考等级“关闭／低／中／高”四档">
+  <img src="assets/v017-settings-about-update.png" width="48%" alt="设置窗“关于与卸载”：版本 0.17.0，后台宿主、悬浮小窗运行中，登录时自动启动已开启；“更新”一栏里“启动时自动检查更新”开关已打开，说明写着打开 Deepfall 时自动看有没有新版、之后每 12 小时再看一次，下面一行写着有新版会弹窗问你、点一次“安装更新”就好、手上有活会等做完再升级，右边是“检查更新”按钮">
+</p>
+
+**从 0.16.x 升级**：旧版还没有内置更新，这一次请手动下载 0.17.0 的 `.dmg` 覆盖安装（见下面的[从旧版升级](#从旧版升级)）。装好 0.17.0 以后，新版本都会自己找上门。
 
 ## 0.16.1 修复与体验
 
@@ -131,7 +146,7 @@
 每截一张图，小窗会在本机用苹果自带的文字识别扫一遍，把屏幕上能点的文字和色块连同像素坐标整理成一张表交给 Flash。Flash 不用自己猜位置，自绘界面、网页画布这类没有标准控件的地方也能点准。扫描有时间上限，超时或失败就照常用原图，不拖慢任务。
 
 **2. 提速：能后台点就不抢前台，能一次做完就不来回问**
-优先按控件编号在后台点击和输入，不把应用拽到前台。默认关闭光标飞行动画，点击不用等光标飞过去。同一画面上的一组动作合成一段程序一次做完，末尾只核对一次。明确的计算和打开应用走本机快捷路径，不等模型。你一呼出小窗，会话就在后台预热。
+优先按控件编号在后台点击和输入，不把应用拽到前台。蓝框和指针动画默认打开，方便看清它在点哪；想再快一点可以在设置 › 体验里关掉。同一画面上的一组动作合成一段程序一次做完，末尾只核对一次。明确的计算和打开应用走本机快捷路径，不等模型。你一呼出小窗，会话就在后台预热。
 
 **3. 独立进程，和你日常的 DSH 隔离**
 Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 后台：独立进程、独立数据目录、独立插件清单，由系统托管。它只装配电脑操作需要的官方部件，不加载你日常 DSH 里的插件、全局钩子、规则文件、技能和补丁，也不读你项目里的 AGENTS.md。你那边怎么折腾都不影响它，它也不动你那边的任何文件。
@@ -148,14 +163,14 @@ Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/de
 
 ### 方式一（推荐，零终端）：下载 `.dmg`
 
-1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.1) 下载 **[`Deepfall-0.16.1.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/Deepfall-0.16.1.dmg)**（约 2.3 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
+1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.17.0) 下载 **[`Deepfall-0.17.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17.0/Deepfall-0.17.0.dmg)**（约 3.3 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
 2. 打开 `.dmg`，把 `Deepfall` 拖进“应用程序”，再双击打开。
 3. 第一次安装就跟着 5 步新手引导走完：引导会联网自动装好专用后台（新电脑没装过 DSH 或 Node.js 也会自动装好，通常 1～2 分钟，不碰你的日常 DSH），帮你连上 DeepSeek、打开系统权限、选好唤醒快捷键，最后试跑一句。从旧版升级的，双击打开新应用一次即可，见上面的[从旧版升级](#从旧版升级)。
 
 ### 方式二：命令行安装
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/install.sh | sh
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17.0/install.sh | sh
 ```
 
 安装器会校验发布包，缺 Node.js 时装一份只给 Deepfall 用的独立运行时，装好专用 DSH 宿主（0.3.0-rc.3）和插件，把 `Deepfall.app` 放进 `~/Applications` 并启动。需要能访问 GitHub、npm 和 DeepSeek，缺 Node 时还要访问 nodejs.org。重跑同一条命令就是重装。
@@ -165,7 +180,7 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16
 日常 DSH 里已有官方登录或密钥的，在引导的“连接”一步或设置窗“DeepSeek 账号”里一键复用。没有的话，到 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 拿一个 API Key 粘贴进去，验证通过后才存进本机钥匙串。命令行安装也可以加 `--setup-key`：
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.1/install.sh | sh -s -- --setup-key
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17.0/install.sh | sh -s -- --setup-key
 ```
 
 Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把密钥填进小窗的输入框。
@@ -177,9 +192,9 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 <details>
 <summary><strong>手动安装、从源码构建、换路径</strong></summary>
 
-- **手动下载发布包**　从 [v0.16.1 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.1) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.16.1.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.16.1.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
+- **手动下载发布包**　从 [v0.17.0 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.17.0) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.17.0.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.17.0.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
 - **指定版本**　`DEEPFALL_VERSION=x.y.z sh install.sh` 安装某一个发布版本；不指定时安装最新发布版本。
-- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.16.1.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
+- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.17.0.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
 - **换路径**　`DEEPFALL_HOME`、`DEEPFALL_HOST`、`DAILY_DSH_HOME`、`DEEPFALL_NODE_DIR` 可分别覆盖数据目录、宿主目录、日常 DSH 目录和 node 所在目录。
 
 </details>
@@ -201,7 +216,7 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 | 再看一眼刚才的回答 | 菜单里“查看最近回复”“复制最近回复”。 |
 | 清空上下文重新开始 | 菜单里“结束对话”。 |
 | 改设置 | 菜单里“设置…”（<kbd>⌘</kbd> + <kbd>,</kbd>）。 |
-| 检查新版本 | 设置 › 关于与卸载 › “检查更新”，有新版会打开发布页。 |
+| 检查新版本 | `.dmg` 装的默认自己检查，也可以在设置 › 关于与卸载 › “检查更新”手动查，有新版弹窗问你，点“安装更新”即可。命令行或 npm 装的点“检查更新”会打开发布页。 |
 | 完全退出 | 菜单里“退出 Deepfall”。后台一起退出，不会偷偷重启。 |
 
 ### 自定义唤醒快捷键
@@ -241,6 +256,7 @@ Deepfall 的后台由系统（`launchd`）托管，经已签名的 `Deepfall` �
 - **桌面、下载、文稿。** 第一次要读这几个文件夹里的文件时，系统以 **Deepfall** 的名义询问一次，并写明用途；拒绝后可以在设置窗“系统权限”里前往系统设置重新打开。它只读你点名的文件或让它整理的文件夹，不会为了试探权限去翻别的目录。
 - **日历和提醒事项。** 第一次让它新建提醒或日程时，系统会为“提醒事项”和“日历”各问一次授权，由小窗 **Deepfall** 申请；拒绝后它不再追问，可以随时在系统设置里改。
 - **和日常 DSH 的两处交集。** 一是登录：选择复用日常 DSH 登录时，Deepfall 读取日常 DSH 已保存的登录来连 DeepSeek；存了专用 API Key 后就完全用自己的。二是系统授权：辅助功能和屏幕录制授给官方的 DSH Computer Use 辅助程序。除此之外互不相干。
+- **检查更新。** 只下载一份签过名的版本清单，不上传你的个人信息；关掉“启动时自动检查更新”后不再自动联网检查。
 - **诊断信息不带隐私。** 设置窗里“复制诊断信息”只含版本、架构和运行状态，不含密钥、用户名或文件路径。
 
 > Deepfall 干活时，不要同时让日常 DSH 也执行电脑操作。一台电脑只有一套键鼠，两边会互相干扰。
@@ -287,7 +303,8 @@ Deepfall 由社区独立维护，与 DeepSeek 和 OpenAI 无官方隶属关系�
 
 | 项目 | 借鉴了什么 | 许可 |
 | --- | --- | --- |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 插件框架与[电脑操作能力](https://api-docs.deepseek.com/zh-cn/guides/computer_use/) | [MIT](third-party/LICENSE.DSH) |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 插件框架、[电脑操作能力](https://api-docs.deepseek.com/zh-cn/guides/computer_use/)，以及随应用分发的窗口蓝框和指针动画程序 | [MIT](third-party/LICENSE.DSH) |
+| [Sparkle](https://github.com/sparkle-project/Sparkle) | `.dmg` 版的应用内自动更新与签名校验 | [MIT](third-party/LICENSE.Sparkle) |
 | [Freefall](https://github.com/walidboulanouar/freefall) | 快捷操作、重复动作反馈的思路，设置窗口的布局 | [MIT](third-party/LICENSE.Freefall) |
 | [Peekaboo](https://github.com/steipete/Peekaboo) | 菜单直达、文件对话框按路径跳转、剪贴板临时写入后还原的做法 | [MIT](third-party/LICENSE.Peekaboo) |
 | [Cua](https://github.com/trycua/cua) | 菜单栏直接调用、匹配不上就不动的做法 | [MIT](third-party/LICENSE.Cua) |
