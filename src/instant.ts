@@ -1,5 +1,5 @@
 import type { Known } from './blocklist.ts'
-import { observe, openApp, program } from './desktop.ts'
+import { openApp, program } from './desktop.ts'
 
 // Like Freefall instant, match the entire request or leave it to the planner.
 // Quoted text and the lines below a header are data, never command syntax.
@@ -7,6 +7,7 @@ export type Instant = {
   name: string
   args: Record<string, unknown>
   summary?: string
+  // The caller fills the opening read (dfDiscover) for this one request.
   observeOnly?: boolean
 }
 
@@ -50,5 +51,5 @@ export function instant(text: string, localizedId: (name: string) => string | un
   if (!/切换|切到|点按|点击|选中|选择|输入|写入|显示|调到|调至|拖到|改成|改为|设置为|打开|查找|搜索/u.test(action)) return
   const id = localizedId(app)
   if (/deepfall/iu.test(id ?? '')) return
-  return { name: program, observeOnly: true, args: { code: observe(app, id), description: '读取指定应用的窗口和控件' } }
+  return { name: program, observeOnly: true, args: {} }
 }

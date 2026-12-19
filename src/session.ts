@@ -22,14 +22,16 @@ const identity = '你是 Deepfall，在用户的 Mac 上替用户操作桌面应
 // program SDK and the guidance of tools it allows. Others are emptied, which
 // withdraws them; restricted tools already drop their own guidance.
 const kept = new Set(['harness:identity', persona, 'computer-use:dsh-cua', 'flash-control:desktop', 'tools:ptc-only', 'tools:sdk',
-  'tool:jobs', ...[program, ...open].map(name => `tool:${name}`)])
+  ...[program, ...open].map(name => `tool:${name}`)])
 // Runtime context kept: the working directory and the sandbox and approval
 // policies. Host URLs, source paths and other plugins' command lines go.
 const contexts = new Set(['working-directory:current', 'sandbox:policy', 'approval:policy'])
 // No preset: the official parts this panel needs, taken by name from the host
 // loader (the copies DSH already runs, never bundled). No rules files,
 // persona, skill folders, agents, schedules or plugin tools; file tools only read.
-const parts: [string, object?][] = [['tool-bash'], ['tool-fs', { write: false, edit: false }], ['tool-jobs'],
+// Commands run in the foreground only: no job tools, and bash offers no run_in_background
+// even where the host has a job service.
+const parts: [string, object?][] = [['tool-bash', { enableRunInBackground: false }], ['tool-fs', { write: false, edit: false }],
   ['tool-web', { fetch: true, searchTimeoutMs: 60000 }], ['tool-skill'], ['tool-document']]
 const compaction: [string, object?][] = [['compaction-basic'],
   ['compaction-tool-result-pruner', { thresholdChars: 8192, headChars: 4096, tailChars: 1024 }]]

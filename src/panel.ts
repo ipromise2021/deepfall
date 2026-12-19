@@ -63,6 +63,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   let apps: Known[] = []
   let desk: Desk = { order: [] }
   const scans = new Map<string, (text?: string) => void>()
+  // The running panel's pipe folder, also removed when the host stops before the panel's close arrives.
+  let folder: string | undefined
   function start() {
     if (process.platform !== 'darwin') throw Error('顶部悬浮窗仅适用于 Mac。')
     const bundle = panelApp()
@@ -77,7 +79,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       // Launch Services starts Deepfall.app as its own responsible process, so the
       // microphone grant is Deepfall's, never node's or a terminal's. Two named
       // pipes in a private 0700 folder carry the JSON lines.
-      dir = mkdtempSync(join(tmpdir(), 'deepfall-panel-')); pipes = [join(dir, 'in'), join(dir, 'out')]
+      dir = folder = mkdtempSync(join(tmpdir(), 'deepfall-panel-')); pipes = [join(dir, 'in'), join(dir, 'out')]
       execFileSync('/usr/bin/mkfifo', ['-m', '600', ...pipes])
       const stdin = new Socket({ fd: openSync(pipes[0], constants.O_RDWR), readable: false, writable: true })
       // On macOS a large panel write can fill the FIFO before a socket read
@@ -187,6 +189,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     send({ type: 'quit' })
     child = undefined
     app?.stdin.end()
+    if (folder) rmSync(folder, { recursive: true, force: true })
   }, 'deepfall: stop floating panel')
   return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, clip, clipRestore, schedule, wallpaper }
 }

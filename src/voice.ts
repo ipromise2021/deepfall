@@ -8,15 +8,16 @@ import type {} from '@deepseek-ai/dsh-experimental-speech-to-text'
 // Only the panel's own recordings: deepfall-voice-<uuid>.wav in the user's temp folder.
 const recording = /^deepfall-voice-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\.wav$/i
 // DSH's SpeechFailureCode, worded for the panel; host diagnostics and paths stay out.
+const busy = '这会儿没听清，过一下再说一遍，或者直接打字。'
 const failures: Record<string, string> = {
   'sign-in-required': '语音识别需要先登录 DeepSeek 或配置 API 密钥。',
   'api-key-invalid': 'DeepSeek API 密钥无效，请检查后再试。',
   'quota-exceeded': 'DeepSeek 账户余额不足，语音识别暂不可用。',
   'invalid-audio': '录音太长或格式不对（最长 120 秒），请再说一次。',
-  'rate-limited': '语音识别暂时繁忙，请稍后再试。',
+  'rate-limited': busy,
   'timeout': '语音识别超时，请检查网络后再试。',
-  'service-unavailable': '语音识别服务暂时不可用，请稍后再试。',
-  'service-error': '语音识别服务出错，请稍后再试。',
+  'service-unavailable': busy,
+  'service-error': busy,
 }
 // The panel writes to the user's temp folder; the host's TMPDIR may be unset.
 let folders: Promise<string[]> | undefined

@@ -20,7 +20,6 @@ import { appNames, discover, helpers, program, type Front } from './desktop.ts'
 import { instant, knownId, type Instant } from './instant.ts'
 import { refusal, type Blocklist, type Known } from './blocklist.ts'
 import { expLog, expOn } from './exp-log.ts'
-import { coordProbe } from './coord-probe.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap { 'deepfall-notice': { kind: 'deepfall-notice', form: 'notice', summary: string } }
@@ -108,15 +107,13 @@ const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringi
 // DSH's native sandbox and approval. File search and editing tools, agents,
 // teams, schedules, workflows, goals, todos, plan mode and session control
 // stay hidden: they only give a no-thinking Flash more ways to pick the wrong
-// tool. Office tools appear after the office skill loads. The job tools
-// reach a command DSH moved to the background after its timeout.
-export const open = new Set(['read', 'bash', 'job_output', 'job_list', 'job_kill',
+// tool. Office tools appear after the office skill loads.
+export const open = new Set(['read', 'bash',
   'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate', 'apple_schedule', 'apple_wallpaper'])
 // A bash call without its own timeoutMs ends here instead of DSH's 120 s
 // default: one stuck command must not consume the whole task.
 const bashLimit = 15000
 const bashTimeout = `命令 ${bashLimit / 1000} 秒未结束，已终止。确需更久请显式传 timeoutMs。`
-const background = '本会话的命令只在前台运行，请去掉 run_in_background；确需更久请显式传 timeoutMs。'
 // Scripting another app raises the system automation prompt nobody can answer.
 const scripting = /\bosascript\b|tell\s+application/iu
 const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
@@ -289,11 +286,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   let current: Control | undefined
   // Protected folders this host run has read (true) or the user refused (false).
   const folders = new Map<string, boolean>()
-  const probe = expOn ? coordProbe() : undefined
 
   function status(agent: Agent): Status {
     if (current?.agent === agent) return { ...current.view }
-    return { phase: 'off', detail: current ? '另一个会话正在使用电脑操作。' : '尚未开启' }
+    return { phase: 'off', detail: current ? '另一边正在用电脑，等它做完。' : '尚未开启' }
   }
 
   function show(s: Control, phase: Phase, detail: string) {
@@ -332,17 +328,17 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const programs = ctx.get('cuaPrograms')
     const drain = async () => {
       agent.cancel({ kind: 'user' }, { keepInbox: true })
-      if (!programs) throw new Error('电脑操作服务不可用')
+      if (!programs) throw new Error('电脑操作这会儿没起来，稍等再试一下。')
       // Release just the interrupted CUA worker. A non-cooperative JS timer
       // would otherwise keep the entire stop waiting for the PTC grace period.
       if (interrupted) await programs.release(agent)
       await agent.whenIdle()
       await programs.releaseInputs(agent)
-      if (agent.status !== 'idle') throw new Error('仍有任务在运行')
+      if (agent.status !== 'idle') throw new Error('手上还有一件没做完，等它停稳再来。')
     }
     let timer: ReturnType<typeof setTimeout>
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('等待停止超时')), 6000)
+      timer = setTimeout(() => reject(new Error('等了几秒还没停稳，再点一次停止试试。')), 6000)
     })
     s.cleanup = Promise.race([drain(), deadline]).then(
       () => show(s, 'paused', queued(agent) ? pending : s.deadline ?? '已暂停，键鼠松开了。你看下窗口里最后一步。'),
@@ -357,9 +353,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   function checkReady(agent: Agent) {
     if (agent.status !== 'idle') throw new Error('请先停止当前任务。')
     if (queued(agent)) throw new Error(pending)
-    if (!flash(agent.model.current())) throw new Error('请在本会话选择官方 DeepSeek Flash。')
+    if (!flash(agent.model.current())) throw new Error('我只认官方的 DeepSeek Flash，麻烦切回去。')
     if (!ctx.get('cuaPrograms') || !ctx.tools.get(program, agent)) {
-      throw new Error('请开启自动电脑操作，并使用标准模式的会话。')
+      throw new Error('还没打开“自动电脑操作”，开一下我才能动手。')
     }
   }
 
@@ -397,14 +393,14 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   // at: when the host received the instruction, the base of its "today" even if the first step starts after midnight.
   async function command(agent: Agent, action: string, text?: string, at = Date.now()): Promise<Status> {
     if (action === 'start') {
-      if (current) throw new Error('请先关闭已开启的电脑控制。')
+      if (current) throw new Error('另一边还开着电脑操作，先把那边关掉。')
       checkReady(agent)
       current = { agent, revision: 0, focus: new Map(), selectors: new Map(), windows: new Map(), view: { phase: 'ready', detail: '输入指令，按回车开始。' } }
       notify(agent, current.view)
       return status(agent)
     }
     const s = current
-    if (!s || s.agent !== agent) throw new Error('当前会话未开启电脑控制。')
+    if (!s || s.agent !== agent) throw new Error('这边还没开始，先发一句要做什么。')
     // A submit outside ready redirects: busy through its stop until the follow-up runs.
     s.next = action === 'submit' && s.view.phase !== 'ready'
     if (s.yieldId) {
@@ -420,7 +416,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     if (action === 'submit') action = 'redirect'
     if (action === 'resume') {
-      if (s.view.phase !== 'paused') throw new Error('尚未确认停稳，请先停止。')
+      if (s.view.phase !== 'paused') throw new Error('还没停稳，先点一下停止。')
       checkReady(agent)
       s.revision++
       delete s.deadline
@@ -428,7 +424,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       return status(agent)
     }
     if (!['pause', 'stop', 'takeover', 'redirect', 'disable'].includes(action)) {
-      throw new Error('无法识别的电脑操作指令。')
+      throw new Error('这个指令我不认识。')
     }
     const request = text ?? ''
     if (action === 'redirect' && (!request.trim() || s.view.phase === 'blocked')) {
@@ -509,13 +505,14 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const { frontmost, order } = desk(), known = [...catalog(), ...[frontmost, ...order].flatMap(a => a ? [{ ...a, aliases: [] }] : [])]
         s.step.local = thinking ? undefined : instant(s.userText, name => apps.get(name), name => apps.get(name) ?? knownId(known, name))
         const text = s.userText.trim()
-        if (!thinking && step === 1 && (!s.step.local || s.step.local.observeOnly) &&
+        // "在某应用里……" and a long request both take the one opening read.
+        if (s.step.local?.observeOnly || !thinking && step === 1 && !s.step.local &&
             (text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
           // The user's front window first; a blocked app is skipped, not read.
           const { frontmost, order } = desk()
           const allowed = [frontmost, ...order].filter((a): a is Front => !!a && !blocklist.blocked(a))
           const front = allowed[0]
-          s.step.local ??= { name: program, observeOnly: true, args: {
+          s.step.local = { name: program, observeOnly: true, args: {
             code: discover(text, apps, front, allowed.filter(a => a.pid !== front?.pid).slice(0, 4)),
             description: '查看眼前窗口并查找指令提及的运行中应用' } }
         }
@@ -614,7 +611,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const call = step.local
     if (call) {
       if (s.step !== step || step.localId || !step.tools.declarations.some(t => t.name === call.name))
-        throw Error('操作已过期，未重复执行。')
+        throw Error('这一步已经过时了，我没有重做。')
       const id = brandString<ToolCallId>('deepfall_' + randomUUID().replaceAll('-', ''))
       step.localId = id
       const args = JSON.stringify(call.args)
@@ -941,10 +938,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         progress.recent.push(view)
         if (progress.recent.length > 6) progress.recent.shift()
       } else progress.recent.length = 0
-      // Measure only: a first-seen screen, this round's inputs, rounds since the last new screen.
-      const first = !!view && !progress.views.has(view)
-      if (view) progress.views.add(view)
-      progress.stale = first ? 0 : progress.stale + 1
+      // Measure only, with the experiment log on: a first-seen screen, this round's inputs, rounds since the last new screen.
+      if (expOn) {
+        const first = !!view && !progress.views.has(view)
+        if (view) progress.views.add(view)
+        progress.stale = first ? 0 : progress.stale + 1
+        expLog('round', { tool: program, first, inputs: run.sent, stale: progress.stale, refreshShot: !!run.shown })
+      }
       // A pixel click at about the same point of the same window that leaves that window's very
       // same screenshot (stored by content hash) round after round. Another window, action or point starts over.
       const after = run.shown || run.shot > run.input ? content.findLast((c): c is ImageBlock => c.type === 'image') : undefined
@@ -957,7 +957,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       progress.click = click
       if (!progress.still) delete progress.warned
       if (progress.still >= 5 && !s.failure) { s.failure = stuck; show(s, 'active', stuck); expLog('stuck') }
-      expLog('round', { tool: program, first, inputs: run.sent, stale: progress.stale, refreshShot: !!run.shown })
     }
     const extra = [run.extra, table].filter((t): t is string => !!t).map(text => ({ type: 'text' as const, text }))
     return extra.length || run.shown ? { ...decision, content: [...content, ...extra] } : decision
@@ -967,13 +966,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     if (!s) return
     if (s.agent !== exec.agent) {
-      if (exec.name === program || exec.name === 'cua') return '另一会话已占用电脑操作。'
+      if (exec.name === program || exec.name === 'cua') return '另一边正在用电脑，等它做完。'
       return
     }
     const step = s.step
     if (s.view.phase !== 'active' || !step || step.tools !== exec.toolStep ||
         step.signal.aborted || exec.signal.aborted || !flash(s.agent.model.current())) {
-      return '任务已暂停、已更换或模型已切换。请勿重试旧操作。'
+      return '任务已经停了或换了，旧的这步不要再试。'
     }
     if (s.failure) return s.failure
     if (exec.name === program && !exec.parent && step.parents.has(exec.token)) return
@@ -994,13 +993,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (exec.name === 'bash' && typeof args?.command === 'string' && launching.test(args.command)) return launchRefusal
       const kill = exec.name === 'bash' && typeof args?.command === 'string' ? args.command.match(killing) : undefined
       if (kill && (kill[1] !== 'kill' || /\bpgrep\b/.test(String(args?.command)) || kill[2].split(/\s+/).some(w => w && blocklist.selector(w)))) return killRefusal
-      if (exec.name === 'bash' && args?.run_in_background === true) return background
       if (/^(?:read|read_image|bash|document_\w+)$/.test(exec.name) && foldersOf(args).some(d => folders.get(d) === false)) return folderDenied
       show(s, 'active', '正在用文件、命令行或网页工具处理。')
       return
     }
     if (exec.name !== 'cua' || !exec.parent || !step.parents.has(exec.parent.token)) {
-      return '本会话仅允许电脑操作程序、文件、命令行、网页和办公文档工具。'
+      return '这个工具这里用不了，只能用电脑操作、文件、命令行、网页和办公文档。'
     }
     const op = exec.arguments as CuaOperation
     if (s.needsRead && isInput(op)) return '接管后须先重新读取目标窗口，不可沿用之前的坐标或控件。'
@@ -1058,7 +1056,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (exec.name !== 'cua' || !exec.parent || !s.step.parents.has(exec.parent.token)) return
     const op = exec.arguments as CuaOperation
     const code = result.isError ? result.error.info?.code : undefined
-    probe?.(op, result.isError ? undefined : result.value, isInput(op))
     if (code === 'USER_ACTIVE') { yieldInput(s.agent); return }
     if (code === 'APP_ACCESS_TIMED_OUT') s.failure = '应用授权等太久没人点，我先停下了。'
     if (code === 'SYSTEM_INPUT_APPROVAL_TIMED_OUT') s.failure = '系统键鼠授权一直没点，我先停下了。'
@@ -1204,7 +1201,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       delete s.goal
       delete s.yields
       delete s.target
-      show(s, 'ready', s.failure ?? s.reply ?? s.outcome ?? '本轮已结束，请核对目标窗口。')
+      show(s, 'ready', s.failure ?? s.reply ?? s.outcome ?? '做完了，你看一眼窗口对不对。')
     } else if (status === 'running') {
       if (s.view.phase === 'ready') show(s, 'active', '正在准备本轮操作。')
       else if (s.view.phase !== 'active') {

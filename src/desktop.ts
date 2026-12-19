@@ -295,7 +295,10 @@ var dfOpen = async (query, path) => {
   // The system's open only brings an already open document forward, without reading the file again. Close its window
   // first (its close button, else ⌘W) and wait at most 1.5 s for it to go; one that stays, as for an unsaved-changes
   // prompt, is left as it is and nothing is opened.
-  const mine = title => { const t = title.toLowerCase().trim(); return [file, base].some(n => t === n || t.startsWith(n + " ") || t.endsWith("/" + n)) }
+  // The same file: its whole name, a path ending in it, the name with its extension and more after a space, or the
+  // bare name followed by a title separator (" — 已编辑", " - Word", " | …"); "report final.docx" is another file.
+  const mine = title => { const t = title.toLowerCase().trim()
+    return [file, base].some(n => t === n || t.endsWith("/" + n) || (n !== base ? t.startsWith(n + " ") : t.startsWith(n) && /^\s+[—–|-]/.test(t.slice(n.length)))) }
   if (base && pid) for (const o of (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false && mine(w.title))) {
     const w = await app.getWindow(o.windowId)
     const close = String(await w.getAccessibilityTree({ maxDepth: 1 })).match(/^\s*- \[(\d+)\] AXButton subrole=AXCloseButton(?! disabled)/m)?.[1]
@@ -316,7 +319,7 @@ var dfOpen = async (query, path) => {
   let wins = [], win, sig
   const settled = await dfSettle(async () => {
     wins = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false && w.bounds.width >= 160 && w.bounds.height >= 120)
-    win = base ? wins.find(w => w.title.toLowerCase().includes(base)) : wins[0]
+    win = base ? wins.find(w => mine(w.title)) ?? wins.find(w => w.title.toLowerCase().includes(base)) : wins[0]
     const next = win && JSON.stringify([win.windowId, win.title, win.bounds]), same = !!next && next === sig
     sig = next
     return same
@@ -357,39 +360,6 @@ export function discover(text: string, names: ReadonlyMap<string, string>, front
   return String.raw`
 var dfFound = typeof dfDiscover === "function" ? await dfDiscover(${JSON.stringify(head)},${JSON.stringify(aliases)},${JSON.stringify(front ?? null)},${JSON.stringify(order)},${JSON.stringify(words)}) : undefined
 var dfApp = dfFound?.app, dfWin = dfFound?.win, dfTree = undefined
-`
-}
-
-// DSH retains top-level variables between calls. Invalidate the previous
-// observation even if lookup fails, and never launch or focus an app here.
-export function observe(name: string, id?: string) {
-  return String.raw`
-var dfApp = undefined, dfWin = undefined, dfTree = undefined
-await (async ({ name, id }) => {
-  const caps = await cua.getCapabilities()
-  inspect(caps)
-  if (caps.sessionLocked !== false || !caps.permissions.accessibility) return
-  const matches = (await cua.listApps()).filter(a => a.isRunning &&
-    (a.id === id || [a.id, a.displayName].some(s => s.toLowerCase() === name.toLowerCase())))
-  if (matches.length !== 1 || !matches[0].pid) return inspect("未匹配唯一运行中的应用，未读取窗口。")
-  const match = matches[0]
-  if (/deepfall/i.test(match.displayName + " " + match.id)) return
-  dfApp = await cua.getApp(String(match.pid))
-  const app = dfApp
-  ${windowTargets}
-  if (targets.length !== 1) return inspect({ dfApp: match.displayName, windows: windows.slice(0, 12).map(w => [w.windowId, w.title.slice(0, 100), w.bounds]) })
-  dfWin = await dfApp.getWindow(targets[0].windowId)
-  const tree = await dfWin.getAccessibilityTree({details:true})
-  inspect({ dfApp: match.displayName, dfWin: targets[0].windowId })
-  dfTree = tree.split("\n")
-    .filter(line => !/AXSecureTextField|AXTextArea|密码|口令|验证码|密钥|password|passcode|secret|token/i.test(line))
-    .join("\n")
-  const rows = dfTree.split("\n").map(line => line.trim().slice(0, 220))
-  const compact = rows.join("\n")
-  if (compact.length <= 4400) return inspect(compact)
-  const key = rows.filter(line => /\b(?:focused|selected(?![=])|AXComboBox|AXSearchField|AXSlider|AXRadioButton|AXTabGroup)\b/i.test(line)).join("\n")
-  inspect([compact.slice(0, 1200), "… 关键控件", key.slice(0, 1100), key.length > 1100 ? key.slice(-900) : "", "… 末尾", compact.slice(-1100)].join("\n"))
-})(${JSON.stringify({name, id})})
 `
 }
 

@@ -959,9 +959,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         panel.makeFirstResponder(input)
     }
 
-    func finishEditing(submitted: Bool = false) {
+    func finishEditing() {
         guard panel.editing else { return }
-        if !submitted { emit("hidden") }
         panel.makeFirstResponder(nil)
         panel.editing = false
         panel.orderOut(nil)
@@ -979,7 +978,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         showReply = false
         // Busy before the box closes and redraws, so a waiting update never takes this moment.
         submitted = true
-        finishEditing(submitted: true)
+        finishEditing()
         render()
         context()
         emit("submit", text: text)
@@ -1802,7 +1801,6 @@ func wallpaper(_ path: String, _ done: @escaping ([String: Any]) -> Void) {
     let dir = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Deepfall/wallpapers")
     // A new name each time: the system keeps showing a cached picture for a reused path.
     let copy = dir.appendingPathComponent("current-\(Int(Date().timeIntervalSince1970 * 1000)).\(source.pathExtension.isEmpty ? "png" : source.pathExtension)")
-    // Earlier copies stay: a desktop on another Space may still show one.
     do {
         try files.createDirectory(at: dir, withIntermediateDirectories: true)
         try files.copyItem(at: source, to: copy)
@@ -1813,6 +1811,13 @@ func wallpaper(_ path: String, _ done: @escaping ([String: Any]) -> Void) {
     func check(_ left: Int) {
         let now = NSWorkspace.shared.desktopImageURL(for: screen), ok = now?.lastPathComponent == copy.lastPathComponent
         if !ok && left > 0 { return DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { check(left - 1) } }
+        // Once applied, earlier copies go, except one another screen still shows: the folder keeps no pile.
+        if ok {
+            let shown = Set(NSScreen.screens.compactMap { NSWorkspace.shared.desktopImageURL(for: $0)?.lastPathComponent })
+            for old in (try? files.contentsOfDirectory(atPath: dir.path)) ?? [] where old.hasPrefix("current-") && !shown.contains(old) {
+                try? files.removeItem(at: dir.appendingPathComponent(old))
+            }
+        }
         var result: [String: Any] = ["ok": ok, "screen": screen.localizedName, "path": now?.path ?? ""]
         if !ok { result["reason"] = "已提交更换，但 3 秒内系统读回的仍是原壁纸，未确认生效。" }
         done(result)

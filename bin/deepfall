@@ -21,7 +21,8 @@ up() { { pids || hosts; } >/dev/null; }
 signed() {
   build() { plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist" 2>/dev/null; }
   own=$(build "$(dirname "$self")/../lib/panel-bundle") || return 0
-  for a in "${DEEPFALL_APPS_DIR:-$HOME/Applications}/Deepfall.app" /Applications/Deepfall.app; do
+  # The same order as the panel and the app look: /Applications first.
+  for a in /Applications/Deepfall.app "${DEEPFALL_APPS_DIR:-$HOME/Applications}/Deepfall.app"; do
     [ -x "$a/Contents/MacOS/Deepfall" ] && [ "$(build "$a")" = "$own" ] && { app="$a/Contents/MacOS/Deepfall"; return 0; }
   done
 }

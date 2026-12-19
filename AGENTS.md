@@ -24,7 +24,6 @@ This file is the engineering contract for contributors and coding agents. Read i
 | `src/blocklist.ts` | 用户禁止名单的存储与匹配 |
 | `src/voice.ts` | 按住说话：只处理小窗自己录的临时音频，交给 DSH 语音转写 |
 | `src/dfoffice.py` | Word 文档原地编辑的辅助函数，补 `python-docx` 的两处缺口（只供导入） |
-| `src/coord-probe.ts` | 只做度量：坐标点击能否改用角色和名称寻址 |
 | `src/model.ts` | 模型选择（固定 DeepSeek Flash）与账号来源 |
 | `src/instant.ts` | 整句匹配的本地快捷指令，匹配不上就交给规划器 |
 | `src/exp-log.ts` | 基准测试统计记录，默认关闭 |
