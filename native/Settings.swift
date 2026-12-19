@@ -365,7 +365,7 @@ struct SettingsView: View {
 
     @ViewBuilder var experience: some View {
         Section {
-            toggle("光标飞行动画", "替你操作时显示指针飞过去的动画；关闭后更快", Binding(get: { model.app.animations ?? false },
+            toggle("操作时显示蓝框和指针动画", "操作软件时窗口边缘亮起蓝框、指针飞到要点的地方，一眼看清它在点哪；关掉后只静态标出位置，会略快一点", Binding(get: { model.app.animations ?? true },
                 set: { model.app.emit($0 ? "animations-on" : "animations-off") })).disabled(model.app.animations == nil)
             toggle("默认展开实时操作与代码抽屉", "任务进行时在小窗下方显示每一步和正在执行的代码", Binding(get: { model.app.traceOn },
                 set: { if $0 != model.app.traceOn { model.app.toggleTrace() } }))

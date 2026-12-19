@@ -17,8 +17,8 @@ import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
 import { discover, helpers, program, type Front } from './desktop.ts'
-import { instant, type Instant } from './instant.ts'
-import { refusal, type Blocklist } from './blocklist.ts'
+import { instant, knownId, type Instant } from './instant.ts'
+import { refusal, type Blocklist, type Known } from './blocklist.ts'
 import { expLog, expOn } from './exp-log.ts'
 import { coordProbe } from './coord-probe.ts'
 
@@ -267,7 +267,7 @@ function isInput(op: CuaOperation) {
   }
 }
 
-export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>,
+export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>, catalog: () => readonly Known[],
   desk: () => { frontmost?: Front, order: Front[] },
   scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error' | 'notice') => void,
   clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void },
@@ -491,7 +491,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         // on, DeepSeek rejects the next request of the same turn that carries it,
         // so Flash takes the first step itself; off keeps the local opening read.
         const thinking = !!modelSelection.reasoningEffort && modelSelection.reasoningEffort !== 'off'
-        s.step.local = thinking ? undefined : instant(s.userText, name => apps.get(name))
+        // Installed apps and the windows on screen, so only a real app name opens one.
+        const { frontmost, order } = desk(), known = [...catalog(), ...[frontmost, ...order].flatMap(a => a ? [{ ...a, aliases: [] }] : [])]
+        s.step.local = thinking ? undefined : instant(s.userText, name => apps.get(name), name => apps.get(name) ?? knownId(known, name))
         const text = s.userText.trim()
         if (!thinking && step === 1 && (!s.step.local || s.step.local.observeOnly) &&
             (text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {

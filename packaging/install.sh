@@ -119,6 +119,10 @@ progress 80 "安装 Deepfall 插件"
 PATH="$DEEPFALL_HOST/node_modules/.bin:$PATH" DSH_HOME="$DEEPFALL_HOME" \
   dsh plugin --profile deepfall add "$tgz" --config.update-notifier=false </dev/null
 [ -x "$pkg/bin/deepfall" ] || fail "插件没有装好：$pkg"
+# Run from inside the dmg's app: the window border animator it carries goes into the host.
+case "$0" in */Contents/Resources/install.sh)
+  "$pkg/bin/deepfall" animator "${0%/Contents/Resources/install.sh}" || echo "窗口蓝框动画没有装上，不影响操作电脑。" ;;
+esac
 if [ "$from_app" = yes ]; then
   # The host runs an installed Deepfall.app of this build, the one app the microphone grant goes to;
   # opened straight from the disk image, none is installed yet, so the plugin's own copy goes in.

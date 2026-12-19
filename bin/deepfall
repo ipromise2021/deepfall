@@ -1,6 +1,6 @@
 #!/bin/sh
 # Deepfall's own headless DSH host: run | install | start | stop | uninstall [--all] | status.
-# Every path can be overridden from the environment.
+# install.sh also calls `animator <Deepfall.app>`. Every path can be overridden from the environment.
 home="${DEEPFALL_HOME:-$HOME/Library/Application Support/Deepfall/home}"
 host="${DEEPFALL_HOST:-$HOME/Library/Application Support/Deepfall/host}"
 daily="${DAILY_DSH_HOME:-$HOME/.dsh}"
@@ -26,6 +26,21 @@ signed() {
   done
 }
 app=""
+# DSH's window border and pointer animator, from a Deepfall.app that carries one, into the
+# host package where dsh-cua-animations looks for it: one universal copy per architecture
+# folder, without the download's quarantine flag. Only a changed file is copied, through a
+# rename, since rewriting a launched executable in place can leave macOS its old signature.
+animator() {
+  exe="$1/Contents/Helpers/dsh-cua-animator"; shader="$1/Contents/Resources/WindowBorder.metal"
+  dest="$host/node_modules/@deepseek-ai/dsh-cua-animations"
+  [ -x "$exe" ] && [ -f "$shader" ] && [ -d "$dest" ] || return 0
+  for a in arm64 x64; do
+    d="$dest/native/bin/darwin-$a"
+    cmp -s "$exe" "$d/dsh-cua-animator" && cmp -s "$shader" "$d/WindowBorder.metal" && continue
+    mkdir -p "$d" && cp -X "$shader" "$d/WindowBorder.metal" && cp -X "$exe" "$d/.dsh-cua-animator" &&
+      mv -f "$d/.dsh-cua-animator" "$d/dsh-cua-animator" || return 1
+  done
+}
 # One login item owns the host; the terminal, the login and Deepfall.app all start that job.
 loaded() { launchctl print "$domain/$label" >/dev/null 2>&1; }
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
@@ -41,6 +56,8 @@ boot() {
 
 case "$1" in
 run)
+  # Also after the host was reinstalled or Deepfall.app updated itself.
+  signed; [ -z "$app" ] || animator "${app%/Contents/MacOS/Deepfall}" 2>/dev/null
   # DSH prioritizes stored credentials over the environment. Keep a dedicated
   # Keychain choice independent of both the daily API key and the ASR account.
   credentials="$daily/.credentials.yaml"
@@ -140,6 +157,7 @@ uninstall)
   pids >/dev/null && echo "还有从终端启动的 Deepfall 在运行，可用 deepfall stop 停止。"
   exit 0
   ;;
+animator) [ -n "$2" ] && animator "$2" ;;
 status)
   if loaded; then echo "托管：已交给系统托管（开机自启）"
   elif [ -f "$plist" ]; then echo "托管：已有开机自启项但未加载（${plist}）"

@@ -117,7 +117,7 @@ export function apply(ctx: Context) {
   let lastDoneAt = 0
   const thinking = installThinking(ctx)
   const blocklist = installBlocklist(ctx, () => panel.apps(), apps => panel.send({ type:'blocklist', apps }))
-  const controller = installControl(ctx, () => panel.names(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply, kind) => {
+  const controller = installControl(ctx, () => panel.names(), () => panel.apps(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply, kind) => {
     if (session?.agent !== agent) return
     if (view.phase === 'ready') lastDoneAt = Date.now()
     if (reply === undefined || view.phase !== 'active') {

@@ -3,7 +3,9 @@
 # onboarding, install.sh, the plugin package and its SHA256SUMS) plus an
 # Applications link, in Deepfall-<version>.dmg. The onboarding installs the
 # rest on first open with the same install.sh the terminal route uses. Only
-# this app carries the Sparkle updater (npm drops the framework's symbolic links).
+# this app carries the Sparkle updater (npm drops the framework's symbolic links)
+# and DSH's window border and pointer animator, which DSH's npm package ships as
+# source only.
 #   sh packaging/build-dmg.sh [--out <dir>] [--notarize-profile <profile>]
 #                             [--feed-url <https url>] [--public-ed-key <key>]
 # --feed-url and --public-ed-key replace SUFeedURL and SUPublicEDKey in the
@@ -65,10 +67,21 @@ mkdir -p "$app/Contents/Frameworks" && ditto "$sparkle/Sparkle.framework" "$fw"
 rm -rf "$fw/XPCServices" "$fw/Versions/B/XPCServices"
 # Sparkle's MIT notice travels with the app that carries it.
 cp third-party/LICENSE.Sparkle "$res/LICENSE.Sparkle"
+# DSH's border and pointer animator, built by its own script for both architectures
+# from the sources of the host version the package names. bin/deepfall copies it
+# into that host package, the one place dsh-cua-animations looks for it.
+anim=node_modules/@deepseek-ai/dsh-cua-animations
+[ "$(node -p 'require(process.argv[1]).version' "./$anim/package.json")" = "$(node -p 'require("./package.json").engines.dsh')" ] ||
+  fail "动画源码与 DSH 宿主版本不一致，先 npm install。"
+for a in arm64 x64; do node "$anim/native/build.mjs" --arch $a --output-directory "$work/animator-$a" >/dev/null || fail "动画程序编译失败（$a）。"; done
+mkdir -p "$app/Contents/Helpers"
+lipo -create "$work/animator-arm64/dsh-cua-animator" "$work/animator-x64/dsh-cua-animator" -output "$app/Contents/Helpers/dsh-cua-animator"
+cp "$work/animator-arm64/WindowBorder.metal" "$res/WindowBorder.metal"
+cp third-party/LICENSE.DSH "$res/LICENSE.DSH"
 [ -z "$feed" ] || /usr/libexec/PlistBuddy -c "Set :SUFeedURL $feed" "$app/Contents/Info.plist"
 [ -z "$edkey" ] || /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $edkey" "$app/Contents/Info.plist"
-# Inside out, never --deep; Sparkle's helpers get no entitlements of the app.
-for part in "$fw/Versions/B/Autoupdate" "$fw/Versions/B/Updater.app" "$fw"; do
+# Inside out, never --deep; Sparkle's helpers and the animator get no entitlements of the app.
+for part in "$fw/Versions/B/Autoupdate" "$fw/Versions/B/Updater.app" "$fw" "$app/Contents/Helpers/dsh-cua-animator"; do
   if [ -n "$id" ]; then codesign --force --options runtime --timestamp --sign "$id" "$part"
   else codesign --force --sign - "$part"; fi
 done
