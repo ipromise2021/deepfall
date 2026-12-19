@@ -12,6 +12,18 @@ plist="${LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/$label.plist"
 log="$home/logs/host.log"
 self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 pids() { pgrep -f "$bin --profile deepfall"; }
+# The signed Deepfall --host parent of this script's run, from the login item or a manual start.
+hosts() { pgrep -f "MacOS/Deepfall --host $self run"; }
+# The installed Deepfall.app of this plugin's own build: the host runs under it, so the
+# system asks for Desktop, Downloads and Documents as Deepfall. None: plain `run`.
+signed() {
+  build() { plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist" 2>/dev/null; }
+  own=$(build "$(dirname "$self")/../lib/panel-bundle") || return 0
+  for a in "${DEEPFALL_APPS_DIR:-$HOME/Applications}/Deepfall.app" /Applications/Deepfall.app; do
+    [ -x "$a/Contents/MacOS/Deepfall" ] && [ "$(build "$a")" = "$own" ] && { app="$a/Contents/MacOS/Deepfall"; return 0; }
+  done
+}
+app=""
 # One login item owns the host; the terminal, the login and Deepfall.app all start that job.
 loaded() { launchctl print "$domain/$label" >/dev/null 2>&1; }
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
@@ -37,6 +49,7 @@ run)
 install)
   [ -f "$bin" ] || { echo "找不到 DSH 宿主：$bin" >&2; exit 1; }
   [ -x "$node/node" ] || { echo "找不到 node：$node/node（可用 DEEPFALL_NODE_DIR 指定）" >&2; exit 1; }
+  signed
   mkdir -p "$(dirname "$plist")" "$home/logs" || exit 1
   # Absolute paths only: launchd expands neither ~ nor $HOME. No key value is
   # written, only the keychain item's name. No KeepAlive: quitting is final.
@@ -46,6 +59,7 @@ install)
 <plist version="1.0"><dict>
 <key>Label</key><string>$label</string>
 <key>ProgramArguments</key><array>
+$([ -n "$app" ] && printf '  <string>%s</string>\n  <string>--host</string>\n' "$(xml "$app")")
   <string>$(xml "$self")</string>
   <string>run</string>
 </array>
@@ -73,9 +87,17 @@ start)
   pids >/dev/null && { echo "Deepfall 已在运行。"; exit 0; }
   if loaded; then
     launchctl kickstart "$domain/$label" || exit 1
+  elif [ -f "$plist" ]; then
+    # Not loaded, as after a login with start at login switched off: load the same job,
+    # under the signed parent, for this session only, and keep the switch as it was.
+    off=no; launchctl print-disabled "$domain" | grep -q "\"$label\" => disabled" && off=yes
+    launchctl enable "$domain/$label" && launchctl bootstrap "$domain" "$plist"; ok=$?
+    [ $off = no ] || launchctl disable "$domain/$label"
+    [ $ok -eq 0 ] || exit 1
   else
     mkdir -p "$home/logs" || exit 1
-    nohup "$self" run </dev/null >>"$log" 2>&1 &
+    signed
+    nohup ${app:+"$app" --host} "$self" run </dev/null >>"$log" 2>&1 &
     echo "（没有安装开机自启，已在后台启动；运行 deepfall install 可交给系统托管。）"
   fi
   echo "Deepfall 已启动，按唤醒快捷键（默认 ⌥ 空格，可在顶部菜单栏更改）唤醒语音，再按收起并关麦。"
@@ -92,8 +114,10 @@ uninstall)
   if [ "$2" = --all ]; then
     # Everything Deepfall owns and nothing else: the daily DSH folder is never removed.
     p=$(pids) && kill $p
-    i=0; while pids >/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+    i=0; while { pids || hosts; } >/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
     launchctl enable "$domain/$label" 2>/dev/null
+    # Only once the host and its parent are gone do its folders and keychain item go.
+    { pids || hosts; } >/dev/null && { echo "Deepfall 后台没有在 10 秒内退出，数据和钥匙串条目都还在，请稍后重试。" >&2; exit 1; }
     for d in "$home" "$host" "$HOME/Library/Application Support/Deepfall"; do
       case "$d" in ""|/|"$HOME"|"$daily"|"$daily"/*) continue ;; esac
       case "$daily" in "$d"/*) continue ;; esac
@@ -112,7 +136,7 @@ status)
   else echo "托管：未安装开机自启"
   fi
   p=$(pids) && echo "宿主：运行中（进程 $(echo $p)）" || echo "宿主：未运行"
-  pgrep -qf '/Contents/MacOS/Deepfall' && echo "小窗：运行中" || echo "小窗：未运行"
+  pgrep -qf '/Contents/MacOS/Deepfall$' && echo "小窗：运行中" || echo "小窗：未运行"
   pgrep -qx dsh-cua-native && echo "电脑操作辅助进程：运行中" || echo "电脑操作辅助进程：未运行"
   ;;
 *) echo "用法：deepfall run | install | start | stop | uninstall [--all] | status" >&2; exit 2 ;;

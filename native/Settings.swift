@@ -162,22 +162,26 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
                "麦克风：\(setup.microphone == .authorized ? "已允许" : "未允许")"]).joined(separator: "\n")
     }
 
-    // The plugin's script stops the host, removes the login item, Deepfall's
-    // folder and keychain item; then the app copies the dmg and the installer
-    // placed go to the Trash. The daily DSH stays as it is.
+    // The plugin's script stops the host and its signed parent, then removes the login
+    // item, Deepfall's folder and keychain item; only once it reports the host gone do
+    // the app copies the dmg and the installer placed go to the Trash, so a failure
+    // leaves everything to retry. The daily DSH stays as it is.
     func uninstall() {
         var env = ProcessInfo.processInfo.environment
         env.merge(Setup.agent) { $1 }
+        // A custom DEEPFALL_HOST or DEEPFALL_HOME in the login item names where the script really lives.
+        let installed = [Setup.agent["DEEPFALL_HOST"], Setup.agent["DEEPFALL_HOME"]].compactMap { $0 }
+            .map { URL(fileURLWithPath: $0).appendingPathComponent("bin/deepfall").path }
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        // -1: no script left to run, so nothing it could stop.
+        guard [0, -1].contains(Setup.run(installed ?? Setup.tool, ["uninstall", "--all"], env: env)) else {
+            busy = "卸载没有完成：后台没有退出，数据都还在，请稍后重试。"; return
+        }
         for path in ["/Applications/Deepfall.app", NSHomeDirectory() + "/Applications/Deepfall.app"]
             where Bundle(path: path)?.bundleIdentifier == "app.deepfall.panel" {
             try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
         }
         UserDefaults.standard.removePersistentDomain(forName: "app.deepfall.panel")
-        // A custom DEEPFALL_HOST or DEEPFALL_HOME in the login item names where the script really lives.
-        let installed = [Setup.agent["DEEPFALL_HOST"], Setup.agent["DEEPFALL_HOME"]].compactMap { $0 }
-            .map { URL(fileURLWithPath: $0).appendingPathComponent("bin/deepfall").path }
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
-        Setup.run(installed ?? Setup.tool, ["uninstall", "--all"], env: env)
         NSApp.terminate(nil)
     }
 }
@@ -300,34 +304,39 @@ struct SettingsView: View {
         }
     }
 
-    // 1 allowed, 0 not asked yet, -1 not allowed. Calendar and reminders show EventKit's own status.
+    // Two fixed sections: an index-keyed ForEach of sections and rows let the grouped
+    // form draw a row outside its card, in the footer's style.
     @ViewBuilder var permissions: some View {
         let ek = { (t: EKEntityType) in [EKAuthorizationStatus.fullAccess: 1, .notDetermined: 0][EKEventStore.authorizationStatus(for: t)] ?? -1 }
-        let groups: [(String, String, [(String, String, String, Int, String)])] = [
-            ("电脑操作（核心必需）", Setup.controlHint + "打开后这里每秒自动刷新变绿，不用重启。", [
-                ("accessibility", "辅助功能", "DSH Computer Use · 替你点按和输入", setup.accessibility ? 1 : -1, "Privacy_Accessibility"),
-                ("rectangle.dashed.badge.record", "屏幕录制", "DSH Computer Use · 看清屏幕才知道点哪", setup.screenRecording ? 1 : -1, "Privacy_ScreenCapture")]),
-            ("按需使用", "用到时由系统询问，拒绝后可在这里前往系统设置。", [
-                ("mic", "麦克风", "Deepfall · 听你说话，只打字可不开", [AVAuthorizationStatus.authorized: 1, .notDetermined: 0][setup.microphone] ?? -1, "Privacy_Microphone"),
-                ("calendar", "日历", "Deepfall · 直接写入日程", ek(.event), "Privacy_Calendars"),
-                ("checklist", "提醒事项", "Deepfall · 直接写入提醒", ek(.reminder), "Privacy_Reminders")])]
-        ForEach(groups.indices, id: \.self) { g in
-            Section {
-                ForEach(groups[g].2.indices, id: \.self) { i in
-                    let r = groups[g].2[i]
-                    HStack(spacing: 10) {
-                        dot(r.3 > 0)
-                        Image(systemName: r.0).foregroundStyle(whaleBlue).frame(width: 22)
-                        VStack(alignment: .leading, spacing: 2) { Text(r.1); caption(r.2) }
-                        Spacer()
-                        if r.3 > 0 { Text("已允许").foregroundStyle(.green) }
-                        else if r.3 == 0, r.4 == "Privacy_Microphone" { Button("允许") { setup.open(r.4) } }
-                        else if r.3 == 0, g > 0 { Text("未询问").foregroundStyle(.secondary) }
-                        else { Button(g > 0 ? "已拒绝 · 去系统设置" : "去系统设置开启") { setup.open(r.4) } }
-                    }.padding(.vertical, 2)
-                }
-            } header: { Text(groups[g].0) } footer: { caption(groups[g].1) }
+        Section {
+            grant("accessibility", "辅助功能", "DSH Computer Use · 替你点按和输入", setup.accessibility ? 1 : -1, "Privacy_Accessibility", core: true)
+            grant("rectangle.dashed.badge.record", "屏幕录制", "DSH Computer Use · 看清屏幕才知道点哪", setup.screenRecording ? 1 : -1, "Privacy_ScreenCapture", core: true)
+        } header: { Text("电脑操作（核心必需）") } footer: { caption(Setup.controlHint + "打开后这里每秒自动刷新变绿，不用重启。") }
+        Section {
+            grant("mic", "麦克风", "Deepfall · 听你说话，只打字可不开", [AVAuthorizationStatus.authorized: 1, .notDetermined: 0][setup.microphone] ?? -1, "Privacy_Microphone")
+            grant("calendar", "日历", "Deepfall · 直接写入日程", ek(.event), "Privacy_Calendars")
+            grant("checklist", "提醒事项", "Deepfall · 直接写入提醒", ek(.reminder), "Privacy_Reminders")
+            // No status light: a folder grant cannot be read without touching the folder.
+            row(nil, "folder", "桌面、下载、文稿", "Deepfall · 用到时由系统询问一次") { Button("前往系统设置") { setup.open("Privacy_FilesAndFolders") } }
+        } header: { Text("按需使用") } footer: { caption("用到时由系统询问，拒绝后可在这里前往系统设置。") }
+    }
+    // 1 allowed, 0 not asked yet, -1 not allowed. Calendar and reminders show EventKit's own status.
+    func grant(_ icon: String, _ title: String, _ sub: String, _ state: Int, _ pane: String, core: Bool = false) -> some View {
+        row(state > 0, icon, title, sub) {
+            if state > 0 { Text("已允许").foregroundStyle(.green) }
+            else if state == 0, pane == "Privacy_Microphone" { Button("允许") { setup.open(pane) } }
+            else if state == 0, !core { Text("未询问").foregroundStyle(.secondary) }
+            else { Button(core ? "去系统设置开启" : "已拒绝 · 去系统设置") { setup.open(pane) } }
         }
+    }
+    func row(_ on: Bool?, _ icon: String, _ title: String, _ sub: String, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(spacing: 10) {
+            if let on { dot(on) } else { Color.clear.frame(width: 9, height: 9) }
+            Image(systemName: icon).foregroundStyle(whaleBlue).frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) { Text(title); caption(sub) }
+            Spacer()
+            trailing()
+        }.padding(.vertical, 2)
     }
 
     @ViewBuilder var blocklist: some View {
@@ -400,7 +409,7 @@ struct SettingsView: View {
         } header: { Text("更新") }
         Section {
             HStack {
-                caption("停后台、移登录项、删 Deepfall 数据和专用钥匙串条目，再把应用移到废纸篓。")
+                caption(model.busy.isEmpty ? "停后台、移登录项、删 Deepfall 数据和专用钥匙串条目，再把应用移到废纸篓。" : model.busy)
                 Spacer()
                 Button("一键完全卸载…", role: .destructive) { confirming = true }
             }

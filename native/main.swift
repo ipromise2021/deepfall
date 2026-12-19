@@ -7,6 +7,9 @@ import ImageIO
 import Vision
 import SoundAnalysis
 
+// The login item's host parent, before any other top-level code or NSApplication (see Host.swift).
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--host" { Host.run(Array(CommandLine.arguments.dropFirst(2))) }
+
 // A nonactivating panel borrows keyboard focus only for explicit text entry.
 final class Panel: NSPanel {
     var editing = false, recording = false

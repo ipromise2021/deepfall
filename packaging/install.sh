@@ -96,6 +96,7 @@ pkg="$DEEPFALL_HOME/profiles/deepfall/node_modules/dsh-flash-control"
 if [ -x "$pkg/bin/deepfall" ]; then
   "$pkg/bin/deepfall" stop >/dev/null || true
   i=0; while "$pkg/bin/deepfall" status | grep -q '^宿主：运行中' && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+  if "$pkg/bin/deepfall" status | grep -q '^宿主：运行中'; then fail "Deepfall 后台 10 秒内没有退出，插件没有替换；请先退出 Deepfall 再重试。"; fi
 fi
 tar -xzf "$tgz" -C "$work" package/package.json
 dsh=$(node -p 'require(process.argv[1]).engines.dsh' "$work/package/package.json")
