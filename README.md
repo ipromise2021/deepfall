@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15.0/Deepfall-0.15.0.dmg"><strong>下载 Deepfall-0.15.0.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
+  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/Deepfall-0.16.0.dmg"><strong>下载 Deepfall-0.16.0.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
 </p>
 
 <p align="center">
@@ -16,9 +16,26 @@
 
 - **说人话就行。** 按快捷键直接开口，或点一下小窗打字。Chrome、WPS、Finder 和其他桌面应用，它自己点、自己输、自己核对。
 - **不跟你抢鼠标。** 你在别的应用里动鼠标、滚动、打字，它照常干活；你一碰它正在操作的那个应用，它立刻停手让给你，等你停手 3 秒，重新看一遍窗口再接着做。
-- **下载即用，不动你的环境。** 一个约 2.2 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
+- **下载即用，不动你的环境。** 一个约 2.3 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
 
 > 目前是**实验版**。长任务可能要几分钟，复杂界面仍可能出错。先在没有隐私内容的窗口里试，重要操作让它停在确认前。
+
+## 0.16.0 新亮点
+
+- **授权归属更清楚：文件夹询问显示“Deepfall”。** 后台改由已签名的 `Deepfall` 主程序带起并常驻。需要读桌面、下载、文稿时，系统询问的是“Deepfall”并附中文用途说明，不再弹出来历不明的“node”。登录时自动启动和手动打开用的是同一个后台，授权一次两边都认。
+- **权限引导跟着系统版本走，设置 › 系统权限重新分组。** 按你的 macOS 版本说清去哪打开：27 以前在“辅助功能”，27 在“设备控制和数据访问”，27.3 起系统可能打开“系统与 App 保护覆盖”。点哪一项就只申请哪一项，点屏幕录制不再连带弹出辅助功能。设置页分成“电脑操作（核心必需）”和“按需使用”两组：日历、提醒事项实时显示授权状态，桌面、下载、文稿一行说明用到时才问，并可直达系统设置。
+- **电脑操作更稳。** 动作后后台已经带回整个窗口的控件时直接用，不再紧接着把同一个窗口重读一遍；当前网页很长时可以分段直接读正文（约 6000 字一段），不用额外授权，只读到一部分会明说，密码、输入框内容和链接地址一律不读。文件访问超时或被取消，不再误当成你永久拒绝。
+- **升级和卸载更稳。** 用命令行重装升级时，沿用原来的自定义目录、钥匙串条目名和登录时自动启动开关；卸载先等后台完全退出，再删数据和专用钥匙串条目，成功后才把应用移到废纸篓。
+- **电脑控制分层规范。** 新能力先归到“通用桌面操作／通用本机执行／受控系统接口／可插拔扩展”四层之一，只在该层的共用入口改一次，不为单个软件堆特判。十条规矩写在 [AGENTS.md](AGENTS.md)。
+
+<p align="center">
+  <img src="assets/v016-settings-permissions.png" width="48%" alt="设置窗“系统权限”：上方“电脑操作（核心必需）”一组里，辅助功能和屏幕录制都属于 DSH Computer Use 并显示已允许，下面一行写着去“设备控制和数据访问”里打开；下方“按需使用”一组里，麦克风、日历、提醒事项属于 Deepfall 并显示已允许，最后一行“桌面、下载、文稿 · 用到时由系统询问一次”旁边是“前往系统设置”按钮">
+  <img src="assets/v016-settings-about.png" width="48%" alt="设置窗“关于与卸载”：版本 0.16.0，后台宿主、悬浮小窗运行中，电脑操作辅助程序未运行（还没开始操作时的正常待机），登录时自动启动已开启；“更新”一栏显示已是最新版本（当前 v0.16.0）">
+</p>
+
+### 从旧版升级
+
+下载新版 `.dmg`，把 `Deepfall` 拖进“应用程序”覆盖旧版，然后**双击打开新应用一次**。它会自动把后台插件升级到同一版本，原来的 DeepSeek 账号、自定义目录、登录时自动启动开关和各项偏好都保留，不用重走新手引导。
 
 ## 0.15.0 新亮点
 
@@ -27,14 +44,6 @@
 - **直接写系统日历和提醒事项。** 让它“明早 9 点提醒我交报告”“周五下午加个会”，会直接新建苹果“提醒事项”或“日历”日程。第一次用时系统各问一次授权，拒绝后不再反复打扰；把“日历”“提醒事项”加进应用禁止名单，它就不会写。
 - **日常操作更顺手。** 输入框里按 <kbd>↑</kbd>／<kbd>↓</kbd> 翻出本次对话发过的指令，没发出去的草稿按 <kbd>↓</kbd> 还能找回；顶栏菜单里可以收藏常用指令，任务执行中点它只填进输入框，不会打断当前任务。设置 › 关于与卸载新增“检查更新”。
 - **不会擅自强退你的应用。** 它不会用活动监视器、强制退出窗口或命令行去强行结束你正在用的桌面应用；应用卡住时会停下来告诉你。
-
-<p align="center">
-  <img src="assets/v015-settings-about.png" width="60%" alt="设置窗“关于与卸载”：版本 0.15.0，后台宿主、悬浮小窗、电脑操作辅助程序都在运行中，登录时自动启动已开启；下方“更新”一栏显示已是最新版本（当前 v0.15.0），旁边是“检查更新”按钮">
-</p>
-
-### 从旧版升级
-
-下载新版 `.dmg`，把 `Deepfall` 拖进“应用程序”覆盖旧版，然后**双击打开新应用一次**。它会自动把后台插件升级到同一版本，原来的 DeepSeek 账号和各项偏好都保留，不用重走新手引导。
 
 ## 0.14.1 体验升级
 
@@ -129,14 +138,14 @@ Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/de
 
 ### 方式一（推荐，零终端）：下载 `.dmg`
 
-1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.15.0) 下载 **[`Deepfall-0.15.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15.0/Deepfall-0.15.0.dmg)**（约 2.2 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
+1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.0) 下载 **[`Deepfall-0.16.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/Deepfall-0.16.0.dmg)**（约 2.3 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
 2. 打开 `.dmg`，把 `Deepfall` 拖进“应用程序”，再双击打开。
 3. 第一次安装就跟着 5 步新手引导走完：引导会联网自动装好专用后台（新电脑没装过 DSH 或 Node.js 也会自动装好，通常 1～2 分钟，不碰你的日常 DSH），帮你连上 DeepSeek、打开系统权限、选好唤醒快捷键，最后试跑一句。从旧版升级的，双击打开新应用一次即可，见上面的[从旧版升级](#从旧版升级)。
 
 ### 方式二：命令行安装
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15.0/install.sh | sh
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/install.sh | sh
 ```
 
 安装器会校验发布包，缺 Node.js 时装一份只给 Deepfall 用的独立运行时，装好专用 DSH 宿主（0.3.0-rc.3）和插件，把 `Deepfall.app` 放进 `~/Applications` 并启动。需要能访问 GitHub、npm 和 DeepSeek，缺 Node 时还要访问 nodejs.org。重跑同一条命令就是重装。
@@ -146,21 +155,21 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15
 日常 DSH 里已有官方登录或密钥的，在引导的“连接”一步或设置窗“DeepSeek 账号”里一键复用。没有的话，到 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 拿一个 API Key 粘贴进去，验证通过后才存进本机钥匙串。命令行安装也可以加 `--setup-key`：
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.15.0/install.sh | sh -s -- --setup-key
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.16.0/install.sh | sh -s -- --setup-key
 ```
 
 Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把密钥填进小窗的输入框。
 
 ### 系统授权
 
-引导的“权限”一步会带你为 **DSH Computer Use** 打开“辅助功能”和“屏幕录制”，打开后自动变绿。麦克风由 **Deepfall** 单独申请，只打字可以不给。以后随时可以在设置窗“系统权限”里查看。
+引导的“权限”一步会带你为 **DSH Computer Use** 打开“辅助功能”和“屏幕录制”，打开后自动变绿；不同 macOS 版本的位置不同，引导会照你的系统版本说明。麦克风由 **Deepfall** 单独申请，只打字可以不给。以后随时可以在设置窗“系统权限”里查看。
 
 <details>
 <summary><strong>手动安装、从源码构建、换路径</strong></summary>
 
-- **手动下载发布包**　从 [v0.15.0 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.15.0) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.15.0.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.15.0.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
+- **手动下载发布包**　从 [v0.16.0 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.0) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.16.0.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.16.0.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
 - **指定版本**　`DEEPFALL_VERSION=x.y.z sh install.sh` 安装某一个发布版本；不指定时安装最新发布版本。
-- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.15.0.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
+- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.16.0.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
 - **换路径**　`DEEPFALL_HOME`、`DEEPFALL_HOST`、`DAILY_DSH_HOME`、`DEEPFALL_NODE_DIR` 可分别覆盖数据目录、宿主目录、日常 DSH 目录和 node 所在目录。
 
 </details>
@@ -201,7 +210,7 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 
 ### 后台服务与命令行
 
-Deepfall 的后台由系统（`launchd`）托管：登录后自动启动，关掉终端也不会退出；崩溃后不会自动重启。是否随登录启动可以在设置窗“常规与唤醒”里开关。命令行入口在 `~/Library/Application Support/Deepfall/home/profiles/deepfall/node_modules/dsh-flash-control/bin/deepfall`：
+Deepfall 的后台由系统（`launchd`）托管，经已签名的 `Deepfall` 主程序带起：登录后自动启动，关掉终端也不会退出；崩溃后不会自动重启。是否随登录启动可以在设置窗“常规与唤醒”里开关。命令行入口在 `~/Library/Application Support/Deepfall/home/profiles/deepfall/node_modules/dsh-flash-control/bin/deepfall`：
 
 | 命令 | 作用 |
 | --- | --- |
@@ -219,6 +228,7 @@ Deepfall 的后台由系统（`launchd`）托管：登录后自动启动，关�
 - **一次授权。** 在 macOS 里允许辅助功能和屏幕录制后，Deepfall 可以查看和操作所有应用，不再逐个询问。不想让它碰的应用放进禁止名单。
 - **发给 DeepSeek 的内容。** 你的指令、应用控件上的文字、目标窗口的截图；用语音时还有说话片段的录音。请不要在小窗里输入密码或验证码。
 - **它不会替你做的事。** 密码、验证码、登录和系统权限弹窗只能你本人处理。删除、付款、发送、安装这类动作，你原话明确说了才做。它不会强行结束你正在用的桌面应用。
+- **桌面、下载、文稿。** 第一次要读这几个文件夹里的文件时，系统以 **Deepfall** 的名义询问一次，并写明用途；拒绝后可以在设置窗“系统权限”里前往系统设置重新打开。它只读你点名的文件或让它整理的文件夹，不会为了试探权限去翻别的目录。
 - **日历和提醒事项。** 第一次让它新建提醒或日程时，系统会为“提醒事项”和“日历”各问一次授权，由小窗 **Deepfall** 申请；拒绝后它不再追问，可以随时在系统设置里改。
 - **和日常 DSH 的两处交集。** 一是登录：选择复用日常 DSH 登录时，Deepfall 读取日常 DSH 已保存的登录来连 DeepSeek；存了专用 API Key 后就完全用自己的。二是系统授权：辅助功能和屏幕录制授给官方的 DSH Computer Use 辅助程序。除此之外互不相干。
 - **诊断信息不带隐私。** 设置窗里“复制诊断信息”只含版本、架构和运行状态，不含密钥、用户名或文件路径。
