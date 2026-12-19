@@ -308,12 +308,13 @@ export function apply(ctx: Context) {
     opening = start(mode)
     try { return await opening } finally { opening = undefined }
   }
-  async function end() {
-    ++epoch
+  async function end(revision = ++epoch) {
     if (opening) await opening.catch(() => undefined)
+    if (revision !== epoch) return
     const handle = session
     if (!handle) return
     const state = await call(handle.agent, 'disable')
+    if (session !== handle || (revision !== epoch && state.phase !== 'off')) return
     if (state.phase !== 'off') throw Error(state.detail)
     session = undefined
     await handle.close()
@@ -380,12 +381,17 @@ export function apply(ctx: Context) {
       else await blocklist.add(app.name ?? '', app.id)
       return
     }
-    if (action === 'disable') { await end(); panel.send({type:'reply',text:''}); return }
+    if (action === 'disable') {
+      const revision = ++epoch
+      await end(revision)
+      if (revision === epoch) panel.send({type:'reply',text:'', stopped:true})
+      return
+    }
     if (action === 'memo') {
       const raw: unknown = (() => { try { return JSON.parse(text ?? '') } catch {} })()
       const saved = Array.isArray(raw) ? await memo.save(raw).catch(() => ({ ok: false as const, reason: '没存上，再试一次。' })) : { ok: false as const, reason: '没看懂要存的内容。' }
       if (saved.ok) memoDirty = true
-      panel.send(saved.ok ? { type:'memoSaved', items:saved.items, chars:saved.chars } : { type:'memoError', text:saved.reason })
+      panel.send(saved.ok ? { type:'memoSaved', id, items:saved.items, chars:saved.chars } : { type:'memoError', id, text:saved.reason })
       return
     }
     // The settings window: which account the host runs with and whether the
@@ -432,29 +438,38 @@ export function apply(ctx: Context) {
     // The stop button also drops a transcription the panel has already given up.
     if (action === 'stop') listening?.abort()
     const stop = action === 'stop' || action === 'pause' || (action === 'submit' && stopping(text))
-    // Nothing to stop: the panel's sent line is answered with the idle state.
-    if (stop && !opening && !session) return panel.send({type:'status', phase:'off', detail:'随时开始'})
     if (action === 'submit' && !text?.trim()) return
+    const revision = ++epoch
+    // Nothing to stop: the panel's sent line is answered with the idle state.
+    const stopped = () => panel.send({type:'status', phase:'off', detail:'随时开始', stopped:true})
+    if (stop && !opening && !session) return stopped()
     // Ten idle minutes after the last task: drop the old screenshots and start clean
     // (already done when the input box opened, which also warms the new session).
     // The mode is locked as the line is taken: the other mode starts a new session, only from a settled one, never as a redirect.
     if (action === 'submit' && !stop) {
       if (opening) await opening.catch(() => undefined)
+      if (revision !== epoch) return
       const other = !!session && teach !== (mode === 'teach'), view = session && controller.status(session.agent)
       if (other && !(view?.phase === 'ready' || view?.phase === 'paused' && !view.yieldId)) return panel.send({ type:'error', text:'上一件还没停稳，这句没发出去。等它停下再发。' })
-      if (stale() || other) { lastDoneAt = 0; await end().catch(() => undefined) }
+      if (stale() || other) {
+        lastDoneAt = 0
+        await end(revision)
+        if (revision !== epoch) return
+      }
       asked = n
     }
-    const revision = ++epoch
     if (action === 'submit' || stop) panel.send({type:'reply',text:''})
-    if (!opening && !session) panel.send({type:'status',phase:'active',detail:'连接 DeepSeek Flash…'})
+    if (!opening && !session) panel.send({type:'status',phase:'active',detail:'连接 DeepSeek Flash…',next:true})
     const agent = await activeAgent(mode === 'teach')
-    if (revision !== epoch || agent !== session?.agent) return
+    if (revision !== epoch) return
+    if (agent !== session?.agent) return stop && !session ? stopped() : undefined
+    if (action === 'submit' && !stop && teach !== (mode === 'teach')) throw Error('会话模式已变，这句没发出去。')
     const state = await command(agent, { action: action as Action, text, at, only: only === true && action === 'submit' && !stop }, new AbortController().signal)
       .catch(e => { if (e instanceof Error && e.message === unsent) return; throw e })
+    if (revision !== epoch) return
+    if (agent !== session?.agent) return stop && !session ? stopped() : undefined
     if (!state) return panel.send({ type:'unsent', text })
-    if (revision === epoch && session?.agent === agent && (action !== 'submit' || stop))
-      panel.send({type:'status', ...state})
+    if (action !== 'submit' || stop) panel.send({type:'status', ...state, stopped:stop})
   }
   let watching: ReturnType<typeof setInterval> | undefined
   const stale = () => !opening && !!session && (memoDirty || !!lastDoneAt && Date.now() - lastDoneAt > 10 * 60_000)

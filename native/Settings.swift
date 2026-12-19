@@ -410,9 +410,9 @@ struct SettingsView: View {
             HStack {
                 caption("已用 \(Quick.lines(text).reduce(0) { $0 + $1.count })／400 字 · 每行一条，最多 12 条、每条 60 字")
                 Spacer()
-                Button("全部清空") { model.memoText = ""; model.app.saveMemo([]) }.disabled(model.app.memoSaving != nil)
+                Button("全部清空") { model.memoText = ""; model.app.saveMemo([], draft: "") }.disabled(model.app.memoSaving != nil)
                 Button("放弃修改") { model.memoText = nil; model.memoNote = ""; model.app.render() }.disabled(model.memoText == nil)
-                Button("保存") { model.app.saveMemo(Quick.lines(text)) }.buttonStyle(.borderedProminent).tint(whaleBlue).disabled(model.app.memoSaving != nil)
+                Button("保存") { model.app.saveMemo(Quick.lines(text), draft: text) }.buttonStyle(.borderedProminent).tint(whaleBlue).disabled(model.app.memoSaving != nil)
             }
             if !model.memoNote.isEmpty { caption(model.memoNote) }
         } header: { Text("小本子") } footer: { caption("这里的话存在本机，启用后会随新对话发给 DeepSeek。别写密码。改了从下次新对话起生效。") }

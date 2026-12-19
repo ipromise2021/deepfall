@@ -986,7 +986,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (progress.still >= 5 && !s.failure) { s.failure = stuck; show(s, 'active', stuck); expLog('stuck') }
     }
     const extra = [run.extra, table].filter((t): t is string => !!t).map(text => ({ type: 'text' as const, text }))
-    return extra.length || run.shown ? { ...decision, content: [...content, ...extra] } : decision
+    return extra.length || run.shown || snap ? { ...decision, content: [...content, ...extra] } : decision
   })
 
   ctx.tools.guard(exec => {

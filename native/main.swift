@@ -395,7 +395,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     // accepted update waiting for the work below to settle, which holds new tasks back.
     var newVersion: String?, submitted = false
     // Accepted: the update starts at the next quiet moment; a frame on screen does not hold it back and goes now.
-    var holding = false { didSet { if holding { guide.clear() } } }
+    var holding = false { didSet { if holding { asks += 1; guide.clear() } } }
     // Work an update must not cut: a task running, stopping or not confirmed stopped, a task
     // handed back to the user, a line being typed or sent with no answer yet (a redirect or a
     // continuation until it runs), or speech still being transcribed.
@@ -923,7 +923,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     private func suspendForLock() {
         if phase == "active" || phase == "stopping" || yieldId != nil { emit("pause"); lockPaused = true }
         keepAwake(false)
-        guide.clear()
+        asks += 1; guide.clear()
         activityTimer?.invalidate()
         activityTimer = nil
         collapse()
@@ -1217,7 +1217,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
     }
     let cards = SlipWindow()
-    var memo = [String](), memoUndo: [String]?, memoSaving: UUID?
+    var memo = [String](), memoUndo: [String]?, memoSaving: (id: String, draft: String?)?
     func note(_ title: String, _ button: (String, () -> Void) = ("知道了", {}), seconds: Double = 8) {
         let shown = Slip(title, [button])
         card = shown
@@ -1261,14 +1261,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         emit("submit", text: text, only: true, keep: a.name)
     }
     // The plugin checks and stores; its receipt, or ten silent seconds, ends the wait.
-    func saveMemo(_ items: [String], undo: [String]? = nil) {
+    func saveMemo(_ items: [String], undo: [String]? = nil, draft: String? = nil) {
         if items.contains(where: Quick.secretLike) { settings.memoNote = "这条像密码或密钥，我不记。"; return }
         if settings.stalePlugin != nil { settings.memoNote = "后台插件还没升级好，升级后再存。"; return say(settings.memoNote) }
-        let wait = UUID()
-        (memoSaving, memoUndo, settings.memoNote) = (wait, undo, "正在保存…")
-        send(items, as: "memo")
+        let wait = UUID().uuidString
+        (memoSaving, memoUndo, settings.memoNote) = ((wait, draft), undo, "正在保存…")
+        send(items, as: "memo", id: wait)
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-            guard let self, self.memoSaving == wait else { return }
+            guard let self, self.memoSaving?.id == wait else { return }
             (self.memoSaving, self.memoUndo, self.settings.memoNote) = (nil, nil, "后台没有回音，没存上，稍后再试。")
             self.render()
         }
@@ -1371,8 +1371,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         // The heard line must not sit on top of the answer to it.
         if type == "done" || (type == "reply" || type == "error") && !text.isEmpty, notice.hasPrefix("已听清") { hint?.invalidate(); notice = "" }
-        // The empty reply that clears the bubble on a submit is no answer yet, nor is a status whose follow-up is still on its way.
-        if type == "status" || type == "done" || (type == "reply" || type == "error") && !text.isEmpty { submitted = type == "status" && data["next"] as? Bool == true }
+        // A session change reports stopping, paused, off and ready before the submitted line starts.
+        if data["stopped"] as? Bool == true || type == "done" || (type == "reply" || type == "error") && !text.isEmpty { submitted = false }
+        else if type == "status" { submitted = data["next"] as? Bool == true || (submitted && data["phase"] as? String != "active") }
         switch type {
         case "status":
             let wasYielding = yieldId != nil
@@ -1462,8 +1463,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "unsent": submitted = false; note((input.history.last ?? "快捷动作") + " · 未发送"); return
         case "memo": memo = data["items"] as? [String] ?? []; settings.changed(); return
         case "memoSaved", "memoError":
+            guard let saving = memoSaving, data["id"] as? String == saving.id else { return }
             memoSaving = nil
-            if type == "memoSaved" { memo = data["items"] as? [String] ?? memo; settings.memoText = nil }
+            if type == "memoSaved" {
+                memo = data["items"] as? [String] ?? memo
+                if let draft = saving.draft, settings.memoText == draft { settings.memoText = nil }
+            }
             settings.memoNote = type == "memoSaved" ? "已保存，下次新对话生效。" : text
             if type == "memoSaved", let undo = memoUndo { note("记下了，下次新对话生效", ("撤销", { self.saveMemo(undo) }), seconds: 6) }
             else if memoUndo != nil { say(text) }
