@@ -63,7 +63,7 @@ if [ -z "$node" ]; then
     *) fail "不支持的 Mac 架构。" ;;
   esac
   echo "正在为 Deepfall 安装独立 Node.js ${version}（含 npm）…"
-  curl -fsSL "https://nodejs.org/dist/v$version/node-v$version-darwin-$arch.tar.gz" -o "$work/node.tgz" ||
+  curl -fsSL --connect-timeout 15 --retry 2 --speed-limit 1024 --speed-time 60 "https://nodejs.org/dist/v$version/node-v$version-darwin-$arch.tar.gz" -o "$work/node.tgz" ||
     fail "无法下载 Node.js，可从 nodejs.org 安装 Node.js $version 后重试。"
   (cd "$work" && echo "$sha  node.tgz" | shasum -a 256 -c -) || fail "Node.js 校验失败。"
   mkdir -p "$root" "$work/node"
@@ -79,10 +79,10 @@ progress 35 "校验 Deepfall 安装包"
 if [ -z "$tgz" ]; then
   if [ -n "${DEEPFALL_VERSION:-}" ]; then url="$repo/releases/download/v$DEEPFALL_VERSION"; else url="$repo/releases/latest/download"; fi
   echo "下载 Deepfall 安装包…"
-  curl -fsSL "$url/SHA256SUMS" -o "$work/SHA256SUMS" || fail "下载校验文件失败：$url/SHA256SUMS"
+  curl -fsSL --connect-timeout 15 --retry 2 --speed-limit 1024 --speed-time 60 "$url/SHA256SUMS" -o "$work/SHA256SUMS" || fail "下载校验文件失败：$url/SHA256SUMS"
   name=$(awk '$2 ~ /^dsh-flash-control-.*\.tgz$/ { print $2; exit }' "$work/SHA256SUMS")
   [ -n "$name" ] || fail "校验文件里没有安装包。"
-  curl -fsSL "$url/$name" -o "$work/$name" || fail "下载安装包失败：$url/$name"
+  curl -fsSL --connect-timeout 15 --retry 2 --speed-limit 1024 --speed-time 60 "$url/$name" -o "$work/$name" || fail "下载安装包失败：$url/$name"
   tgz="$work/$name"
 else
   [ -f "$tgz" ] || fail "找不到安装包：$tgz"
@@ -112,7 +112,8 @@ if [ "$(node -p 'require(process.argv[1]).version' "$DEEPFALL_HOST/node_modules/
   echo "DSH 宿主 ${dsh} 已安装，跳过下载。"
 else
   echo "安装 DSH 宿主 ${dsh}…"
-  npm install --loglevel=error --no-update-notifier --no-fund --no-audit --prefix "$DEEPFALL_HOST" "@deepseek-ai/dsh@$dsh" pnpm@11.25.0 </dev/null
+  npm install --loglevel=error --no-update-notifier --no-fund --no-audit --prefix "$DEEPFALL_HOST" "@deepseek-ai/dsh@$dsh" pnpm@11.25.0 </dev/null ||
+    fail "后台组件没下载下来，请检查网络能否访问 npm 后重试。"
 fi
 echo "安装 Deepfall 插件…"
 progress 80 "安装 Deepfall 插件"
@@ -121,7 +122,7 @@ progress 80 "安装 Deepfall 插件"
 [ -f "$pkg/package.json" ] && [ "$(node -p 'require(process.argv[1]).version' "$pkg/package.json" 2>/dev/null)" != \
   "$(node -p 'require(process.argv[1]).version' "$work/package/package.json")" ] || rm -rf "$pkg"
 PATH="$DEEPFALL_HOST/node_modules/.bin:$PATH" DSH_HOME="$DEEPFALL_HOME" \
-  dsh plugin --profile deepfall add "$tgz" --config.update-notifier=false </dev/null
+  dsh plugin --profile deepfall add "$tgz" --config.update-notifier=false </dev/null || fail "Deepfall 插件没装上，请检查网络后重试。"
 [ -x "$pkg/bin/deepfall" ] && [ -f "$pkg/lib/index.js" ] || fail "插件没有装好：$pkg"
 # Run from inside the dmg's app: the window border animator it carries goes into the host.
 case "$0" in */Contents/Resources/install.sh)

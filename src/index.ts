@@ -398,11 +398,13 @@ export function apply(ctx: Context) {
       if (state.enabled && session) updatePermissions(session.agent, state)
       const lacking = !state.enabled ? '电脑操作组件' : !state.accessibility ? '辅助功能' : !state.screenRecording ? '屏幕录制' : ''
       const configured = await flashProvider(ctx)
+      // The onboarding card is open and checks each second by itself: a plain word in its terms, no orange error.
+      const guided = watching !== undefined
       const access = !state.enabled ? '电脑操作组件还没准备好，稍等一下再试。' : lacking
-        ? '还差「' + lacking + '」：去系统设置的隐私与安全性里给 DSH Computer Use 打开，再点一次检查。'
+        ? guided ? '照引导页上说的在系统设置里打开，打开后引导页会自动变绿。' : '还差「' + lacking + '」：去系统设置的隐私与安全性里给 DSH Computer Use 打开，再点一次检查。'
         : '辅助功能和屏幕录制都开好了，想用语音再给麦克风开个权限。'
       const account = configured ? '' : '\n还没登录：登一下 DSH 官方账号，或在终端用安装器的 --setup-key 填密钥。'
-      panel.send({ type:lacking || !configured ? 'error' : 'reply', text:access + account })
+      panel.send({ type:(lacking || !configured) && !guided ? 'error' : 'reply', text:access + account })
       return
     }
     if (!['submit','pause','stop','resume'].includes(action)) return

@@ -90,9 +90,11 @@ final class Onboarding: NSObject, ObservableObject, NSWindowDelegate {
     // The first-run instance leaves once the host's panel is up, so the window hands over without a gap.
     private func handoff(_ tries: Int) {
         let me = ProcessInfo.processInfo.processIdentifier
-        if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) || tries == 0 {
+        if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) {
             NSApp.terminate(nil); return
         }
+        // No panel within 20 s: the window stays and says so, with Retry, instead of vanishing.
+        if tries == 0 { busy = ""; OnboardingFlow.save(.account); setup.install = .failed("后台没有启动成功，点“重试”再来一次。"); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.handoff(tries - 1) }
     }
     func finish(_ prompt: String? = nil) {
@@ -115,6 +117,66 @@ final class Bootstrap: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) { onboarding.setup.stopInstall() }
     static func run() -> Never {
         let delegate = Bootstrap()
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.delegate = delegate
+        withExtendedLifetime(delegate) { NSApplication.shared.run() }
+        exit(0)
+    }
+}
+
+// Opened from Finder with the host installed: the login item was started; if no panel shows up within
+// 8 s, say so and offer a retry, the onboarding again, or a copy of what is wrong.
+final class Revive: NSObject, NSApplicationDelegate {
+    static var up: Bool {
+        let me = ProcessInfo.processInfo.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains { $0.processIdentifier != me }
+    }
+    var onboarding: Onboarding?
+    private var left = 8
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Checked in every run loop mode, so a panel that comes up while the message is open still ends it.
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    private func tick() {
+        guard onboarding == nil else { return }
+        if Revive.up { exit(0) }
+        if left > 0 { left -= 1; if left == 0 { ask() } }
+    }
+    private func ask() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Deepfall 后台没有启动成功"
+        alert.informativeText = "可以再试一次；还不行就重新运行新手引导，它会把后台重新装好。也可以复制诊断信息发给我们。"
+        alert.addButton(withTitle: "重试")
+        alert.addButton(withTitle: "重新运行新手引导")
+        alert.addButton(withTitle: "复制诊断信息")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: _ = Setup.wake(); left = 8
+        case .alertSecondButtonReturn:
+            Setup.installMainMenu()
+            let flow = Onboarding(setup: Setup(bridged: false))
+            onboarding = flow
+            flow.show(from: .welcome)
+        default:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(Revive.diagnosis(), forType: .string)
+            ask()
+        }
+    }
+    // Versions, switches and the background's own status lines; the home folder is written as ~.
+    static func diagnosis() -> String {
+        let info = Bundle.main.infoDictionary, os = ProcessInfo.processInfo.operatingSystemVersionString
+        let status = FileManager.default.isExecutableFile(atPath: Setup.tool) ? Settings.output(Setup.tool, ["status"]) : "后台插件不存在\n"
+        return ("Deepfall \(info?["CFBundleShortVersionString"] as? String ?? "") (\(Setup.ownBuild))，后台插件构建 \(Setup.pluginBuild)\n"
+            + "macOS \(os)\n登录项：\(Setup.agent.isEmpty ? "没有" : Setup.loginDisabled ? "已关闭" : "已打开")\n" + status)
+            .replacingOccurrences(of: NSHomeDirectory(), with: "~")
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { onboarding != nil }
+    func applicationWillTerminate(_ notification: Notification) { onboarding?.setup.stopInstall() }
+    static func run() -> Never {
+        if up { exit(0) }
+        let delegate = Revive()
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.delegate = delegate
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
@@ -240,7 +302,7 @@ struct UpgradeView: View {
                 }
             } else {
                 ProgressView(value: setup.progress)
-                Text(setup.step).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(setup.install == .running ? setup.stepLine : setup.step).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.padding(20).frame(width: 440)
     }
@@ -315,7 +377,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 14) {
                 point("mic.and.signal.meter", "按快捷键说话，或者直接打字", "它替你操作眼前的应用，说错了随时改口。")
                 point("square.on.square.dashed", "独立隔离，不碰你的日常 DSH", "自带一套专用后台，会话、设置互不影响。")
-                point("hand.raised", "你一动键鼠，它就停下礼让", "空闲几秒后再接着做；按 Esc 立即停止。")
+                point("hand.raised", "你接手它正用的应用，它就让开", "只在你操作它正在用的那个应用时才礼让，空闲几秒后接着做；要停就点小窗「停止」或说「停」。")
             }.frame(maxWidth: 420, alignment: .leading)
             Text("截图和指令会发给 DeepSeek，其余都留在这台 Mac 上。").font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
         }
@@ -375,7 +437,7 @@ struct OnboardingView: View {
                         Button("重试") { setup.install = .idle; setup.startInstall() } }
                 default:
                     ProgressView(value: setup.progress)
-                    Text(setup.install == .idle ? "点“开始设置”后在后台安装运行环境" : "后台安装：\(setup.step)（\(Int(setup.progress * 100))%）")
+                    Text(setup.install == .idle ? "点“开始设置”后在后台安装运行环境" : "后台安装：" + setup.stepLine)
                 }
             }.font(.callout).foregroundStyle(.secondary).padding(.bottom, 10)
         }
@@ -436,7 +498,7 @@ struct OnboardingView: View {
             HStack(spacing: 12) {
                 tile("waveform", "持续听", "停顿后自动执行")
                 tile("keyboard", "点小窗打字", "回车发出指令")
-                tile("hand.raised", "碰键鼠就暂停", "空闲 3 秒后继续")
+                tile("hand.raised", "你接手就让开", "只看它正用的应用，空闲 3 秒后继续")
             }.fixedSize(horizontal: false, vertical: true).padding(.top, 8)
         }
     }
@@ -459,6 +521,7 @@ struct OnboardingView: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.08)))
                 }.buttonStyle(.plain)
             }
+            Text("也可以现在按 \(setup.hotkey.isEmpty ? "唤醒快捷键" : setup.hotkey)，直接说一句。").font(.callout).foregroundStyle(.secondary)
             Button("完成，进入待机") { flow.finish() }.controlSize(.large).padding(.top, 12)
             Text("以后随时可以在顶部菜单栏的 Deepfall 图标 › 设置里“重新运行新手引导”。").font(.caption).foregroundStyle(.secondary)
         }

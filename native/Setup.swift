@@ -45,6 +45,8 @@ final class Setup: ObservableObject {
     @Published var install: Install
     @Published var progress = 0.0
     @Published var step = ""
+    // Seconds the running install has taken, shown beside its step.
+    @Published var elapsed = 0
     @Published var key: Key = .none
     @Published var account = UserDefaults.standard.string(forKey: "onboarding.account") {
         didSet { UserDefaults.standard.set(account, forKey: "onboarding.account") }
@@ -56,7 +58,7 @@ final class Setup: ObservableObject {
     let dailyLogin = ((try? FileManager.default.attributesOfItem(atPath: Setup.daily)[.size] as? Int) ?? 0) > 0
     // An upgrade keeps the login item's keychain item name as it is.
     var keepAccount = false
-    private var job: Process?, node: String?, poll: Timer?
+    private var job: Process?, node: String?, poll: Timer?, clock: Timer?
 
     init(bridged: Bool) {
         self.bridged = bridged
@@ -109,27 +111,40 @@ final class Setup: ObservableObject {
         p.standardError = out
         var buffer = Data(), last = ""
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
-            buffer += h.availableData
+            let data = h.availableData
+            buffer += data
+            // At the end of the output, a last line without a newline counts too.
+            if data.isEmpty, !buffer.isEmpty { buffer.append(10) }
             while let nl = buffer.firstIndex(of: 10) {
                 let line = String(decoding: buffer[..<nl], as: UTF8.self).trimmingCharacters(in: .whitespaces)
                 buffer.removeSubrange(...nl)
                 DispatchQueue.main.async { self?.parse(line, &last) }
             }
+            if data.isEmpty { h.readabilityHandler = nil }
         }
         p.terminationHandler = { [weak self] p in
-            out.fileHandleForReading.readabilityHandler = nil
-            DispatchQueue.main.async {
+            // The reader gets half a second to deliver the last lines, so the real reason is the one shown.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                out.fileHandleForReading.readabilityHandler = nil
                 guard let self else { return }
                 self.job = nil
-                self.install = p.terminationStatus == 0 ? .done : .failed(last.isEmpty ? "安装没有完成。" : last)
+                self.clock?.invalidate()
+                self.install = p.terminationStatus == 0 ? .done : .failed(last.isEmpty ? "没装成，点“重试”再来一次。" : last)
                 self.installed(p.terminationStatus == 0)
             }
         }
         install = .running
         progress = 0.02
         step = "准备安装"
+        elapsed = 0
+        clock?.invalidate()
+        clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.elapsed += 1 }
         job = p
-        if (try? p.run()) == nil { job = nil; install = .failed("无法启动安装程序。"); installed(false) }
+        if (try? p.run()) == nil { job = nil; clock?.invalidate(); install = .failed("无法启动安装程序。"); installed(false) }
+    }
+    // The running step with the time it has taken; past a minute, a word about slow networks.
+    var stepLine: String {
+        step + "（\(Int(progress * 100))%，已用 \(elapsed) 秒）" + (elapsed > 60 ? "\n网速慢时可能要几分钟，别关窗口" : "")
     }
     private func parse(_ line: String, _ last: inout String) {
         let parts = line.split(separator: ":", maxSplits: 2).map(String.init)
