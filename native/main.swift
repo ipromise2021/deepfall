@@ -299,6 +299,16 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var queue = [Data](), pending: String?
     lazy var onboarding = Onboarding(setup: Setup(bridged: true))
     lazy var settings = Settings(app: self)
+    #if DEEPFALL_SPARKLE
+    lazy var updates: AutoUpdate? = AutoUpdate.eligible ? AutoUpdate(app: self) : nil
+    #endif
+    // From the updater (AutoUpdate.swift): a found version offered in the tray menu, and an
+    // accepted update waiting for the work below to settle, which holds new tasks back.
+    var newVersion: String?, holding = false, submitted = false
+    // Work an update must not cut: a task running, stopping or not confirmed stopped, a task
+    // handed back to the user, a line sent with no answer yet, or speech still being transcribed.
+    var working: Bool { ["active", "stopping", "blocked"].contains(phase) || yieldId != nil }
+    var busy: Bool { working || submitted || pending != nil || !queue.isEmpty }
     var clipSaved: [[NSPasteboard.PasteboardType: Data]]?, clipOwned = 0, clipTimer: Timer?
     // The wake shortcut presets; the first that registers is the default.
     let presets: [(key: UInt32, mods: UInt32, label: String)] = [
@@ -310,6 +320,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         var message = ["action": action]
         // Typed, spoken and tried lines alike go into this session's history.
         if action == "submit" { lockPaused = false; if let text { input.remember(text) } }
+        // Stopping and redirecting the task at hand still go through.
+        if action == "submit", holding, !working { say("马上就升级了，升级好再跟我说这句", seconds: 5); return }
+        if action == "submit" { submitted = true }
         message["text"] = text
         message["id"] = id
         guard var data = try? JSONSerialization.data(withJSONObject: message) else { return }
@@ -492,6 +505,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: unlocked)
         render()
         emit("ready")
+        #if DEEPFALL_SPARKLE
+        updates?.start()
+        #endif
         // Load both text models of `scan` off the main thread; a first load can take seconds.
         DispatchQueue.global(qos: .utility).async { for l in [screenLanguages, labelLanguages] { _ = recognize(emptyImage(), languages: l) } }
         // The user's own target: the last regular app in front that is neither
@@ -983,6 +999,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         _ = item((hidden ? "唤醒语音   " : "收起并关麦   ") + shortcut, "toggle")
         _ = item("输入指令", "edit")
         if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
+        if let v = newVersion { _ = item("安装新版本 \(v)…", "update") }
+        if holding { _ = item("先不升级", "update-cancel") }
         if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
         if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
         if phase == "active" || yieldId != nil { _ = item("停止当前任务", "stop") }
@@ -1069,6 +1087,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "toggle":
             if hidden { hidden = false; render(); startVoice() } else { collapse() }
         case "stop": stopNow()
+        #if DEEPFALL_SPARKLE
+        case "update": updates?.checkNow()
+        case "update-cancel": updates?.cancel()
+        #endif
         case "continue": emit("idle", id: yieldId)
         case "favorite": if let last = input.history.last { favorites = [last] + favorites.filter { $0 != last } }
         case "disable": cancelVoice(); finishEditing(); input.string = ""; input.history = []; input.walk = nil; showReply = false; render(); emit(action)
@@ -1105,6 +1127,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         // The heard line must not sit on top of the answer to it.
         if type == "done" || (type == "reply" || type == "error") && !text.isEmpty, notice.hasPrefix("已听清") { hint?.invalidate(); notice = "" }
+        // The empty reply that clears the bubble on a submit is no answer yet.
+        if type == "status" || type == "done" || (type == "reply" || type == "error") && !text.isEmpty { submitted = false }
         switch type {
         case "status":
             let wasYielding = yieldId != nil
@@ -1169,6 +1193,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             // The upgraded host reports the plugin it really loaded: only a match is a finished upgrade.
             if let build = data["pluginBuild"] as? Int, build > 0, build == UserDefaults.standard.integer(forKey: "upgrade.to") {
                 UserDefaults.standard.removeObject(forKey: "upgrade.to")
+                // The upgrade window waits for this report before it leaves.
+                DistributedNotificationCenter.default().postNotificationName(.init("app.deepfall.upgraded"), object: nil, userInfo: nil, deliverImmediately: true)
                 say("升级好了，现在是 Deepfall " + settings.version, seconds: 5)
             }
             return
@@ -1269,6 +1295,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     func render() {
+        #if DEEPFALL_SPARKLE
+        updates?.settled()
+        #endif
         guard !hidden, let screen = panel.screen ?? NSScreen.main else { showDrawer(nil); panel.orderOut(nil); return }
         let editing = panel.editing
         let running = yieldId != nil || phase == "active" || phase == "stopping" || phase == "blocked"

@@ -379,6 +379,16 @@ struct SettingsView: View {
         } footer: { caption("默认关闭最快；复杂跨软件任务可调低、中或高，切换会开启新对话。") }
     }
 
+    // The plugin's own panel, or an app outside an Applications folder: a look at the release page only.
+    var manualUpdate: some View {
+        HStack {
+            caption(model.update.isEmpty ? "只在点按钮时查询 GitHub 发布页，不自动联网。" : model.update)
+            Spacer()
+            if let url = model.release { Button("前往下载新版") { NSWorkspace.shared.open(url) }.buttonStyle(.borderedProminent).tint(whaleBlue) }
+            Button("检查更新") { model.checkUpdate() }.disabled(model.update == "正在检查…")
+        }
+    }
+
     @ViewBuilder var about: some View {
         Section {
             LabeledContent("版本", value: model.version)
@@ -399,12 +409,11 @@ struct SettingsView: View {
             }
         } footer: { caption("诊断信息只含版本、架构和运行状态，不含密钥、用户名或文件路径。") }
         Section {
-            HStack {
-                caption(model.update.isEmpty ? "只在点按钮时查询 GitHub 发布页，不自动联网。" : model.update)
-                Spacer()
-                if let url = model.release { Button("前往下载新版") { NSWorkspace.shared.open(url) }.buttonStyle(.borderedProminent).tint(whaleBlue) }
-                Button("检查更新") { model.checkUpdate() }.disabled(model.update == "正在检查…")
-            }
+            #if DEEPFALL_SPARKLE
+            if let updates = model.app.updates { AutoUpdateRows(updates: updates) } else { manualUpdate }
+            #else
+            manualUpdate
+            #endif
         } header: { Text("更新") }
         Section {
             HStack {
@@ -415,3 +424,24 @@ struct SettingsView: View {
         } header: { Text("卸载") }
     }
 }
+
+#if DEEPFALL_SPARKLE
+// Bound to Sparkle's own setting and button state, as its documentation asks: no second preference.
+struct AutoUpdateRows: View {
+    @ObservedObject var updates: AutoUpdate
+    var body: some View {
+        Toggle(isOn: Binding(get: { updates.updater.automaticallyChecksForUpdates },
+                             set: { updates.updater.automaticallyChecksForUpdates = $0; updates.objectWillChange.send() })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("启动时自动检查更新")
+                Text("打开 Deepfall 时自动帮你看看有没有新版，之后每 12 小时再看一次，随时能关").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        HStack {
+            Text("有新版会弹窗问你，点一次「安装更新」就好；手上有活会等做完再升级。").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("检查更新") { updates.checkNow() }.disabled(!updates.canCheck)
+        }
+    }
+}
+#endif

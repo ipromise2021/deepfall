@@ -18,13 +18,19 @@ final class Setup: ObservableObject {
     static var pluginBuild: Int {
         ["lib/panel-bundle", "lib/Deepfall.app"].map { build(NSDictionary(contentsOfFile: plugin + "/" + $0 + "/Contents/Info.plist") as? [String: Any]) }.first { $0 > 0 } ?? 0
     }
-    // An installed Deepfall.app with its checked package, newer than the plugin it
-    // would wake: it upgrades the plugin first, or offers a retry after a failure.
-    static var upgradable: Bool {
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.resourcePath ?? "")) ?? [], installed = pluginBuild
+    // An installed Deepfall.app in an Applications folder, with its checked package.
+    static var packed: Bool {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.resourcePath ?? "")) ?? []
         return ["/Applications", NSHomeDirectory() + "/Applications"].contains((Bundle.main.bundlePath as NSString).deletingLastPathComponent)
             && files.contains("SHA256SUMS") && files.contains { $0.hasPrefix("dsh-flash-control-") && $0.hasSuffix(".tgz") }
-            && installed > 0 && ownBuild > installed
+    }
+    // Newer than the plugin it would wake: it upgrades the plugin first, or offers a retry after
+    // a failure. An upgrade to this build whose new panel never reported back (upgrade.to still
+    // set, the plugin of this build or unreadable) opens the same window to recover.
+    static var upgradable: Bool {
+        let installed = pluginBuild
+        return packed && (installed > 0 && ownBuild > installed
+            || UserDefaults.standard.integer(forKey: "upgrade.to") == ownBuild && [0, ownBuild].contains(installed))
     }
     static var loginDisabled: Bool { Settings.output("/bin/launchctl", ["print-disabled", "gui/\(getuid())"]).contains("\"app.deepfall.host\" => disabled") }
     static let daily = (ProcessInfo.processInfo.environment["DAILY_DSH_HOME"] ?? NSHomeDirectory() + "/.dsh") + "/.credentials.yaml"

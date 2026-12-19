@@ -124,56 +124,75 @@ final class Bootstrap: NSObject, NSApplicationDelegate {
 
 // Opened from Finder as an installed app newer than the plugin: its own package
 // upgrades the plugin, keeping the account and the login item's on/off state;
-// only then does the new host start this app on its pipe.
-final class Upgrade: NSObject, NSApplicationDelegate {
+// only then does the new host start this app on its pipe. Done means that panel
+// reported the plugin of this build (main.swift clears upgrade.to and says so).
+final class Upgrade: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let setup = Setup(bridged: false)
     lazy var window: NSWindow = {
         let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "升级 Deepfall"
         w.isReleasedWhenClosed = false
+        w.delegate = self
         w.contentViewController = NSHostingController(rootView: UpgradeView(setup: setup, retry: { [weak self] in self?.start() }))
         return w
     }()
+    // Seconds left for the new panel to report back; nil while not waiting.
+    private var waiting: Int?
     func applicationDidFinishLaunching(_ notification: Notification) {
         Setup.installMainMenu()
         var centre = true
         Setup.present(window, size: NSSize(width: 440, height: 180), center: &centre)
         // Never stops a running task: once the old panel quits, which ends its host, this continues.
-        // A menu bar app sends no termination notification, so its exit is polled.
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            if self?.setup.install == .idle { self?.start() }
-        }
+        // A menu bar app sends no termination notification, so its exit is polled, as is the report.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.deepfall.upgraded"), object: nil, queue: .main) { [weak self] _ in self?.tick() }
         // The login item keeps its account, custom keychain item name included.
         setup.keepAccount = true
         // Failed at this build before: opened by hand, it offers a retry instead of running again.
         if UserDefaults.standard.integer(forKey: "upgrade.failed") == Setup.ownBuild { setup.install = .failed("上次没有成功，可点「重试」再试一次。") }
         else { start() }
     }
+    private func tick() {
+        if setup.install == .idle { return start() }
+        guard let left = waiting else { return }
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        if UserDefaults.standard.integer(forKey: "upgrade.to") != Setup.ownBuild {
+            UserDefaults.standard.removeObject(forKey: "upgrade.failed")
+            Upgrade.trashOlder()
+            exit(0)
+        }
+        if left > 0 { waiting = left - 1 } else { fail("新版后台没有及时回应。") }
+    }
     // Rewriting the login item keeps its switch (bin/deepfall install). None before the first
     // attempt, kept for a retry, counts as off: it is written for the new plugin, then kept off.
     lazy var disabled = Setup.agent.isEmpty
     func start() {
         let me = ProcessInfo.processInfo.processIdentifier
+        waiting = nil
         setup.install = .idle
         if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) {
             setup.step = "检测到 Deepfall 新版本：请先确认没有正在执行的任务，从菜单栏退出旧版 Deepfall，退出后自动继续升级。"
             return
         }
-        let disabled = self.disabled
+        // Marked before the plugin is touched: until the new panel reports, opening this app recovers.
+        UserDefaults.standard.set(Setup.ownBuild, forKey: "upgrade.to")
         setup.installed = { [weak self] ok in
-            guard let self else { return }
-            guard ok, Setup.pluginBuild == Setup.ownBuild else { return self.fail(ok ? "安装后的后台插件版本仍不一致。" : nil) }
-            self.setup.step = "正在重新启动后台…"
-            UserDefaults.standard.set(Setup.ownBuild, forKey: "upgrade.to")
-            self.setup.activate { ok in
-                if !ok { return self.fail("后台没有重启成功。") }
-                if disabled { Setup.run("/bin/launchctl", ["disable", Settings.job]) }
-                UserDefaults.standard.removeObject(forKey: "upgrade.failed")
-                Upgrade.trashOlder()
-                self.handoff(20)
-            }
+            guard ok, Setup.pluginBuild == Setup.ownBuild else { self?.fail(ok ? "安装后的后台插件版本仍不一致。" : nil); return }
+            self?.restart()
         }
-        setup.startInstall()
+        // The plugin of this build is already in place (an earlier try): restart the background only.
+        if Setup.pluginBuild == Setup.ownBuild { setup.install = .done; setup.progress = 0.9; restart() } else { setup.startInstall() }
+    }
+    private func restart() {
+        let disabled = self.disabled
+        setup.step = "正在重新启动后台…"
+        setup.activate { [weak self] ok in
+            guard let self else { return }
+            if !ok { return self.fail("后台没有重启成功。") }
+            if disabled { Setup.run("/bin/launchctl", ["disable", Settings.job]) }
+            self.setup.step = "正在等新版小窗回应…"
+            self.waiting = 45
+        }
     }
     // An older Deepfall.app left in the other Applications folder goes to the Trash: Spotlight lists one.
     static func trashOlder() {
@@ -183,15 +202,12 @@ final class Upgrade: NSObject, NSApplicationDelegate {
         }
     }
     func fail(_ why: String?) {
+        waiting = nil
         UserDefaults.standard.set(Setup.ownBuild, forKey: "upgrade.failed")
         if let why { setup.install = .failed(why) }
     }
-    // Leaves once the new host's panel is up.
-    func handoff(_ tries: Int) {
-        let me = ProcessInfo.processInfo.processIdentifier
-        if NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains(where: { $0.processIdentifier != me }) || tries == 0 { exit(0) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.handoff(tries - 1) }
-    }
+    // Closing the window must not cut install.sh off while it rewrites the plugin.
+    func windowShouldClose(_ sender: NSWindow) -> Bool { setup.install != .running }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     // Closed after a failure: the old version runs as before; this build is not tried again on its own.
     func applicationWillTerminate(_ notification: Notification) {
@@ -208,7 +224,15 @@ struct UpgradeView: View {
             Text("升级到 Deepfall \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")").font(.headline)
             if case .failed(let why) = setup.install {
                 Label("升级没有完成：" + why, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(3)
-                HStack { Text("关闭本窗口将继续使用旧版。").font(.caption).foregroundStyle(.secondary); Spacer(); Button("重试", action: retry) }
+                HStack {
+                    // Only an older plugin still in place keeps working after this window closes.
+                    if (1..<Setup.ownBuild).contains(Setup.pluginBuild) {
+                        Text("关闭本窗口将继续使用旧版。").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Link("重试不行就重新下载安装", destination: URL(string: "https://github.com/kingcharleslzy-ai/deepfall/releases/latest")!).font(.caption)
+                    }
+                    Spacer(); Button("重试", action: retry)
+                }
             } else {
                 ProgressView(value: setup.progress)
                 Text(setup.step).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

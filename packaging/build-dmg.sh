@@ -2,23 +2,30 @@
 # Builds the small download: Deepfall.app (dual-architecture panel with the
 # onboarding, install.sh, the plugin package and its SHA256SUMS) plus an
 # Applications link, in Deepfall-<version>.dmg. The onboarding installs the
-# rest on first open with the same install.sh the terminal route uses.
+# rest on first open with the same install.sh the terminal route uses. Only
+# this app carries the Sparkle updater (npm drops the framework's symbolic links).
 #   sh packaging/build-dmg.sh [--out <dir>] [--notarize-profile <profile>]
+#                             [--feed-url <https url>] [--public-ed-key <key>]
+# --feed-url and --public-ed-key replace SUFeedURL and SUPublicEDKey in the
+# dmg's app only; native/Info.plist keeps the public defaults.
 # DEEPFALL_SIGN_IDENTITY picks the certificate; without it the first
 # "Developer ID Application" identity in the keychain is used, else an ad-hoc
 # signature that other Macs block. The notary profile is a keychain item made
 # once with `xcrun notarytool store-credentials`; no credential is read here.
 set -eu
 cd "$(dirname "$0")/.."
-out=dist; profile=""
+out=dist; profile=""; feed=""; edkey=""
 while [ $# -gt 0 ]; do
   case "$1" in
   --out) out="${2:?}"; shift 2 ;;
   --notarize-profile) profile="${2:?}"; shift 2 ;;
-  *) echo "用法：build-dmg.sh [--out <目录>] [--notarize-profile <档案名>]" >&2; exit 2 ;;
+  --feed-url) feed="${2:?}"; shift 2 ;;
+  --public-ed-key) edkey="${2:?}"; shift 2 ;;
+  *) echo "用法：build-dmg.sh [--out <目录>] [--notarize-profile <档案名>] [--feed-url <https 地址>] [--public-ed-key <公钥>]" >&2; exit 2 ;;
   esac
 done
 fail() { echo "打包中止：$*" >&2; exit 1; }
+case "$feed" in ""|https://*) ;; *) fail "--feed-url 必须是 https 地址。" ;; esac
 version=$(node -p 'require("./package.json").version')
 id="${DEEPFALL_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/"Developer ID Application: / { print $2; exit }')}"
 if [ -n "$id" ]; then export DEEPFALL_SIGN_IDENTITY="$id"
@@ -30,7 +37,7 @@ fi
 # so Spotlight and Launchpad list only the installed Deepfall.app; it is signed
 # with the same identity as the app in the dmg, so the microphone grant belongs to one app.
 npm run build --silent
-stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
+stage=$(mktemp -d); work=$(mktemp -d); trap 'rm -rf "$stage" "$work"' EXIT
 app="$stage/Deepfall.app"; res="$app/Contents/Resources"
 codesign --verify --deep --strict lib/panel-bundle || fail "面板签名校验不通过。"
 ditto lib/panel-bundle "$app"
@@ -38,6 +45,31 @@ ditto lib/panel-bundle "$app"
 npm pack --silent --pack-destination "$res" >/dev/null
 cp packaging/install.sh "$res/"
 (cd "$res" && shasum -a 256 dsh-flash-control-*.tgz >SHA256SUMS)
+
+# Sparkle, pinned and checked, cached outside the repository. After npm pack, the
+# same sources are compiled again with the updater, linked to the framework the
+# app carries; this binary never goes back into lib/panel-bundle.
+sparkle_version=2.11.0
+sparkle_sha=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
+sparkle="$HOME/Library/Caches/deepfall-build/Sparkle-$sparkle_version"
+if [ ! -d "$sparkle/Sparkle.framework" ]; then
+  curl -fsSL -o "$work/sparkle.tar.xz" "https://github.com/sparkle-project/Sparkle/releases/download/$sparkle_version/Sparkle-$sparkle_version.tar.xz" || fail "下载 Sparkle 失败。"
+  echo "$sparkle_sha  $work/sparkle.tar.xz" | shasum -a 256 -c - >/dev/null || fail "Sparkle 下载包摘要不符。"
+  mkdir -p "$sparkle.tmp" && tar -xJf "$work/sparkle.tar.xz" -C "$sparkle.tmp" && mv "$sparkle.tmp" "$sparkle" || fail "Sparkle 解包失败。"
+fi
+sh packaging/compile-panel.sh "$work/Deepfall" -D DEEPFALL_SPARKLE -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
+mv "$work/Deepfall" "$app/Contents/MacOS/Deepfall"
+fw="$app/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$app/Contents/Frameworks" && ditto "$sparkle/Sparkle.framework" "$fw"
+# Sparkle's XPC services are for sandboxed apps only.
+rm -rf "$fw/XPCServices" "$fw/Versions/B/XPCServices"
+[ -z "$feed" ] || /usr/libexec/PlistBuddy -c "Set :SUFeedURL $feed" "$app/Contents/Info.plist"
+[ -z "$edkey" ] || /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $edkey" "$app/Contents/Info.plist"
+# Inside out, never --deep; Sparkle's helpers get no entitlements of the app.
+for part in "$fw/Versions/B/Autoupdate" "$fw/Versions/B/Updater.app" "$fw"; do
+  if [ -n "$id" ]; then codesign --force --options runtime --timestamp --sign "$id" "$part"
+  else codesign --force --sign - "$part"; fi
+done
 if [ -n "$id" ]; then
   codesign --force --options runtime --timestamp --entitlements native/Deepfall.entitlements --sign "$id" "$app"
 else
