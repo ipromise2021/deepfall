@@ -92,8 +92,9 @@ final class Entry: NSTextView {
 final class Voice {
     static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     static let limit = 115 * 32000
-    let engine = AVAudioEngine()
+    private(set) var engine = AVAudioEngine()
     let gate = SpeechGate()
+    private var active = false, failures = 0, observer: NSObjectProtocol?, retry: DispatchWorkItem?
 
     // The converter keeps its resampler state from one buffer to the next.
     static func convert(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter) -> Data {
@@ -110,20 +111,46 @@ final class Voice {
     }
     func start() throws {
         try gate.prepare()
-        let input = engine.inputNode, source = input.outputFormat(forBus: 0)
-        guard source.sampleRate > 0, source.channelCount > 0, let converter = AVAudioConverter(from: source, to: Voice.format) else { throw CocoaError(.featureUnsupported) }
+        active = true
+        do { try run() } catch { stop(); throw error }
+    }
+    private func run() throws {
+        let engine = self.engine, input = engine.inputNode, source = input.outputFormat(forBus: 0)
+        guard AVCaptureDevice.default(for: .audio) != nil, source.sampleRate > 0, source.channelCount > 0,
+              let converter = AVAudioConverter(from: source, to: Voice.format) else { throw CocoaError(.featureUnsupported) }
         converter.downmix = true
         input.installTap(onBus: 0, bufferSize: 4096, format: source) { [weak self] buffer, _ in
             let data = Voice.convert(buffer, converter)
             DispatchQueue.main.async {
-                guard let self, self.engine.isRunning else { return }
+                guard let self, self.engine === engine, engine.isRunning else { return }
                 self.gate.feed(data)
             }
         }
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in self?.restart(after: 0.2) }
         engine.prepare()
         try engine.start()
     }
+    // Opening the mic switches AirPods to the call profile, so the system stops the engine and
+    // posts a burst of changes: once it settles, rebuild on a fresh engine with the new format.
+    private func restart(after delay: Double) {
+        retry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.active else { return }
+            self.stop(); self.active = true
+            self.engine = AVAudioEngine()
+            do { try self.run(); self.failures = 0 } catch {
+                self.failures += 1
+                if self.failures < 3 { self.restart(after: 0.5) } else { self.stop(); self.gate.failure() }
+            }
+        }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
     func stop() {
+        active = false
+        retry?.cancel()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }
