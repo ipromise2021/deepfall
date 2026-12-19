@@ -65,6 +65,8 @@ type Control = {
     input?: { appHandle: string, windowId?: string, digest: string }
     // Windows this task has screenshot; rounds whose pixel input left the same screenshot.
     drawn?: Set<string>, frame?: string, still?: number, warned?: boolean, click?: Click
+    // Page fetches failed in a row: a blocked or dead site is not retried by itself.
+    web?: number
   }
   userText?: string
   // Set by a new task, extended by a redirect, kept across handoffs until the task ends.
@@ -94,7 +96,7 @@ const keyboard = new Set<CuaOperation['method']>(['pressKey', 'sendKeyEvent', 't
 // They are not a user instruction and have no "remove from queue" button.
 const queued = (agent: Agent) => agent.inbox.nextTurn.length > 0 ||
   agent.inbox.nextStep.some(message => message.source.kind === 'user')
-const pending = '原会话有待办，请先从队列移出旧指令，再恢复或关闭。'
+const pending = '还有条旧指令在排队，先把它移出队列再继续。'
 const flash = (model?: { provider: string, model: string }) =>
   model?.model === 'deepseek-flash' && ['deepseek-account', 'deepseek-official'].includes(model.provider)
 const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -120,7 +122,7 @@ const launching = /\bopen\s+(?:-\S+\s+)*-[a-z]*[ab]\b|\bopen\b[^;&|\n]*\.app(?:[
 const launchRefusal = '启动应用请走官方电脑操作接口，不要用命令行启动。'
 // Ending a desktop app by name, or by the pid of an app seen here, loses its unsaved documents; so does its Activity Monitor.
 const killing = /(?:^|[;&|(\n`]|\b(?:sudo|xargs|exec)\s+)\s*(?:\/(?:usr\/)?bin\/)?(killall|pkill|kill)\b(?!\s+-[0l]\b)([^;&|\n]*)/u
-const killRefusal = '不能用活动监视器、强制退出或命令行结束应用：会丢掉用户没保存的内容。应用卡死或无响应时立即停手，如实告诉用户由用户决定；查看进程用 ps。'
+const killRefusal = '不能用活动监视器、强制退出或命令行结束应用，用户没保存的内容会丢。应用卡死或没响应就停手，跟用户说清楚、由用户决定；查看进程用 ps。'
 // A top menu-bar item opened by invoke keeps its menu tracking: later keys run as menu shortcuts past an open sheet and can deadlock the app.
 const menuRefusal = '不要直接点开菜单栏的顶层菜单，展开的菜单会接走之后的按键并可能卡死应用。菜单命令用 await dfMenu(dfApp, "文件 > 存储") 一步触发，想看菜单内容就只传顶层菜单名给 dfMenu。'
 // Reading these folders makes macOS ask whether node may access them. Never
@@ -156,7 +158,7 @@ const clock = (at: number) => {
 }
 const shotNote = '自绘区域最新整窗截图，请直接用本图像素坐标，不要换算：'
 const shotMissing = '\n这是自绘区域，控件树不反映画面变化，请截图核对。'
-const stuck = '同一窗口连续多轮像素点击后画面完全没有变化，已停下。请核对窗口，换种说法或指明位置后再试。'
+const stuck = '点了好几下画面都没反应，我先停手了。你看下窗口，换个说法或告诉我点哪儿。'
 const scanHeader = (w: number, h: number) => `本图 ${w}×${h} 像素坐标，原样传给 win.click([x,y])，不要按窗口尺寸换算（优先控件编号，已知操作合批，末尾只核对一次）：`
 // Host install paths (DSH packages, its work tree, file URLs) become [host];
 // stack lines left pointing only at host or Node internals are dropped. A
@@ -169,7 +171,7 @@ const receipt = '已完成'
 const bare = (text: string) => text.replace(/[\s\p{P}]/gu, '')
 export const silent = (text: string) => bare(text) === receipt
 export const maybeSilent = (text: string) => receipt.startsWith(bare(text))
-const unconfirmed = '最后一步没有确认生效，请核对窗口。'
+const unconfirmed = '最后一步我没确认上，你瞄一眼窗口。'
 const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hostFrame, '')
 // The panel's live drawer: a one-line heartbeat and the code or steps behind it, never a model call.
 export type Trace = { beat?: string, kind?: 'code' | 'step', text?: string, reset?: true }
@@ -216,7 +218,7 @@ export const argText = () => {
 const beats: Record<string, string> = { click: '正在点击…', drag: '正在拖动…', invoke: '正在点击…', performAction: '正在点击…',
   typeText: '正在输入文字…', setValue: '正在输入文字…', paste: '正在粘贴…', pressKey: '正在按键…', sendKeyEvent: '正在按键…',
   scroll: '正在滚动…', screenshot: '正在看屏幕…', getState: '正在读窗口…', activate: '正在切换应用…', show: '正在打开应用…',
-  launchApp: '正在打开应用…', bash: '正在执行命令…', read: '正在读文件…' }
+  launchApp: '正在打开应用…', bash: '正在执行命令…', read: '正在读文件…', web_search: '正在搜索…', web_fetch: '正在打开网页…' }
 const programBeat = (code: string) => /\bdfDialog\(/.test(code) ? '正在填文件面板…' : /\bdfMenu\(/.test(code) ? '正在点菜单…' :
   /\bdfPasteFile\(/.test(code) ? '正在粘贴文件…' : '正在执行操作代码…'
 // pixel 1: the last input went to a coordinate and nothing was shot since, so an
@@ -265,7 +267,7 @@ function isInput(op: CuaOperation) {
 
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>,
   desk: () => { frontmost?: Front, order: Front[] },
-  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error') => void,
+  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error' | 'notice') => void,
   clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void },
   trace: (agent: Agent, trace: Trace) => void) {
   let current: Control | undefined
@@ -282,12 +284,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (s !== current) return
     s.view = { phase, detail, target: s.target }
     if (phase === 'paused' && s.yieldId && !queued(s.agent) && !s.deadline)
-      s.view = { phase, detail: '已暂停，正在让出键鼠，空闲后继续。', yieldId: s.yieldId, yields: s.yields, target: s.target }
+      s.view = { phase, detail: '已暂停，你先忙，我歇会儿。', yieldId: s.yieldId, yields: s.yields, target: s.target }
     const reply = phase === 'ready' ? s.failure ?? s.reply ?? s.outcome : undefined
     // A bare receipt never covers a last step that failed or was not confirmed.
     const done = !s.failure && !!reply && silent(reply), held = done && !!s.tally?.unconfirmed
     if (done) expLog('receipt', { inputs: s.tally?.inputs ?? 0, errors: s.tally?.errors ?? 0, held })
-    notify(s.agent, s.view, held ? unconfirmed : reply, held ? 'error' : done ? 'done' : undefined)
+    notify(s.agent, s.view, held ? unconfirmed : reply, held || (reply && s.failure) ? 'error' : done ? 'done' : undefined)
   }
 
   function forget(s: Control) {
@@ -326,8 +328,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       timer = setTimeout(() => reject(new Error('等待停止超时')), 6000)
     })
     s.cleanup = Promise.race([drain(), deadline]).then(
-      () => show(s, 'paused', queued(agent) ? pending : s.deadline ?? '已暂停，键鼠已释放。请核对窗口里的最后一步。'),
-      () => show(s, 'blocked', '尚未确认停稳或松键。请检查当前窗口，再按一次停止。'),
+      () => show(s, 'paused', queued(agent) ? pending : s.deadline ?? '已暂停，键鼠松开了。你看下窗口里最后一步。'),
+      () => show(s, 'blocked', '还没确认停稳，键鼠可能没松开。看下窗口，再点一次停止。'),
     ).finally(() => {
       clearTimeout(timer)
       delete s.cleanup
@@ -517,17 +519,18 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     // to evade exact input/tree matching. Evidence here only prompts a replan.
     const pointing = progress?.pointing?.count ?? 0
     const still = progress?.still === 3 && !progress.warned
-    const stalled = progress && (still || pointing >= 7 || progress.repeats >= 2 || progress.reads >= 5 ||
+    const web = (progress?.web ?? 0) >= 2
+    const stalled = progress && (still || web || pointing >= 7 || progress.repeats >= 2 || progress.reads >= 5 ||
       (progress.recent.length >= 5 && new Set(progress.recent).size <= 2))
-    if (decision.kind !== 'reject' && progress && progress.since >= (still ? 0 : stalled ? 6 : 16) &&
+    if (decision.kind !== 'reject' && progress && progress.since >= (still || web ? 0 : stalled ? 6 : 16) &&
         s.step?.signal === signal && !signal.aborted && !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply) {
       expLog('notice', { turn, pointing, repeats: progress.repeats, reads: progress.reads, rounds: progress.since, stalled: !!stalled })
-      progress.since = progress.reads = progress.repeats = progress.recent.length = 0
+      progress.since = progress.reads = progress.repeats = progress.recent.length = progress.web = 0
       if (still) progress.warned = true
       delete progress.anchor
       delete progress.pointing
       const goal = s.goal && s.goal.length <= 640 ? '本次指令（仅供核对，已完成的不要重做）' + s.goal + '\n' : ''
-      const reason = still ? '同一窗口连续几轮像素点击后画面完全没变。先对照最新截图核对目标和坐标（直接用图上像素，不换算），或改用控件编号、菜单、键盘；再无变化就停下报告卡点。' : pointing >= 7 ? '已在同一窗口连续点击或拖动多次。若是可选调整，立即跳过，转到下一项。若属于必做步骤但无效，换用原生批量操作或其他控件。' : stalled ? '近期反复停在相似界面。若用户要求的结果没有实质进展，立即放下当前局部调整，先完成其余必需项；仅当它挡住后续步骤才换路径。不要重放已发出的操作。' : '任务已进行多轮，先核对还缺哪项必需结果。'
+      const reason = still ? '同一窗口连续几轮像素点击后画面完全没变。先对照最新截图核对目标和坐标（直接用图上像素，不换算），或改用控件编号、菜单、键盘；再无变化就停下报告卡点。' : web ? '网页连续打不开或超时。不要再试同一网站，换搜索结果里的其他来源或国内能打开的站点。' : pointing >= 7 ? '已在同一窗口连续点击或拖动多次。若是可选调整，立即跳过，转到下一项。若属于必做步骤但无效，换用原生批量操作或其他控件。' : stalled ? '近期反复停在相似界面。若用户要求的结果没有实质进展，立即放下当前局部调整，先完成其余必需项；仅当它挡住后续步骤才换路径。不要重放已发出的操作。' : '任务已进行多轮，先核对还缺哪项必需结果。'
       // Loop requests are frozen. Admit the reminder once, as a non-user
       // notice scoped to the ongoing task in the panel's in-memory log.
       const notice = createUserMessage({
@@ -609,7 +612,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const live = () => current === s && s.step === step && !step.signal.aborted
     const expire = () => {
       if (!live()) return
-      s.deadline = (step.generating ? '未收到完整操作指令' : '等待下一步决定超时') + '，已暂停。请核对已执行的内容后改口。'
+      s.deadline = (step.generating ? '操作指令没收全' : '下一步想太久了') + '，我先停一下。你看看做到哪了，再跟我说怎么接着来。'
       void halt(s)
     }
     const remaining = () => Math.max(1, step.started! + budget + (step.generating ? 12000 : 0) - Date.now())
@@ -734,7 +737,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     // call, restore it, and report only this fuse's own expiry.
     const fuse = new AbortController()
     const timer = fused ? setTimeout(() => fuse.abort(), bashLimit) : undefined
-    const prompt = watch && touched.some(d => !folders.has(d)) ? setTimeout(() => show(s, 'active', asking), 4000) : undefined
+    const prompt = watch && touched.some(d => !folders.has(d)) ? setTimeout(() => { show(s, 'active', asking); if (s === current) notify(s.agent, s.view, '系统在问能不能访问文件夹，你点一下就好', 'notice') }, 4000) : undefined
     const upstream = exec.signal
     if (fused) exec.signal = AbortSignal.any([upstream, fuse.signal])
     try {
@@ -1022,6 +1025,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     else if (!exec.parent) trace(s.agent, { kind: 'step', text: '  ✓ 完成' })
     const tally = s.tally ??= { inputs: 0, errors: 0 }
     if (!exec.parent) {
+      if (exec.name === 'web_fetch' && s.progress) s.progress.web = result.isError ? (s.progress.web ?? 0) + 1 : 0
       if (result.isError) tally.errors++
       if (result.isError && exec.name === program) tally.unconfirmed = true
       if (exec.name !== program) expLog('round', { tool: exec.name, error: !!result.isError })
@@ -1037,13 +1041,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const code = result.isError ? result.error.info?.code : undefined
     probe?.(op, result.isError ? undefined : result.value, isInput(op))
     if (code === 'USER_ACTIVE') { yieldInput(s.agent); return }
-    if (code === 'APP_ACCESS_TIMED_OUT') s.failure = '等待应用访问授权超时，本轮已停止。'
-    if (code === 'SYSTEM_INPUT_APPROVAL_TIMED_OUT') s.failure = '等待系统键鼠操作授权超时，本轮已停止。'
+    if (code === 'APP_ACCESS_TIMED_OUT') s.failure = '应用授权等太久没人点，我先停下了。'
+    if (code === 'SYSTEM_INPUT_APPROVAL_TIMED_OUT') s.failure = '系统键鼠授权一直没点，我先停下了。'
     if (code === 'APP_ACCESS_DENIED' || code === 'APP_ACCESS_REVOKED' || code === 'SYSTEM_INPUT_DENIED' || code === 'SYSTEM_INPUT_APPROVAL_CANCELLED')
-      s.failure = '未获授权，已停止。'
+      s.failure = '没拿到授权，我就不动了。'
     if (code === 'SESSION_LOCKED' || (op.method === 'getCapabilities' && !result.isError && result.value &&
         typeof result.value === 'object' && 'sessionLocked' in result.value && result.value.sessionLocked === true))
-      s.failure = '屏幕已锁定，已停止。请解锁后重新指定操作。'
+      s.failure = '屏幕锁了，我先停下。解锁后再叫我。'
     if (result.isError && isInput(op)) tally.unconfirmed = true
     if (result.isError || s.failure) {
       show(s, 'active', s.failure ?? '本次操作未确认，请先核对窗口。')
@@ -1164,7 +1168,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     if (event.type !== 'turn/end') return
     delete s.progress
-    if (event.data.reason.kind === 'error') s.failure ??= '本轮未完成，请核对已执行的操作后再继续。'
+    if (event.data.reason.kind === 'error') s.failure ??= '这次没做完，中途出了岔子。你看下做到哪了，再让我接着来。'
     delete s.step
     s.focus.clear()
     delete s.userText

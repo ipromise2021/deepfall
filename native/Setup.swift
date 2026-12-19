@@ -210,10 +210,18 @@ final class Setup: ObservableObject {
             AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.refresh() } }
             return
         }
-        // Bridged, the host has DSH request exactly the clicked grant, which lists DSH Computer Use and opens its pane.
+        // Bridged, the host has DSH request exactly the clicked grant and show its drag guide beside
+        // Settings; Settings opens here too, so the guide has a window to follow and no click is silent.
         let grant = ["Privacy_Accessibility": "accessibility", "Privacy_ScreenCapture": "screenRecording"][pane]
-        if let grant, bridged { return emit("permissions", grant) }
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!)
+        if let grant, bridged { emit("permissions", grant) }
+        NSWorkspace.shared.open(Setup.paneURL(pane))
+    }
+    // 27.3 split Accessibility and its old anchor opens nothing: land on Privacy & Security instead.
+    static func paneURL(_ pane: String) -> URL {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        let split = v.majorVersion > 27 || v.majorVersion == 27 && v.minorVersion >= 3
+        return URL(string: pane == "Privacy_Accessibility" && split ? "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
+            : "x-apple.systempreferences:com.apple.preference.security?" + pane)!
     }
 
     // An accessory app's polite activate() loses to whatever app is in front,

@@ -6,8 +6,9 @@
 #   sh install.sh --tgz <dsh-flash-control-x.y.z.tgz>     a local package (checked
 #                                                         against a SHA256SUMS beside it, if any)
 #   --from-app   run by Deepfall.app's onboarding: prints DEEPFALL_PROGRESS:<pct>:<step>
-#                lines, leaves the app where it is, and stops before the login item,
-#                which the onboarding writes once the user has chosen an account.
+#                lines, installs this build's Deepfall.app only when no Applications folder
+#                has it, and stops before the login item, which the onboarding writes
+#                once the user has chosen an account.
 # DEEPFALL_KEYCHAIN_SERVICE, when set, names the keychain item holding the model
 # key; only the name is stored, the key is read by the host at start.
 # Wrapped in a function so `curl | sh` reads the whole script before running it.
@@ -119,6 +120,12 @@ PATH="$DEEPFALL_HOST/node_modules/.bin:$PATH" DSH_HOME="$DEEPFALL_HOME" \
   dsh plugin --profile deepfall add "$tgz" --config.update-notifier=false </dev/null
 [ -x "$pkg/bin/deepfall" ] || fail "插件没有装好：$pkg"
 if [ "$from_app" = yes ]; then
+  # The host runs an installed Deepfall.app of this build, the one app the microphone grant goes to;
+  # opened straight from the disk image, none is installed yet, so the plugin's own copy goes in.
+  v=$(plutil -extract CFBundleVersion raw -o - "$pkg/lib/panel-bundle/Contents/Info.plist" 2>/dev/null) || v=""
+  have() { [ "$(plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist" 2>/dev/null)" = "$v" ]; }
+  have /Applications/Deepfall.app || have "$apps/Deepfall.app" ||
+    { mkdir -p "$apps" && rm -rf "$apps/Deepfall.app" && ditto "$pkg/lib/panel-bundle" "$apps/Deepfall.app"; }
   echo "DEEPFALL_NODE:$DEEPFALL_NODE_DIR"
   progress 100 "后台已就绪"
   return 0

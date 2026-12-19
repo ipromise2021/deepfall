@@ -16,7 +16,7 @@ type App = { name?: string, id?: string }
 
 const self: Blocked = { name: 'Deepfall', id: 'app.deepfall.panel' }
 const fold = (s: string) => s.normalize('NFKC').trim().toLowerCase()
-export const refusal = (name: string) => '「' + name + '」在禁止名单中，已跳过操作。'
+export const refusal = (name: string) => '「' + name + '」在你的禁止名单里，我就不动它啦。'
 
 // Same storage as DSH's own application permissions (dsh-cua permission-store):
 // one domain global per profile, so the list survives restarts of the host.
