@@ -777,8 +777,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let front = NSWorkspace.shared.frontmostApplication
         let mine = target.map { t in [front.map { String($0.processIdentifier) }, front?.bundleIdentifier, front?.bundleURL?.path,
             front?.localizedName].contains { $0?.lowercased() == t.lowercased() } }
-        // No target yet: only a keystroke counts.
-        let hit = mine.map { $0 && now - touched < 0.4 } ?? changed(.keyDown)
+        // No target yet: typing elsewhere, such as a password, never stops the task.
+        let hit = mine == true && now - touched < 0.4
         if let id = yieldId {
             if hit || (mine ?? true) && (moved || changed(.scrollWheel) || NSEvent.pressedMouseButtons != 0) { lastActivity = now }
             if yields < 4 && now - lastActivity >= quiet {

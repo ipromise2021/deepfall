@@ -76,7 +76,8 @@ type Control = {
   target?: string
   yields?: number
   // This turn's inputs and errors; unconfirmed until a later dispatched input is read back.
-  tally?: { inputs: number, errors: number, unconfirmed?: boolean | 'read' }
+  // unread: an input was dispatched after the last read.
+  tally?: { inputs: number, errors: number, unconfirmed?: boolean | 'read', unread?: boolean }
   outcome?: string
   reply?: string
   failure?: string
@@ -1035,7 +1036,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (!exec.parent) {
       if (exec.name === 'web_fetch' && s.progress) s.progress.web = result.isError ? (s.progress.web ?? 0) + 1 : 0
       if (result.isError) tally.errors++
-      if (result.isError && exec.name === program) tally.unconfirmed = true
+      // A failed program leaves the result unknown only if input it or an earlier program sent was not read back.
+      if (result.isError && exec.name === program && tally.unread) tally.unconfirmed = true
       if (exec.name !== program) expLog('round', { tool: exec.name, error: !!result.isError })
     }
     if (exec.name === program) {
@@ -1063,6 +1065,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     if (op.method === 'getState' || op.method === 'screenshot') {
       delete s.needsRead
+      delete tally.unread
       if (tally.unconfirmed === 'read') delete tally.unconfirmed
     }
     blocklist.record(op, result.value)
@@ -1122,6 +1125,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         show(s, 'active', '动作未派发，请先检查当前窗口。')
       } else {
         tally.inputs++
+        tally.unread = true
         if (tally.unconfirmed) tally.unconfirmed = 'read'
         delete s.yields
         if (s.progress && 'appHandle' in op.params && value && typeof value === 'object' &&
