@@ -49,7 +49,7 @@ final class Entry: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
-            ((placeholder.isEmpty ? "想让我帮你做什么？" : placeholder) as NSString).draw(at: NSPoint(x: 11, y: placeholder.isEmpty ? 4 : 5), withAttributes: [
+            ((placeholder.isEmpty ? "想让我帮你做什么？" : placeholder) as NSString).draw(at: NSPoint(x: 11, y: placeholder.isEmpty ? 0 : 1), withAttributes: [
                 .foregroundColor: NSColor.white.withAlphaComponent(placeholder.isEmpty ? 0.5 : 0.8),
                 .font: placeholder.isEmpty ? font ?? NSFont.systemFont(ofSize: 13) : NSFont.systemFont(ofSize: 11)])
         }
@@ -407,6 +407,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         // line, so once scrolled to the end it would expose half of the line above. The strip's
         // top and bottom padding sits on the drawer's frame instead.
         log.textContainerInset = NSSize(width: 6, height: 0)
+        // Same for the input once it scrolls past four lines: the visible area is whole lines.
+        input.textContainerInset = NSSize(width: 5, height: 0)
         drawerWin.level = panel.level
         drawerWin.collectionBehavior = panel.collectionBehavior
         drawerWin.backgroundColor = .clear
@@ -1306,11 +1308,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             drawerHeight = ceil(lines * line)
         }
         // The input grows downward with its text, one to four lines; beyond that it scrolls.
-        var inputExtra: CGFloat = 0
+        var inputExtra: CGFloat = 0, inputLine: CGFloat = 16
         if editing, let layout = input.layoutManager, let container = input.textContainer {
             input.setFrameSize(NSSize(width: width - (running ? 81 : 36) - 30 - (whale.image == nil ? 12 : 26), height: input.frame.height))
             layout.ensureLayout(for: container)
             let line = layout.defaultLineHeight(for: input.font!)
+            inputLine = line
             inputExtra = (min(4, max(1, (layout.usedRect(for: container).height / line).rounded())) - 1) * line
         }
         let height = 34 + inputExtra + extra
@@ -1367,7 +1370,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         drawer.isHidden = !tracing
         if editing {
             let left: CGFloat = whale.image == nil ? 12 : whale.frame.maxX - 4
-            box.frame = NSRect(x: left, y: y + 1 - inputExtra, width: right - 30 - left, height: 26 + inputExtra)
+            // The box shows exactly one to four whole lines; its top and bottom padding is outside it.
+            let visible = ceil(inputLine + inputExtra)
+            box.frame = NSRect(x: left, y: y + 23 - visible, width: right - 30 - left, height: visible)
             input.minSize = box.contentSize
             input.setFrameSize(NSSize(width: box.contentSize.width, height: max(input.frame.height, box.contentSize.height)))
             input.scrollRangeToVisible(input.selectedRange())
