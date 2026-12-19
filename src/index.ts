@@ -18,7 +18,8 @@ import { fileURLToPath } from 'node:url'
 import { checkRoutes, flashProvider, installThinking, isThinking, prepareFlash } from './model.ts'
 import { installPanel, ownBuild } from './panel.ts'
 import { openPanelSession } from './session.ts'
-import { installControl } from './control.ts'
+import { installControl, unsent } from './control.ts'
+import { installMemo } from './memo.ts'
 import { installBlocklist, refusal } from './blocklist.ts'
 import { expLog, installExpLog } from './exp-log.ts'
 import { hear } from './voice.ts'
@@ -30,7 +31,7 @@ export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
 const stopPhrase = /^(停|停止|停下|别动|取消)(?:\s+\1){0,2}$/u
 const stopping = (text?: string) => stopPhrase.test((text ?? '').normalize('NFKC').trim().replace(/[。！!.?？]+$/u, ''))
 type Action = 'submit' | 'start' | 'stop' | 'pause' | 'redirect' | 'resume' | 'disable'
-type Input = { action: Action; text?: string; at?: number }
+type Input = { action: Action; text?: string; at?: number; only?: boolean }
 
 // Optional local venv with python-docx, openpyxl, python-pptx and lxml; without it
 // nothing is registered and the rules keep the interface route.
@@ -114,6 +115,8 @@ export function apply(ctx: Context) {
   let listening: AbortController | undefined
   // When the last task settled; a new instruction after ten idle minutes starts a clean session.
   let lastDoneAt = 0
+  let memoDirty = false
+  const memo = installMemo(ctx, items => panel.send({ type:'memo', items }))
   const thinking = installThinking(ctx)
   const blocklist = installBlocklist(ctx, () => panel.apps(), apps => panel.send({ type:'blocklist', apps }))
   const controller = installControl(ctx, () => panel.names(), () => panel.apps(), () => panel.context(), (path, signal, ms) => panel.scan(path, signal, ms), blocklist, (agent, view, reply, kind) => {
@@ -127,7 +130,7 @@ export function apply(ctx: Context) {
     if (kind === 'done') panel.send({ type:'done' })
     else if (reply) panel.send({ type:kind ?? 'reply', text:reply.replace(/^本机操作 · /, '') })
   }, { write: (as, path) => panel.clip(as, path), restore: () => panel.clipRestore() },
-  (agent, trace) => { if (session?.agent === agent) panel.send({ type:'trace', ...trace }) })
+  (agent, trace) => { if (session?.agent === agent) panel.send({ type:'trace', ...trace }) }, () => memo.text())
   const notices = new WeakMap<Agent, string>()
   const missing = new WeakMap<Agent, 'accessibility' | 'screenRecording'>()
   const starting = new WeakSet<Agent>()
@@ -262,7 +265,7 @@ export function apply(ctx: Context) {
         if (!current) throw Error('请先选择 Flash。')
         checkRoutes(ctx, current)
       }
-      await controller.command(agent, action, text, request.at)
+      await controller.command(agent, action, text, request.at, request.only)
       if (action === 'disable') notices.delete(agent)
     }
     const status = await controller.settled(agent)
@@ -277,6 +280,8 @@ export function apply(ctx: Context) {
     command(agent, { action, text, at }, signal)
 
   async function start() {
+    await memo.ready
+    memoDirty = false
     const handle = await openPanelSession(ctx, [scheduleTool(panel.schedule), wallpaperTool(panel.wallpaper)])
     session = handle
     try {
@@ -307,7 +312,7 @@ export function apply(ctx: Context) {
     session = undefined
     await handle.close()
   }
-  const onPanel = async ({ action, text, id }: { action: string, text?: string, id?: string }) => {
+  const onPanel = async ({ action, text, id, only }: { action: string, text?: string, id?: string, only?: boolean }) => {
     // The input box opened: open and warm the private session while the user
     // types, with no model request; a submit then awaits the same opening.
     if (action === 'shown') {
@@ -334,6 +339,7 @@ export function apply(ctx: Context) {
       const agent = session?.agent
       panel.send({type:'status', ...(agent ? controller.status(agent) : {phase:'off', detail:'随时开始'})})
       panel.send({type:'blocklist', apps:blocklist.list()})
+      panel.send({type:'memo', items:memo.list()})
       animations()
       speech()
       void pushState()
@@ -369,6 +375,13 @@ export function apply(ctx: Context) {
       return
     }
     if (action === 'disable') { await end(); panel.send({type:'reply',text:''}); return }
+    if (action === 'memo') {
+      const raw: unknown = (() => { try { return JSON.parse(text ?? '') } catch {} })()
+      const saved = Array.isArray(raw) ? await memo.save(raw).catch(() => ({ ok: false as const, reason: '没存上，再试一次。' })) : { ok: false as const, reason: '没看懂要存的内容。' }
+      if (saved.ok) memoDirty = true
+      panel.send(saved.ok ? { type:'memoSaved', items:saved.items, chars:saved.chars } : { type:'memoError', text:saved.reason })
+      return
+    }
     // The settings window: which account the host runs with and whether the
     // computer-use component is ready. Booleans and the provider name only.
     if (action === 'settings') return pushState()
@@ -427,12 +440,14 @@ export function apply(ctx: Context) {
     if (!opening && !session) panel.send({type:'status',phase:'active',detail:'连接 DeepSeek Flash…'})
     const agent = await activeAgent()
     if (revision !== epoch || agent !== session?.agent) return
-    const state = await call(agent, action as Action, text, at)
+    const state = await command(agent, { action: action as Action, text, at, only: only === true && action === 'submit' && !stop }, new AbortController().signal)
+      .catch(e => { if (e instanceof Error && e.message === unsent) return; throw e })
+    if (!state) return panel.send({ type:'unsent', text })
     if (revision === epoch && session?.agent === agent && (action !== 'submit' || stop))
       panel.send({type:'status', ...state})
   }
   let watching: ReturnType<typeof setInterval> | undefined
-  const stale = () => !opening && !!session && !!lastDoneAt && Date.now() - lastDoneAt > 10 * 60_000
+  const stale = () => !opening && !!session && (memoDirty || !!lastDoneAt && Date.now() - lastDoneAt > 10 * 60_000)
     && controller.status(session.agent).phase === 'ready'
   const pushState = async () => {
     const provider = await flashProvider(ctx).catch(() => undefined)

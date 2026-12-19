@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-compaction-basic'
 import type {} from '@deepseek-ai/dsh-compaction-image-offload/projection'
 import type {} from '@deepseek-ai/dsh-tool-skill'
+import type {} from '@deepseek-ai/dsh-agent-instructions'
 import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
@@ -91,6 +92,7 @@ type Control = {
   selectors: Map<string, string>
   windows: Map<string, string[]>
   helpers?: boolean
+  memoSent?: boolean
 }
 
 const keyboard = new Set<CuaOperation['method']>(['pressKey', 'sendKeyEvent', 'typeText', 'paste'])
@@ -99,6 +101,8 @@ const keyboard = new Set<CuaOperation['method']>(['pressKey', 'sendKeyEvent', 't
 const queued = (agent: Agent) => agent.inbox.nextTurn.length > 0 ||
   agent.inbox.nextStep.some(message => message.source.kind === 'user')
 const pending = '还有条旧指令在排队，先把它移出队列再继续。'
+// A one-tap action is only ever a new task, never a redirect or continuation.
+export const unsent = '手上还有事，这个快捷动作没发出去。'
 const flash = (model?: { provider: string, model: string }) =>
   model?.model === 'deepseek-flash' && ['deepseek-account', 'deepseek-official'].includes(model.provider)
 const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -282,7 +286,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   desk: () => { frontmost?: Front, order: Front[] },
   scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error' | 'notice') => void,
   clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void },
-  trace: (agent: Agent, trace: Trace) => void) {
+  trace: (agent: Agent, trace: Trace) => void, memo: () => string = () => '') {
   let current: Control | undefined
   // Protected folders this host run has read (true) or the user refused (false).
   const folders = new Map<string, boolean>()
@@ -391,7 +395,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   }
 
   // at: when the host received the instruction, the base of its "today" even if the first step starts after midnight.
-  async function command(agent: Agent, action: string, text?: string, at = Date.now()): Promise<Status> {
+  async function command(agent: Agent, action: string, text?: string, at = Date.now(), only = false): Promise<Status> {
     if (action === 'start') {
       if (current) throw new Error('另一边还开着电脑操作，先把那边关掉。')
       checkReady(agent)
@@ -401,6 +405,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     const s = current
     if (!s || s.agent !== agent) throw new Error('这边还没开始，先发一句要做什么。')
+    if (only && (action !== 'submit' || s.view.phase !== 'ready' || s.next || s.yieldId || s.continuation || queued(agent))) throw new Error(unsent)
     // A submit outside ready redirects: busy through its stop until the follow-up runs.
     s.next = action === 'submit' && s.view.phase !== 'ready'
     if (s.yieldId) {
@@ -524,13 +529,16 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (decision.kind !== 'reject') {
       await offload(agent, !!fresh && !s.needsRead)
       // The panel's rules name its one skill; DSH's catalog lists unrelated ones.
-      decision = { ...decision, messages: decision.messages.filter(m => m.source.kind !== 'skill-catalog') }
+      decision = { ...decision, messages: decision.messages.filter(m => m.source.kind !== 'skill-catalog' && m.source.kind !== 'agent-instructions') }
       if (fresh) {
         // Across midnight the submission day stays the base of "today" and "tomorrow".
         const now = clock(Date.now()), from = s.asked ? clock(s.asked) : now
         const text = from.day === now.day ? `（现在：${now.text}）` : `（原指令提交于 ${from.text}；现在：${now.text}。原话里的今天、明天按提交日计算）`
+        // The notebook rides the first real instruction of a session once: never a redirect, a continuation or a later turn.
+        const note = !s.memoSent && fresh.source.kind === 'user' ? memo() : ''
+        if (fresh.source.kind === 'user') s.memoSent = true
         decision = { ...decision, messages: [...decision.messages, createUserMessage({
-          source: { kind: 'deepfall-notice', form: 'notice', summary: '本地时间' }, content: [{ type: 'text', text }] })] }
+          source: { kind: 'deepfall-notice', form: 'notice', summary: '本地时间' }, content: [{ type: 'text', text: note ? text + '\n' + note : text }] })] }
       }
     }
     const progress = s.progress

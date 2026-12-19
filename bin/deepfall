@@ -151,6 +151,7 @@ uninstall)
       rm -rf "$d" || { echo "没能删除 ${d}，开机自启项和钥匙串条目都还在，请稍后重试。" >&2; exit 1; }
     done
     rm -f "$plist" || exit 1
+    defaults delete app.deepfall.panel 2>/dev/null
     while security delete-generic-password -s app.deepfall.api-key >/dev/null 2>&1; do :; done
     echo "已停止后台，删除了 Deepfall 的数据和专用钥匙串条目；日常 DSH 没有改动。"
     exit 0

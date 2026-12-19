@@ -8,10 +8,10 @@ import SwiftUI
 // fixed sidebar beside grouped forms. Every action reuses the
 // panel's pipe messages, the onboarding's Setup and the plugin's deepfall script.
 enum Pane: Int, CaseIterable, Identifiable {
-    case general, account, permissions, blocklist, experience, about
+    case general, account, permissions, blocklist, actions, memo, experience, about
     var id: Int { rawValue }
-    var label: String { ["常规与唤醒", "DeepSeek 账号", "系统权限", "应用禁止名单", "体验", "关于与卸载"][rawValue] }
-    var icon: String { ["gearshape", "person.crop.circle", "lock.shield", "hand.raised", "sparkles", "info.circle"][rawValue] }
+    var label: String { ["常规与唤醒", "DeepSeek 账号", "系统权限", "应用禁止名单", "快捷动作", "小本子", "体验", "关于与卸载"][rawValue] }
+    var icon: String { ["gearshape", "person.crop.circle", "lock.shield", "hand.raised", "bolt", "book.closed", "sparkles", "info.circle"][rawValue] }
 }
 
 final class Settings: NSObject, ObservableObject, NSWindowDelegate {
@@ -38,6 +38,17 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     private var centre = true
     // Set once this window saves a key or switches the account source: only then is restarting the obvious next step.
     @Published var switched = false
+    // The action being written and the notebook being edited: unsaved work an update must not cut.
+    @Published var draft = Act(run: true)
+    @Published var actNote = ""
+    @Published var memoText: String?
+    @Published var memoNote = ""
+    var unsaved: Bool { !draft.name.isEmpty || !draft.text.isEmpty || memoText.map { Quick.lines($0) != app.memo } == true }
+    func saveDraft() {
+        actNote = Quick.problem(name: draft.name, text: draft.text, others: app.actions.filter { $0.id != draft.id }) ?? app.saveAct(draft) ?? ""
+        if actNote.isEmpty { draft = Act(run: true) }
+        app.render()
+    }
 
     init(app: Deepfall) { self.app = app }
     // A normal window of an accessory app: activating it lets the fields take
@@ -50,7 +61,7 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
         Setup.present(window, size: Settings.size, center: &centre)
         setup.watch(true)
     }
-    func windowWillClose(_ notification: Notification) { setup.watch(false) }
+    func windowWillClose(_ notification: Notification) { setup.watch(false); (draft, actNote, memoText, memoNote) = (Act(run: true), "", nil, ""); app.render() }
     func changed() { objectWillChange.send() }
 
     static func output(_ path: String, _ args: [String]) -> String {
@@ -210,6 +221,8 @@ struct SettingsView: View {
                 case .account: account
                 case .permissions: permissions
                 case .blocklist: blocklist
+                case .actions: actions
+                case .memo: memo
                 case .experience: experience
                 case .about: about
                 }
@@ -222,7 +235,7 @@ struct SettingsView: View {
             Button("卸载", role: .destructive) { model.uninstall() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将停止后台、移除登录项，删除 Deepfall 的数据文件夹和专用钥匙串条目，并把 Deepfall 移到废纸篓。日常 DSH 的登录和数据不受影响。此操作不能撤销。")
+            Text("将停止后台、移除登录项，删除 Deepfall 的数据文件夹和专用钥匙串条目，并把 Deepfall 移到废纸篓；你的快捷动作和小本子也会一起删掉。日常 DSH 的登录和数据不受影响。此操作不能撤销。")
         }
     }
 
@@ -361,6 +374,48 @@ struct SettingsView: View {
             }
             Button("从应用程序文件夹选择…") { model.app.pickApp() }
         }
+    }
+
+    @ViewBuilder var actions: some View {
+        Section {
+            if model.app.actionsRaw == nil { caption("快捷动作的数据读不了，已停用；原文件没有动。") }
+            ForEach(Array((model.app.actionsRaw ?? []).enumerated()), id: \.offset) { _, entry in
+                if let a = Act(entry) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) { Text(a.run ? a.name : "常用指令"); caption(a.text).lineLimit(2) }
+                        Spacer()
+                        Button(a.run ? "编辑" : "转为快捷动作") { var d = a; d.run = true; model.draft = d; model.actNote = "" }
+                        Button { model.app.dropAct(a.id) } label: { Image(systemName: "minus.circle.fill").foregroundStyle(.red) }.buttonStyle(.borderless).help("删除")
+                    }
+                } else { caption("这条坏了，不会执行") }
+            }
+        } header: { Text("快捷动作与常用指令") } footer: { caption("在小窗里打字或说出动作的名字就会执行，手上有事时不会发；常用指令点了只放进输入框。") }
+        Section {
+            TextField("名字", text: $model.draft.name, prompt: Text("1～12 个字，如：周报"))
+            TextField("指令", text: $model.draft.text, prompt: Text("要发的话；{填空} 发之前问你，{剪贴板} 粘贴并预览"), axis: .vertical).lineLimit(2...5)
+            let slots = Quick.slots(model.draft.text)
+            if !slots.isEmpty { caption("发之前会问：" + slots.map { $0 == Quick.clip ? "剪贴板（粘贴并预览）" : $0 }.joined(separator: "、")) }
+            HStack {
+                caption(model.actNote).foregroundStyle(.orange)
+                Spacer()
+                Button("保存") { model.saveDraft() }.buttonStyle(.borderedProminent).tint(whaleBlue)
+            }
+        } header: { Text(model.app.actions.contains { $0.id == model.draft.id } ? "修改快捷动作" : "新建快捷动作") }
+    }
+
+    @ViewBuilder var memo: some View {
+        let text = model.memoText ?? model.app.memo.joined(separator: "\n")
+        Section {
+            TextEditor(text: Binding(get: { text }, set: { model.memoText = $0; model.app.render() })).font(.body).frame(height: 190)
+            HStack {
+                caption("已用 \(Quick.lines(text).reduce(0) { $0 + $1.count })／400 字 · 每行一条，最多 12 条、每条 60 字")
+                Spacer()
+                Button("全部清空") { model.memoText = ""; model.app.saveMemo([]) }.disabled(model.app.memoSaving != nil)
+                Button("放弃修改") { model.memoText = nil; model.memoNote = ""; model.app.render() }.disabled(model.memoText == nil)
+                Button("保存") { model.app.saveMemo(Quick.lines(text)) }.buttonStyle(.borderedProminent).tint(whaleBlue).disabled(model.app.memoSaving != nil)
+            }
+            if !model.memoNote.isEmpty { caption(model.memoNote) }
+        } header: { Text("小本子") } footer: { caption("这里的话存在本机，启用后会随新对话发给 DeepSeek。别写密码。改了从下次新对话起生效。") }
     }
 
     @ViewBuilder var experience: some View {

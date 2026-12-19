@@ -398,7 +398,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     // handed back to the user, a line being typed or sent with no answer yet (a redirect or a
     // continuation until it runs), or speech still being transcribed.
     var working: Bool { ["active", "stopping", "blocked"].contains(phase) || yieldId != nil }
-    var busy: Bool { working || submitted || panel.editing || pending != nil || !queue.isEmpty }
+    // Also a card or form under the bar, a notebook save awaiting its receipt and unsaved settings.
+    var busy: Bool { working || submitted || panel.editing || pending != nil || !queue.isEmpty || card != nil || memoSaving != nil || settings.unsaved }
+    var free: Bool { !working && !submitted && (phase == "ready" || phase == "off") }
     // An accepted update holds back new tasks: a line or speech begun while nothing is working.
     // What was already typed, recorded or redirecting goes through, as do stopping and redirecting.
     func held() -> Bool {
@@ -413,12 +415,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         (UInt32(kVK_Space), UInt32(cmdKey | shiftKey), "⌘⇧ 空格"), (UInt32(kVK_Space), UInt32(controlKey | cmdKey), "⌃⌘ 空格"),
         (UInt32(kVK_ANSI_D), UInt32(optionKey), "⌥ D")]
 
-    func emit(_ action: String, text: String? = nil, id: String? = nil) {
-        var message = ["action": action]
+    func emit(_ action: String, text: String? = nil, id: String? = nil, only: Bool = false, keep: String? = nil) {
+        var message: [String: Any] = ["action": action]
         // Typed, spoken and tried lines alike go into this session's history.
-        if action == "submit" { lockPaused = false; submitted = true; if let text { input.remember(text) } }
+        if action == "submit" { lockPaused = false; submitted = true; if let text { input.remember(keep ?? text) } }
         message["text"] = text
         message["id"] = id
+        if only { message["only"] = true }
         guard var data = try? JSONSerialization.data(withJSONObject: message) else { return }
         data.append(10)
         try? FileHandle.standardOutput.write(contentsOf: data)
@@ -517,14 +520,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         log.textContainerInset = NSSize(width: 6, height: 0)
         // Same for the input once it scrolls past four lines: the visible area is whole lines.
         input.textContainerInset = NSSize(width: 5, height: 0)
-        drawerWin.level = panel.level
-        drawerWin.collectionBehavior = panel.collectionBehavior
-        drawerWin.backgroundColor = .clear
-        drawerWin.isOpaque = false
-        drawerWin.hasShadow = true
-        drawerWin.hidesOnDeactivate = false
-        drawerWin.becomesKeyOnlyIfNeeded = true
-        drawerWin.isReleasedWhenClosed = false
+        for w in [drawerWin, cards.win] {
+            w.level = panel.level
+            w.collectionBehavior = panel.collectionBehavior
+            w.backgroundColor = .clear
+            w.isOpaque = false
+            w.hasShadow = true
+            w.hidesOnDeactivate = false
+            w.becomesKeyOnlyIfNeeded = true
+            w.isReleasedWhenClosed = false
+        }
+        cards.win.appearance = NSAppearance(named: .darkAqua)
         let card = NSView()
         card.wantsLayer = true
         card.appearance = NSAppearance(named: .darkAqua)
@@ -1077,6 +1083,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     @objc func submit() {
         let text = input.string
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if divert(text, send: { self.input.string = text; self.plain() }) { return }
+        plain()
+    }
+    func plain() {
+        let text = input.string
         input.string = ""
         input.undoManager?.removeAllActions()
         showReply = false
@@ -1096,6 +1107,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     @objc func collapse() {
         hidden = true
         if recorder != nil { endRecording(nil); hidden = true }
+        card = nil
         cancelVoice()
         finishEditing()
         showReply = false
@@ -1131,18 +1143,20 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
         if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
         if phase == "active" || yieldId != nil { _ = item("停止当前任务", "stop") }
-        if let last = input.history.last, !favorites.contains(last) { _ = item("收藏最近一条指令", "favorite") }
-        if !favorites.isEmpty {
-            let saved = NSMenu()
-            for line in favorites {
-                let row = saved.addItem(withTitle: String(line.replacingOccurrences(of: "\n", with: " ").prefix(40)), action: #selector(useFavorite(_:)), keyEquivalent: "")
-                row.representedObject = line
-                row.target = self
-            }
-            saved.addItem(.separator())
-            saved.addItem(withTitle: "清空常用指令", action: #selector(clearFavorites), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "常用指令", action: nil, keyEquivalent: "").submenu = saved
+        let raw = actionsRaw, acts = actions
+        if let last = input.history.last, raw != nil, !acts.contains(where: { $0.text == last || $0.run && $0.name == last }) { _ = item("收藏最近一条指令", "favorite") }
+        let saved = NSMenu()
+        if raw == nil { saved.addItem(withTitle: "快捷动作的数据读不了，已停用", action: nil, keyEquivalent: "") }
+        for entry in raw ?? [] {
+            let a = Act(entry), line = a.map { $0.run ? "▶︎ " + $0.name : $0.text.replacingOccurrences(of: "\n", with: " ") } ?? "这条坏了"
+            let row = saved.addItem(withTitle: String(line.prefix(40)), action: a == nil ? nil : #selector(useFavorite(_:)), keyEquivalent: "")
+            row.representedObject = a?.id
+            row.target = self
         }
+        saved.addItem(.separator())
+        saved.addItem(withTitle: "管理快捷动作…", action: #selector(manageActions), keyEquivalent: "").target = self
+        if acts.contains(where: { !$0.run }) { saved.addItem(withTitle: "清空常用指令", action: #selector(clearFavorites), keyEquivalent: "").target = self }
+        menu.addItem(withTitle: "快捷动作与常用指令", action: nil, keyEquivalent: "").submenu = saved
         menu.addItem(.separator())
         item("实时查看操作与代码", "trace").state = traceOn ? .on : .off
         // Shortcut, block list, pointer animation and onboarding live in the settings window.
@@ -1154,16 +1168,98 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 5 : -5), in: sender)
     }
 
-    // Saved only when the user asks, up to twelve, in this app's preferences.
-    var favorites: [String] {
-        get { UserDefaults.standard.stringArray(forKey: "favorites") ?? [] }
-        set { UserDefaults.standard.set(Array(newValue.prefix(12)), forKey: "favorites") }
+    // Up to twelve, saved only when the user asks. The first read copies the old favorites as plain lines and leaves them.
+    var actionsRaw: [Any]? {
+        get {
+            let saved = UserDefaults.standard
+            if saved.object(forKey: "actions") == nil { saved.set((saved.stringArray(forKey: "favorites") ?? []).map { Act(text: $0).dict }, forKey: "actions") }
+            return saved.array(forKey: "actions")
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "actions"); settings.changed() }
     }
-    @objc func clearFavorites() { favorites = [] }
+    var actions: [Act] { (actionsRaw ?? []).compactMap { Act($0) } }
+    @discardableResult func saveAct(_ a: Act) -> String? {
+        guard var raw = actionsRaw else { return "快捷动作的数据读不了，先别改。" }
+        if let i = raw.firstIndex(where: { Act($0)?.id == a.id }) { raw[i] = a.dict } else if raw.count < 12 { raw.append(a.dict) } else { return "最多存 12 条，先删几条。" }
+        actionsRaw = raw
+        return nil
+    }
+    func dropAct(_ id: String) { if let raw = actionsRaw { actionsRaw = raw.filter { Act($0)?.id != id } } }
+    @objc func clearFavorites() { if let raw = actionsRaw { actionsRaw = raw.filter { Act($0)?.run != false } } }
+    @objc func manageActions() { settings.show(.actions) }
+
+    // One card at a time; closing it while typing returns the caret to the draft.
+    var card: Slip? {
+        didSet {
+            guard card !== oldValue else { return }
+            card?.done = { [weak self, weak card] in if let self, let card, self.card === card { self.card = nil; if self.panel.editing { self.edit() } } }
+            if card != nil { hidden = false }
+            render()
+        }
+    }
+    let cards = SlipWindow()
+    var memo = [String](), memoUndo: [String]?, memoSaving: UUID?
+    func note(_ title: String, _ button: (String, () -> Void) = ("知道了", {}), seconds: Double = 8) {
+        let shown = Slip(title, [button])
+        card = shown
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self, weak shown] in if let shown, self?.card === shown { self?.card = nil } }
+    }
+    // Before the box clears or history keeps it: a stop, one action's exact name, (idle, one line) "记住…", or as before.
+    func divert(_ text: String, voice: Bool = false, send: @escaping () -> Void) -> Bool {
+        if Quick.stopping(text) { return false }
+        let name = Quick.norm(text), hits = actions.filter { $0.run && Quick.norm($0.name) == name }
+        if hits.count == 1, let a = hits.first {
+            if voice && !queue.isEmpty { card = Slip("要执行「\(a.name)」吗", [("执行", { self.run(a) }), ("取消", {})]) } else { run(a) }
+            return true
+        }
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard free, !line.contains("\n"), line.hasPrefix("记住"),
+              let item = Quick.lines(String(line.dropFirst(2)).trimmingCharacters(in: CharacterSet(charactersIn: "：:，, "))).first else { return false }
+        if Quick.secretLike(item) || memo.contains(item) { clearBox(input.string == text); say(memo.contains(item) ? "已经记过了" : "这条像密码或密钥，我不记"); return true }
+        card = Slip("记到小本子：「\(item)」", [("存进小本子", { self.clearBox(self.input.string == text); self.saveMemo(self.memo + [item], undo: self.memo) }), ("当普通任务发送", send), ("取消", {})])
+        return true
+    }
+    func clearBox(_ hit: Bool) {
+        if hit { input.string = ""; input.undoManager?.removeAllActions() }
+        finishEditing()
+        render()
+    }
+    // Busy: not sent, draft and microphone stay; an accepted update waits. History keeps the name, never the filling.
+    func run(_ a: Act) {
+        if holding && !working { return say("升级后再选", seconds: 5) }
+        guard free else { return note(a.name + " · 未发送") }
+        let slots = Quick.slots(a.text), labels = slots.filter { $0 != Quick.clip }
+        if slots.isEmpty { return fire(a, a.text) }
+        let form = Slip(a.name, [], labels: labels, clip: slots.contains(Quick.clip))
+        form.send = { [weak self] in self?.fire(a, Quick.fill(a.text, $0)) }
+        card = form
+    }
+    func fire(_ a: Act, _ text: String) {
+        showReply = false
+        submitted = true
+        clearBox(Quick.norm(input.string) == Quick.norm(a.name))
+        context()
+        emit("submit", text: text, only: true, keep: a.name)
+    }
+    // The plugin checks and stores; its receipt, or ten silent seconds, ends the wait.
+    func saveMemo(_ items: [String], undo: [String]? = nil) {
+        if items.contains(where: Quick.secretLike) { settings.memoNote = "这条像密码或密钥，我不记。"; return }
+        if settings.stalePlugin != nil { settings.memoNote = "后台插件还没升级好，升级后再存。"; return say(settings.memoNote) }
+        let wait = UUID()
+        (memoSaving, memoUndo, settings.memoNote) = (wait, undo, "正在保存…")
+        send(items, as: "memo")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, self.memoSaving == wait else { return }
+            (self.memoSaving, self.memoUndo, self.settings.memoNote) = (nil, nil, "后台没有回音，没存上，稍后再试。")
+            self.render()
+        }
+    }
     // A saved line goes into the box for the user's own return; while a task runs
-    // it only waits there, so it never redirects the task by itself.
+    // it only waits there, so it never redirects the task by itself. An action runs.
     @objc func useFavorite(_ sender: NSMenuItem) {
-        guard let line = sender.representedObject as? String else { return }
+        guard let a = actions.first(where: { $0.id == sender.representedObject as? String }) else { return }
+        if a.run { return run(a) }
+        let line = a.text
         input.string = line
         input.walk = nil
         input.didChangeText()
@@ -1219,7 +1315,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         case "update-cancel": updates?.cancel()
         #endif
         case "continue": emit("idle", id: yieldId)
-        case "favorite": if let last = input.history.last { favorites = [last] + favorites.filter { $0 != last } }
+        case "favorite": if let last = input.history.last, let why = saveAct(Act(text: last)) { say(why) }
         case "disable": cancelVoice(); finishEditing(); input.string = ""; input.history = []; input.walk = nil; showReply = false; render(); emit(action)
         // The host sees its pipe close and exits with the panel.
         case "quit": NSApp.terminate(nil)
@@ -1244,7 +1340,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 if text.isEmpty {
                     // At least 0.8 s of speech came back empty: say so; a cough or a click stays quiet.
                     if pendingBytes >= 25600 { say("没听清，再说一次", seconds: 3) } else { render() }
-                } else {
+                } else if !divert(text, voice: true, send: { self.context(); self.emit("submit", text: text) }) {
                     context()
                     emit("submit", text: text)
                     say("已听清：" + text)
@@ -1341,6 +1437,15 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             }
             return
         case "quit": NSApp.terminate(nil); return
+        case "unsent": submitted = false; note((input.history.last ?? "快捷动作") + " · 未发送"); return
+        case "memo": memo = data["items"] as? [String] ?? []; settings.changed(); return
+        case "memoSaved", "memoError":
+            memoSaving = nil
+            if type == "memoSaved" { memo = data["items"] as? [String] ?? memo; settings.memoText = nil }
+            settings.memoNote = type == "memoSaved" ? "已保存，下次新对话生效。" : text
+            if type == "memoSaved", let undo = memoUndo { note("记下了，下次新对话生效", ("撤销", { self.saveMemo(undo) }), seconds: 6) }
+            else if memoUndo != nil { say(text) }
+            memoUndo = nil
         case "clip": clip(data["path"] as? String ?? "", image: data["as"] as? String == "image", id: data["id"] as? String); return
         case "clipRestore": clipRestore(); return
         case "schedule":
@@ -1423,7 +1528,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         updates?.settled()
         #endif
         guard !hidden, let screen = NSScreen.screens.first(where: { home != nil && displayNumber($0) == home }) ?? panel.screen ?? NSScreen.main
-        else { showDrawer(nil); panel.orderOut(nil); return }
+        else { showDrawer(nil); cards.show(nil, under: .zero, width: 0, parent: panel); panel.orderOut(nil); return }
         let editing = panel.editing
         let running = yieldId != nil || phase == "active" || phase == "stopping" || phase == "blocked"
         let showText = showReply
@@ -1551,6 +1656,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             log.minSize = drawer.contentSize
             if toggled || running { log.scrollToEndOfDocument(nil) }
         }
+        cards.show(card, under: NSPoint(x: frame.minX + 7, y: (drawerWin.isVisible ? drawerWin.frame : panel.frame).minY), width: max(width, 300), parent: panel)
     }
     func showDrawer(_ frame: NSRect?) {
         guard let frame else {
