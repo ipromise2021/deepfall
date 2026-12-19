@@ -68,6 +68,7 @@ run)
   exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TMPDIR="$TMPDIR" LANG=zh_CN.UTF-8 \
     PATH="$node:/usr/bin:/bin:/usr/sbin:/sbin" \
     DSH_HOME="$home" DSH_AGENTS_HOME="$home/agents" DEEPFALL_CREDENTIALS_PATH="$credentials" \
+    DEEPFALL_SKILLS="${self%/bin/*}/skills" \
     /bin/sh -c 'pgrep -qf "$2 --profile deepfall" && { echo "Deepfall 已在运行。"; exit 0; }
       mkdir -p "$DSH_AGENTS_HOME" || exit 1
       [ -n "$1" ] && { DEEPSEEK_API_KEY="$(security find-generic-password -s "$1" -w)" && export DEEPSEEK_API_KEY || exit 1; }

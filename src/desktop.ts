@@ -271,8 +271,9 @@ var dfOpen = async (query, path) => {
     if (!apps.length) apps = found
   }
   if (apps.length !== 1) throw Error(apps.length ? "有多个应用匹配「" + query + "」，请说全名。" : "未找到唯一匹配的应用「" + query + "」。请核对名称或应用标识。")
-  const { id, displayName: name } = apps[0], app = await cua.getApp(apps[0].identity || id)
-  const base = path === undefined ? "" : String(path).split("/").pop().replace(/\.[^.]*$/, "").toLowerCase()
+  const { id, displayName: name } = apps[0], select = () => cua.getApp(apps[0].identity || id)
+  let app = await select(), pid = apps[0].isRunning && apps[0].pid, reopened = false
+  const file = path === undefined ? "" : String(path).split("/").pop().toLowerCase(), base = file.replace(/\.[^.]*$/, "")
   if (path !== undefined) {
     path = String(path)
     const fs = await import("node:fs/promises"), home = (await import("node:os")).homedir()
@@ -280,6 +281,31 @@ var dfOpen = async (query, path) => {
     // Paths under the protected user folders are not stat'ed here (that would raise the system folder prompt); open reports a missing one.
     const guarded = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].some(d => path.startsWith(home + "/" + d + "/"))
     if (!guarded && !(await fs.stat(path).catch(() => undefined))) throw Error("文件不存在：" + path + "，未打开。")
+  }
+  // A process still quitting or not answering would take the open request and hang loading it: wait at most 4 s until it
+  // answers or is gone, and select a gone app again so the system starts it afresh.
+  const answers = () => app.getAccessibilityTree({ maxDepth: 1 }).then(() => true, () => false)
+  const gone = async () => !(await cua.listApps()).some(a => a.pid === pid)
+  const steady = async () => {
+    if (!pid || await answers()) return
+    await dfSettle(async () => await gone() || answers(), 4000)
+    if (await gone()) { app = await select(); pid = 0 }
+  }
+  await steady()
+  // The system's open only brings an already open document forward, without reading the file again. Close its window
+  // first (its close button, else ⌘W) and wait at most 1.5 s for it to go; one that stays, as for an unsaved-changes
+  // prompt, is left as it is and nothing is opened.
+  const mine = title => { const t = title.toLowerCase().trim(); return [file, base].some(n => t === n || t.startsWith(n + " ") || t.endsWith("/" + n)) }
+  if (base && pid) for (const o of (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false && mine(w.title))) {
+    const w = await app.getWindow(o.windowId)
+    const close = String(await w.getAccessibilityTree({ maxDepth: 1 })).match(/^\s*- \[(\d+)\] AXButton subrole=AXCloseButton(?! disabled)/m)?.[1]
+    if (!(close ? await w.invoke(close) : await w.pressKey("w", ["command"])).dispatched) continue
+    if (!(await dfSettle(() => app.getWindows().then(ws => !ws.some(x => x.windowId === o.windowId), () => true), 1500)))
+      return inspect("「" + name + "」里的「" + o.title.slice(0, 100) + "」没有关掉（可能在问是否保存），未强关，也没有重新打开：\n" + await dfFind(w, [], 3000)), [app, w]
+    reopened = true
+  }
+  if (reopened) await steady()
+  if (path !== undefined) {
     const { execFile } = await import("node:child_process")
     await new Promise((ok, no) => execFile("/usr/bin/open", [id.startsWith("/") ? "-a" : "-b", id, path], { timeout: 10000 },
       (e, _, err) => e ? no(Error("用「" + name + "」打开 " + path + " 失败：" + (String(err).trim() || e.message).split("\n")[0])) : ok()))
@@ -299,7 +325,7 @@ var dfOpen = async (query, path) => {
   if (!shown) throw Error("「" + name + "」没有出现窗口" + (base ? "，文件可能没打开" : "") + "，请截图核对。")
   ;(globalThis.dfKnown ??= {})[app.appHandle] = wins.map(w => w.windowId)
   const w = await app.getWindow(shown.windowId)
-  inspect("已打开「" + name + "」" + (base && !win ? "，但窗口标题里没有「" + base + "」，文件可能还在加载或没打开" : "") + (settled ? "" : "（窗口仍在变化）") +
+  inspect("已打开「" + name + "」" + (reopened ? "，已先关掉旧窗口并重新读入文件" : "") + (base && !win ? "，但窗口标题里没有「" + base + "」，文件可能还在加载或没打开" : "") + (settled ? "" : "（窗口仍在变化）") +
     "。返回 [应用, 窗口]，窗口 " + shown.windowId + "「" + shown.title.slice(0, 100) + "」：\n" + await dfFind(w, [], 4000))
   return [app, w]
 }

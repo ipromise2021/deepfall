@@ -10,6 +10,8 @@
       name: '@deepseek-ai/dsh-skill-office'
       config:
         pythonEnvironment: user
+        # DSH's office skill plus Deepfall's deliver-once habit, from this package; DSH's own copy without bin/deepfall.
+        assetRoot: !!js process.env.DEEPFALL_SKILLS || undefined
     # DSH's own speech rows, DeepSeek cloud only: no local model, no listening port.
     - id: speech-to-text
       name: '@deepseek-ai/dsh-experimental-speech-to-text'
