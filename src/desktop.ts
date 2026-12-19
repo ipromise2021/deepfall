@@ -1,5 +1,7 @@
 // Local decisions use DSH's own tool. No additional desktop tool
 // or window/element abstraction is exposed to the planner.
+import type { Known } from './blocklist.ts'
+
 export const program = 'cua_run_code'
 
 const incomplete = String.raw`/^\s*(Accessibility tree truncated|Window discovery incomplete|\[(Child list incomplete|One child could not be read))/m`
@@ -252,12 +254,22 @@ var dfSettle = async (read, cap) => {
 // Opens or switches to an app, or opens a file in it, in one step (after trycua #9647's open-app tool). The app is
 // found and admitted through cua first, so the block list and access checks apply; the file then goes to that very
 // app through the system's open. Returns [app, window] once the window has settled, at most 2 s, with its tree.
+// cua finds a stopped app by substring of its unlocalized bundle name, so past an exact name or a name ending the app is
+// the one dfNames (the names Finder shows, read by the panel) gives, else the one installed match, else for a spaced name
+// the one match of it joined up or of its first word. Several or none still fail; getApp applies the block list first.
 var dfOpen = async (query, path) => {
-  const q = String(query).toLowerCase(), exact = row => [row.id, row.displayName].some(s => s?.toLowerCase() === q)
+  const q = String(query).normalize("NFKC").trim().toLowerCase(), exact = row => [row.id, row.displayName].some(s => s?.toLowerCase() === q)
   const tail = row => (row.displayName ?? "").toLowerCase().endsWith(" " + q)
   const pick = rows => { const e = rows.filter(exact); return e.length ? e : rows.filter(tail) }
-  const running = pick(await cua.listApps())
-  const apps = running.length ? running : pick(await cua.findApps(String(query)))
+  let apps = pick(await cua.listApps())
+  if (!apps.length) {
+    const found = await cua.findApps(String(query)), known = typeof dfNames === "object" && Object.hasOwn(dfNames, q) && dfNames[q]
+    apps = pick(found)
+    if (!apps.length && known) apps = (await cua.findApps(known)).filter(row => row.id === known)
+    if (!apps.length && !found.length && /\s/.test(q)) for (const s of [q.replace(/\s+/g, ""), q.split(/\s+/)[0]])
+      if (!apps.length) { const rows = await cua.findApps(s).catch(() => []); if (rows.length === 1) apps = rows }
+    if (!apps.length) apps = found
+  }
   if (apps.length !== 1) throw Error(apps.length ? "有多个应用匹配「" + query + "」，请说全名。" : "未找到唯一匹配的应用「" + query + "」。请核对名称或应用标识。")
   const { id, displayName: name } = apps[0], app = await cua.getApp(apps[0].identity || id)
   const base = path === undefined ? "" : String(path).split("/").pop().replace(/\.[^.]*$/, "").toLowerCase()
@@ -292,6 +304,17 @@ var dfOpen = async (query, path) => {
   return [app, w]
 }
 `
+
+// Installed apps by every name the panel read (localized as Finder shows it, bundle and file names), folded like the
+// block list; "" marks a name two apps share. Defined with the helpers for dfOpen.
+export function appNames(apps: readonly Known[]) {
+  const names: Record<string, string> = {}
+  for (const k of apps) for (const n of [k.name, ...k.aliases]) {
+    const key = n.normalize('NFKC').trim().toLowerCase()
+    if (key) names[key] = (names[key] ?? k.id) === k.id ? k.id : ''
+  }
+  return '\nvar dfNames = ' + JSON.stringify(names) + '\n'
+}
 
 export type Front = { name: string, id: string, pid: number }
 

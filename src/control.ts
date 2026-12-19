@@ -16,7 +16,7 @@ import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
-import { discover, helpers, program, type Front } from './desktop.ts'
+import { appNames, discover, helpers, program, type Front } from './desktop.ts'
 import { instant, knownId, type Instant } from './instant.ts'
 import { refusal, type Blocklist, type Known } from './blocklist.ts'
 import { expLog, expOn } from './exp-log.ts'
@@ -815,7 +815,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (!s || exec.agent !== s.agent || exec.name !== program || exec.parent || runs.has(exec.token)) return next()
     if (!s.helpers && exec.definition) {
       try {
-        await exec.definition.execute({ code: helpers, description: '准备观察助手' }, exec as ToolRunContext)
+        await exec.definition.execute({ code: helpers + appNames(catalog()), description: '准备观察助手' }, exec as ToolRunContext)
         s.helpers = true
       } catch { /* The model's own program still runs; dfFind stays undefined. */ }
     }
