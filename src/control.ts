@@ -122,11 +122,13 @@ const scripting = /\bosascript\b|tell\s+application/iu
 const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
 // Launching from the shell (open -a/-b, open X.app, a bundle's binary) skips the app-access gate.
 const launching = /\bopen\s+(?:-\S+\s+)*-[a-z]*[ab]\b|\bopen\b[^;&|\n]*\.app(?:["'\s/]|$)|(?:^|[;&|(\n])\s*(?:exec\s+|nohup\s+)?["']?\/[^;&|\n]*?\.app\/Contents\/MacOS\//u
-const launchRefusal = '启动应用请走官方电脑操作接口，不要用命令行启动。'
+const launchRefusal = '不要用命令行启动应用。打开应用或用应用打开文件，在 cua_run_code 里一步完成：var [dfApp, dfWin] = await dfOpen("应用名", "/文件绝对路径")，不打开文件就省掉第二个参数。'
 // Ending a desktop app by name, or by the pid of an app seen here, loses its unsaved documents; so does its Activity Monitor.
 const killing = /(?:^|[;&|(\n`]|\b(?:sudo|xargs|exec)\s+)\s*(?:\/(?:usr\/)?bin\/)?(killall|pkill|kill)\b(?!\s+-[0l]\b)([^;&|\n]*)/u
 const killRefusal = '不能用活动监视器、强制退出或命令行结束应用，用户没保存的内容会丢。应用卡死或没响应就停手，跟用户说清楚、由用户决定；查看进程用 ps。'
 // A top menu-bar item opened by invoke keeps its menu tracking: later keys run as menu shortcuts past an open sheet and can deadlock the app.
+// A made-up helper name (#504: one program error in seven) gets the real list, on that error only.
+export const helperHint = (text: string) => /\b(?:df\w*|cua_run_code) is not defined\b/.test(text) ? '可用助手只有 dfFind、dfReadPage、dfMenu、dfDialog、dfPasteFile、dfOpen 和 cua 对象；dfApp、dfWin 只在开场预读或 var [dfApp, dfWin] = await dfOpen(...) 之后才有。' : undefined
 const menuRefusal = '不要直接点开菜单栏的顶层菜单，展开的菜单会接走之后的按键并可能卡死应用。菜单命令用 await dfMenu(dfApp, "文件 > 存储") 一步触发，想看菜单内容就只传顶层菜单名给 dfMenu。'
 // Reading these folders makes macOS ask whether node may access them. Never
 // probe them; time a real call, tell the user, and remember only the system's own refusal.
@@ -147,6 +149,8 @@ const clipRefusal = (path: string) => {
 // A reasonable diff goes as is, a whole tree in its place is summarized; otherwise,
 // or after an error, a bounded summary of the same window from dfFind. Never more than the limit.
 const refreshLimit = 3500
+// The most a read after an action waits for the window to settle.
+const settleLimit = 600
 const scanLimit = 800
 // Replaces DSH's generic checkpoint request in this session's summaries only.
 const brief = '请为接手的模型写一份桌面任务交接摘要，只输出摘要文字，不调用工具：用户原始目标（保留原话）、当前操作的应用与窗口、已完成项、待完成项、用户禁止或拒绝的事项、涉及的文件路径；已有摘要时合并其中仍成立的内容。丢弃过期的界面坐标、控件编号和已翻过页面的截图细节。'
@@ -222,13 +226,14 @@ const beats: Record<string, string> = { click: '正在点击…', drag: '正在�
   typeText: '正在输入文字…', setValue: '正在输入文字…', paste: '正在粘贴…', pressKey: '正在按键…', sendKeyEvent: '正在按键…',
   scroll: '正在滚动…', screenshot: '正在看屏幕…', getState: '正在读窗口…', activate: '正在切换应用…', show: '正在打开应用…',
   launchApp: '正在打开应用…', bash: '正在执行命令…', read: '正在读文件…', web_search: '正在搜索…', web_fetch: '正在打开网页…' }
-const programBeat = (code: string) => /\bdfDialog\(/.test(code) ? '正在填文件面板…' : /\bdfMenu\(/.test(code) ? '正在点菜单…' :
+const programBeat = (code: string) => /\bdfOpen\(/.test(code) ? '正在打开应用…' : /\bdfDialog\(/.test(code) ? '正在填文件面板…' : /\bdfMenu\(/.test(code) ? '正在点菜单…' :
   /\bdfPasteFile\(/.test(code) ? '正在粘贴文件…' : '正在执行操作代码…'
 // pixel 1: the last input went to a coordinate and nothing was shot since, so an
 // unchanged tree gets the window's screenshot; 2: this task already screenshot the window, so it does anyway.
-function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[]) {
+// read: the program itself read this window after its last input, the baseline an unchanged diff is against.
+export function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[], read?: boolean) {
   return helpers + String.raw`
-await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed }) => {
+await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed, read, cap }) => {
   // getApp starts an app that is not running, so an app the program just quit
   // would come straight back. Select only a running process, by its pid.
   const key = selector.toLowerCase()
@@ -239,21 +244,29 @@ await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, liste
   const app = await cua.getApp(String(alive[0].pid))
   if (app.appHandle !== appHandle) return
   const target = windowId ? await app.getWindow(windowId) : app
-  // A window of the same app that appeared with this action (a form, a panel) is read instead.
-  const wins = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
   const known = (globalThis.dfKnown ??= {})[appHandle] ?? listed
-  globalThis.dfKnown[appHandle] = wins.map(w => w.windowId)
-  const added = known && wins.find(w => !known.includes(w.windowId) && w.windowId !== windowId && w.bounds.width >= 160 && w.bounds.height >= 120)
+  // Read until two diffs in a row agree, at most cap ms. A window of the same app that appears
+  // meanwhile (a form, a panel) is read instead. One changed diff is the whole change since the action.
+  let added, diff, moves = 0
+  const settled = await dfSettle(async i => {
+    const wins = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
+    globalThis.dfKnown[appHandle] = wins.map(w => w.windowId)
+    added = known && wins.find(w => !known.includes(w.windowId) && w.windowId !== windowId && w.bounds.width >= 160 && w.bounds.height >= 120)
+    if (added || failed) return true
+    const d = await target.getAccessibilityTree({ showDiff: true, maxElements: 400 }), quiet = /^There has been no change/.test(d)
+    if (!quiet) { moves++; diff = d }
+    return i > 0 && quiet
+  }, cap)
   if (added) try { return inspect("新窗口 " + added.windowId + "「" + added.title.slice(0, 60) + "」：\n" + await dfFind(await app.getWindow(added.windowId), [], limit)) } catch {}
   if (!failed) {
-    const diff = await target.getAccessibilityTree({ showDiff: true, maxElements: 400 })
-    if (pixel && windowId && (pixel > 1 || /^There has been no change/.test(diff))) try { const shot = await target.getScreenshot(); inspect(note); return inspect(shot) } catch {}
-    if (diff.length <= limit && !/^Accessibility tree truncated/m.test(diff)) return inspect(diff)
+    if (pixel && windowId && (pixel > 1 || !moves)) try { const shot = await target.getScreenshot(); inspect(note); return inspect(shot) } catch {}
+    if (!moves) return inspect(read ? "程序读取之后画面没有再变化。" : "画面未变化：动作后控件树与动作前相同。")
+    if (moves === 1 && settled && diff.length <= limit && !/^Accessibility tree truncated/m.test(diff)) return inspect(diff)
     // No baseline to compare (first read, new frame, cut or unreadable): the host sent the whole current tree; summarize it, no second read.
-    if (!/^(?:There has been no change|The following is a diff)/.test(diff)) return inspect(dfBrief(diff, [], limit))
+    if (moves === 1 && settled && !/^The following is a diff/.test(diff)) return inspect(dfBrief(diff, [], limit))
   }
-  inspect(await dfFind(target, [], limit))
-})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed, pixel, note: shotNote, listed })})
+  inspect((settled || failed ? "" : "画面在 " + cap + " 毫秒内一直在变，以下是最新状态：\n") + await dfFind(target, [], limit))
+})(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed, pixel, note: shotNote, listed, read, cap: settleLimit })})
 `
 }
 
@@ -809,7 +822,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const run: Run = { n: 0, input: 0, shot: 0, sent: 0 }
     runs.set(exec.token, run)
     const code = (exec.arguments as { code?: unknown } | undefined)?.code
-    if (expOn && typeof code === 'string') for (const name of new Set(code.match(/\bdf(?:Find|Menu|Dialog|PasteFile)\b/g))) expLog('helper', { name })
+    if (expOn && typeof code === 'string') for (const name of new Set(code.match(/\bdf(?:Find|Menu|Dialog|PasteFile|Open)\b/g))) expLog('helper', { name })
     let result
     try { result = await next() }
     catch (error) { runs.delete(exec.token); throw error }
@@ -827,18 +840,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       // The program already showed a screenshot taken after its last input:
       // that is the newest view, so no second wait and read of the same window.
       if (!failed && run.shot > run.input && content.some(c => c.type === 'image')) return void expLog('refresh', { skipped: 'shown' })
-      // Re-reading an already displayed AX tree adds latency and can invalidate
-      // the element numbers Flash is about to use. Keep the fallback for hidden
-      // reads, failed operations and cross-window transitions.
       const pixel = !failed && run.pixel && run.shot <= run.input && target.windowId
-      if (!failed && !pixel && run.read?.appHandle === target.appHandle && run.read.windowId === target.windowId &&
-          content.some(c => c.type === 'text' && 'text' in c && typeof c.text === 'string' && /\[\d+\] AX\w+/.test(c.text)))
-        return void expLog('refresh', { skipped: 'tree' })
+      const read = run.read?.appHandle === target.appHandle && run.read.windowId === target.windowId
       const t0 = Date.now()
       try {
-        await wait(150, undefined, { signal: exec.signal })
         const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed,
-          pixel ? s.progress?.drawn?.has(digest(target.appHandle, target.windowId)) ? 2 : 1 : 0, s.windows.get(target.appHandle)),
+          pixel ? s.progress?.drawn?.has(digest(target.appHandle, target.windowId)) ? 2 : 1 : 0, s.windows.get(target.appHandle), read),
           description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
         const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
         if (text.startsWith(shotNote)) {
@@ -898,6 +905,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         return { ...c, text }
       })
       if (changed) decision = { ...decision, content: after }
+      const hint = exec.name === program ? helperHint(result.error.message + JSON.stringify(after)) : undefined
+      if (hint) decision = { ...decision, content: [...decision.content ?? after, { type: 'text', text: hint }] }
     }
     if (!run) return decision
     const content = [...decision.content ?? result.content]

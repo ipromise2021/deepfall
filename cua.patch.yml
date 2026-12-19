@@ -30,3 +30,5 @@
         - id: cua-animations
           name: '@deepseek-ai/dsh-cua-animations'
           inject: [cuaEnabled]
+          config:
+            timeoutMs: 250

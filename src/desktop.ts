@@ -41,6 +41,9 @@ var dfBrief = (tree, keywords, maxChars) => {
   const parent = i => { for (let j = i - 1; j >= 0; j--) if (depth[j] < depth[i]) return j; return -1 }
   const texty = i => /"[^"]+"/.test(rows[i])
   const order = new Set([0, 1])
+  // The newest overlay (sheet, dialog, popover, open menu) whole and first, after freefall c1bfb38e: the next step acts on it.
+  const layer = rows.findLastIndex((l, i) => i > 1 && /\bAX(?:Sheet|Popover|Menu)\b|subrole=AX(?:System)?Dialog\b/.test(l))
+  if (layer > 1) for (let j = layer; j < end(layer); j++) order.add(j)
   rows.forEach((l, i) => { if (${incomplete}.test(l) || /\bfocused\b/.test(l) || /\bAX(?:TextField|SearchField|ComboBox|TextArea|PopUpButton|Slider|Incrementor)\b/.test(l)) order.add(i) })
   const hits = words.map(w => rows.flatMap((l, i) => l.toLowerCase().includes(w) && i > 1 ? [i] : [])).filter(h => h.length).sort((a, b) => a.length - b.length)
   for (const list of hits) for (const i of list) {
@@ -236,6 +239,58 @@ var dfPasteFile = async (app, path, as = "file") => {
     throw Error("图片或文件没有粘贴成功，请读取窗口核对。")
   return inspect("已把 " + path + " 粘贴到当前插入位置，请读取窗口核对落点。"), true
 }
+// Waits for a window to settle, after freefall 736c8378 and trycua #9785's bounded observation: read(i) samples it
+// and says true once two samples in a row agree (or there is something to show at once). False when cap ms ran out.
+var dfSettle = async (read, cap) => {
+  const end = Date.now() + cap
+  for (let i = 0; ; i++) {
+    await new Promise(r => setTimeout(r, i ? 130 : 100))
+    if (await read(i)) return true
+    if (Date.now() + 130 >= end) return false
+  }
+}
+// Opens or switches to an app, or opens a file in it, in one step (after trycua #9647's open-app tool). The app is
+// found and admitted through cua first, so the block list and access checks apply; the file then goes to that very
+// app through the system's open. Returns [app, window] once the window has settled, at most 2 s, with its tree.
+var dfOpen = async (query, path) => {
+  const q = String(query).toLowerCase(), exact = row => [row.id, row.displayName].some(s => s?.toLowerCase() === q)
+  const tail = row => (row.displayName ?? "").toLowerCase().endsWith(" " + q)
+  const pick = rows => { const e = rows.filter(exact); return e.length ? e : rows.filter(tail) }
+  const running = pick(await cua.listApps())
+  const apps = running.length ? running : pick(await cua.findApps(String(query)))
+  if (apps.length !== 1) throw Error(apps.length ? "有多个应用匹配「" + query + "」，请说全名。" : "未找到唯一匹配的应用「" + query + "」。请核对名称或应用标识。")
+  const { id, displayName: name } = apps[0], app = await cua.getApp(apps[0].identity || id)
+  const base = path === undefined ? "" : String(path).split("/").pop().replace(/\.[^.]*$/, "").toLowerCase()
+  if (path !== undefined) {
+    path = String(path)
+    const fs = await import("node:fs/promises"), home = (await import("node:os")).homedir()
+    if (!/^\/(?!.*\/\.\.?(?:\/|$))/.test(path)) throw Error("dfOpen 需要文件的绝对路径，未打开：" + path)
+    // Paths under the protected user folders are not stat'ed here (that would raise the system folder prompt); open reports a missing one.
+    const guarded = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].some(d => path.startsWith(home + "/" + d + "/"))
+    if (!guarded && !(await fs.stat(path).catch(() => undefined))) throw Error("文件不存在：" + path + "，未打开。")
+    const { execFile } = await import("node:child_process")
+    await new Promise((ok, no) => execFile("/usr/bin/open", [id.startsWith("/") ? "-a" : "-b", id, path], { timeout: 10000 },
+      (e, _, err) => e ? no(Error("用「" + name + "」打开 " + path + " 失败：" + (String(err).trim() || e.message).split("\n")[0])) : ok()))
+  } else {
+    if (!(await app.getWindows()).some(w => w.isOnScreen)) await app.show()
+    await app.activate()
+  }
+  let wins = [], win, sig
+  const settled = await dfSettle(async () => {
+    wins = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false && w.bounds.width >= 160 && w.bounds.height >= 120)
+    win = base ? wins.find(w => w.title.toLowerCase().includes(base)) : wins[0]
+    const next = win && JSON.stringify([win.windowId, win.title, win.bounds]), same = !!next && next === sig
+    sig = next
+    return same
+  }, 2000)
+  const shown = win ?? wins[0]
+  if (!shown) throw Error("「" + name + "」没有出现窗口" + (base ? "，文件可能没打开" : "") + "，请截图核对。")
+  ;(globalThis.dfKnown ??= {})[app.appHandle] = wins.map(w => w.windowId)
+  const w = await app.getWindow(shown.windowId)
+  inspect("已打开「" + name + "」" + (base && !win ? "，但窗口标题里没有「" + base + "」，文件可能还在加载或没打开" : "") + (settled ? "" : "（窗口仍在变化）") +
+    "。返回 [应用, 窗口]，窗口 " + shown.windowId + "「" + shown.title.slice(0, 100) + "」：\n" + await dfFind(w, [], 4000))
+  return [app, w]
+}
 `
 
 export type Front = { name: string, id: string, pid: number }
@@ -290,21 +345,5 @@ await (async ({ name, id }) => {
 }
 
 export function openApp(query: string) {
-  return String.raw`
-await (async query => {
-  // Exact name or id first; else one unique name ending in the query ("Chrome" → "Google Chrome").
-  const q = query.toLowerCase(), exact = row => [row.id, row.displayName].some(s => s?.toLowerCase() === q)
-  const tail = row => (row.displayName ?? "").toLowerCase().endsWith(" " + q)
-  const pick = rows => { const e = rows.filter(exact); return e.length ? e : rows.filter(tail) }
-  const running = pick(await cua.listApps())
-  const apps = running.length ? running : pick(await cua.findApps(query))
-  if (apps.length !== 1) throw Error(apps.length ? "有多个应用匹配「" + query + "」，请说全名。" : "未找到唯一匹配的应用。请核对名称或应用标识。")
-  const app = await cua.getApp(apps[0].identity || apps[0].id)
-  const visible = async () => (await app.getWindows()).some(w => w.isOnScreen)
-  if (!await visible()) await app.show()
-  await app.activate()
-  if (!await visible()) throw Error("未确认应用窗口已出现。请重新查看。")
-  inspect({ opened: true, app: apps[0].displayName })
-})(${JSON.stringify(query)})
-`
+  return `await dfOpen(${JSON.stringify(query)})\n`
 }
