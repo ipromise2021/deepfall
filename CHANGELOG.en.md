@@ -4,15 +4,23 @@
 
 What changed for people using Deepfall, newest first. The date under each heading is the release date (UTC), and the link next to it is that release's page with its installers. Versions before 0.14.0 are on the [releases page](https://github.com/kingcharleslzy-ai/deepfall/releases).
 
-## What's new in 0.19.0 (internal test preview, not released)
+## What's new in 0.19.0
 
-- **Bluebell, a living desktop pet, on by default.** She breathes and blinks while idle, listens while you speak, thinks while your words are recognised, types while a task runs, cheers when it is done and tilts her head on an error or a handback. After three quiet minutes she naps; locked, asleep, covered by a full-screen app, in Low Power Mode or with Reduce Motion she stands on one still frame.
+<sub>2026-12-20 · [v0.19.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.19.0)</sub>
+
+- **Bluebell, a living desktop pet, on by default.** She breathes and blinks while idle, listens while you speak, thinks while your words are recognised, types while a task runs, cheers when it is done and tilts her head on an error or a handback. After three quiet minutes she naps; locked, asleep, covered by a full-screen app, in Low Power Mode or with Reduce Motion she stands on one still frame. She costs about 1 MB more memory than the capsule.
 - **The bar opens beside her.** With nothing going on only Bluebell stays on the desktop. Click her, press the wake shortcut, start speaking or get an answer, and the input bar and reply bubble open right above her (or below, near the top of the screen), whole on screen and never over her. Drag her and an open bar follows; on release she snaps to the edge and remembers the screen and spot.
 - **Out of the way while it works.** During a task or under a teach-me frame she fades and clicks pass through her to the app below; Stop stays in the bar and the menu bar.
 - **Back to the capsule in one click,** from her right-click menu, the menu bar or Settings › Experience › Appearance. The capsule creates no pet and reads no image, exactly as in 0.18.0.
 - **Import your own skin:** a folder with `skin.json` (PNG grids, PNG, WebP, GIF), a community `pet.json` atlas, or a single PNG. Images only, nothing runs; paths outside the folder, links and oversized images are refused.
 - **Light, dark or follow the system.** Settings › Experience › Appearance › Theme, following the system by default: when the Mac switches between light and dark, the bar, the live drawer, quick cards, the teach-me bubble, Settings and setup follow at once, no restart. Light is frosted white glass with dark text; dark looks as before.
-- Bluebell's artwork is an internal test preview; its license will be decided before any public release.
+- **Upgrading from 0.18.0 or 0.17.0:** the app finds the new version by itself; click **安装更新** (Install Update) once. Your account and settings stay as they are.
+- Bluebell is original Deepfall artwork under the same MIT license as the code.
+
+<p align="center">
+  <img src="assets/v019-bluebell-light.png" width="48%" alt="Light theme: Bluebell, a small blue-haired pet in a maid dress with a fish tail, sits on the desktop; above her a frosted white input bar reads 想让我帮你做什么？ (What can I do for you?), with send and microphone buttons">
+  <img src="assets/v019-bluebell-dark.png" width="48%" alt="Dark theme: the same Bluebell with a frosted charcoal input bar above her reading 想让我帮你做什么？ (What can I do for you?), with send and microphone buttons">
+</p>
 
 ## What's new in 0.18.0
 

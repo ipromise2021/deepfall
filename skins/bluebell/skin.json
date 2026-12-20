@@ -1,8 +1,8 @@
 {
   "format": "deepfall-skin/1",
-  "name": "蓝铃",
-  "author": "Deepfall（AI 生成原型）",
-  "license": "内部测试预览版，公开发布前待定正式许可，见 LICENSE-ARTWORK",
+  "name": "蓝铃（Bluebell）",
+  "author": "Deepfall contributors",
+  "license": "MIT，见 LICENSE-ARTWORK",
   "scale": 2,
   "states": {
     "idle": { "file": "idle.webp" },
