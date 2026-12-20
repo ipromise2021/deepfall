@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-experimental-speech-to-text'
+import { voiceDir, win } from './win.ts'
 
 // Only the panel's own recordings: deepfall-voice-<uuid>.wav in the user's temp folder.
 const recording = /^deepfall-voice-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\.wav$/i
@@ -22,7 +23,8 @@ const failures: Record<string, string> = {
 // The panel writes to the user's temp folder; the host's TMPDIR may be unset.
 let folders: Promise<string[]> | undefined
 const userTemp = () => { try { return execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim() } catch { return tmpdir() } }
-const temporary = () => folders ??= Promise.all([tmpdir(), userTemp()].map(path => realpath(path).catch(() => path)))
+// Windows: the one folder the panel and the host agree on, no getconf.
+const temporary = () => folders ??= Promise.all((win ? [voiceDir()] : [tmpdir(), userTemp()]).map(path => realpath(path).catch(() => path)))
 
 // Read the panel's recording, delete it whatever happens, and transcribe it with
 // the provider DSH resolves. Text is final speech; an error is a sentence for the panel.

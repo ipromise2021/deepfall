@@ -4,6 +4,7 @@ import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import * as z from 'zod/mini'
 import type { ZodType } from 'zod'
+import { win } from './win.ts'
 
 // The user's own list of applications Deepfall must not operate. Empty by
 // default: every application is allowed. Only Deepfall itself is always
@@ -14,6 +15,8 @@ export type Blocked = z.infer<typeof entry>
 export type Known = { id: string, name: string, aliases: string[] }
 type App = { name?: string, id?: string }
 
+// PowerShell's routes to an app on Windows: starting, opening, scripting or ending it.
+const winShell = /\bStart-Process\b|\bsaps\b|\bInvoke-Item\b|\bii\b|-ComObject\b|\btaskkill\b|\bStop-Process\b|\bexplorer\b/iu
 const self: Blocked = { name: 'Deepfall', id: 'app.deepfall.panel' }
 const fold = (s: string) => s.normalize('NFKC').trim().toLowerCase()
 export const refusal = (name: string) => '「' + name + '」在你的禁止名单里，我就不动它啦。'
@@ -92,9 +95,9 @@ export function installBlocklist(ctx: Context, catalog: () => readonly Known[], 
     },
     blocked,
     // A shell command that launches or scripts a blocked application by name
-    // or bundle id. Deepfall itself is matched by its id only.
+    // or bundle id (on Windows, its picked path or app id). Deepfall itself is matched by its id only.
     mentioned(command: string): Blocked | undefined {
-      if (!/\bopen\b|osascript|tell\s+application|Application\(|\bshortcuts\b|\bkillall\b|\bpkill\b|\blsappinfo\b/iu.test(command)) return
+      if (win ? !winShell.test(command) : !/\bopen\b|osascript|tell\s+application|Application\(|\bshortcuts\b|\bkillall\b|\bpkill\b|\blsappinfo\b/iu.test(command)) return
       const text = fold(command)
       return [self, ...apps].find(e => [e.id, ...e === self ? [] : [e.name, ...e.aliases ?? []]]
         .some(n => !!n && fold(n).length > 1 && text.includes(fold(n))))

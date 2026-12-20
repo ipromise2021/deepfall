@@ -25,6 +25,7 @@ import { nativeControl, probeFrame } from './frame.ts'
 import { expLog, installExpLog } from './exp-log.ts'
 import { hear } from './voice.ts'
 import { teachRules } from './teach.ts'
+import { win, winGuidance } from './win.ts'
 
 export const name = 'flash-control'
 export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
@@ -208,7 +209,8 @@ export function apply(ctx: Context) {
     if (!cua) return { enabled: false as const }
     const state = await cua.systemStatus()
     signal.throwIfAborted()
-    if (state.platform !== 'darwin') throw Error('当前版本只支持 Mac。')
+    // Windows asks for no accessibility or screen recording grant; capture may still be unavailable.
+    if (state.platform !== 'darwin') return { enabled: true as const, accessibility: true, screenRecording: state.captureAvailable }
     if (permission === 'next') permission = state.accessibility ? 'screenRecording' : 'accessibility'
     const result = (permission === 'accessibility' || permission === 'screenRecording') && !state[permission]
       ? await cua.requestPermission(permission, 'zh-CN') : state
@@ -216,8 +218,8 @@ export function apply(ctx: Context) {
     return { enabled: true as const, accessibility: result.accessibility, screenRecording: result.screenRecording }
   }
 
-  const office = existsSync(officePython)
-  const rules = guidance(office)
+  const office = !win && existsSync(officePython)
+  const rules = win ? winGuidance : guidance(office)
   ctx.systemPrompt.section({
     name: 'flash-control:desktop', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE') + 1,
     text: ({ agent }) => agent && enabled(agent) ? teach && session?.agent === agent ? teachRules : rules : '',
@@ -256,8 +258,8 @@ export function apply(ctx: Context) {
         signal.throwIfAborted()
         if (!starting.has(agent) || agent.status !== 'idle' || ctx.agents.turnBoundaryOf(agent.session).lastTurn !== 0)
           throw Error('会话刚刚变了，换个空白会话重新开一下。')
-        if (permissions.platform !== 'darwin') throw Error('当前版本只支持 Mac。')
-        updatePermissions(agent, permissions)
+        if (permissions.platform === 'darwin') updatePermissions(agent, permissions)
+        else if (permissions.sessionLocked) throw Error('电脑锁屏了，解锁后再叫我。')
         notices.delete(agent)
         const original = agent.model.current()
         agent.model.select(choice)
@@ -289,7 +291,7 @@ export function apply(ctx: Context) {
     await memo.ready
     memoDirty = false
     teach = mode
-    const handle = await openPanelSession(ctx, [scheduleTool(panel.schedule), wallpaperTool(panel.wallpaper)], mode)
+    const handle = await openPanelSession(ctx, win ? [] : [scheduleTool(panel.schedule), wallpaperTool(panel.wallpaper)], mode)
     session = handle
     try {
       await call(handle.agent, 'start', mode ? 'teach' : undefined)
@@ -393,6 +395,14 @@ export function apply(ctx: Context) {
       const saved = Array.isArray(raw) ? await memo.save(raw).catch(() => ({ ok: false as const, reason: '没存上，再试一次。' })) : { ok: false as const, reason: '没看懂要存的内容。' }
       if (saved.ok) memoDirty = true
       panel.send(saved.ok ? { type:'memoSaved', id, items:saved.items, chars:saved.chars } : { type:'memoError', id, text:saved.reason })
+      return
+    }
+    // Windows: the block list picks from DSH's own app catalog, named exactly as its access check names them.
+    if (action === 'find') {
+      const control = nativeControl(ctx.get('cuaAccess'))
+      const rows: unknown = control ? await control('findApps', { query: text?.trim() || null }).catch(() => []) : []
+      const items = Array.isArray(rows) ? (rows as { id?: unknown, name?: unknown }[]).filter(r => typeof r?.id === 'string' && typeof r.name === 'string').slice(0, 50) : []
+      panel.send({ type:'found', id, items: items.map(r => ({ id: r.id, name: r.name })) })
       return
     }
     // The settings window: which account the host runs with and whether the

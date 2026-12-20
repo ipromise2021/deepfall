@@ -22,6 +22,7 @@ import { instant, knownId, type Instant } from './instant.ts'
 import { refusal, type Blocklist, type Known } from './blocklist.ts'
 import { expLog, expOn } from './exp-log.ts'
 import { closedTail, pick, snapshot, teachGate, unmark, type Mark, type Teach } from './teach.ts'
+import { win, winHelpers, winKilling, winLaunching, winOpen, winPick, winScripting } from './win.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap { 'deepfall-notice': { kind: 'deepfall-notice', form: 'notice', summary: string } }
@@ -115,20 +116,22 @@ const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringi
 // teams, schedules, workflows, goals, todos, plan mode and session control
 // stay hidden: they only give a no-thinking Flash more ways to pick the wrong
 // tool. Office tools appear after the office skill loads.
-export const open = new Set(['read', 'bash',
+export const open = win ? winOpen : new Set(['read', 'bash',
   'web_search', 'web_fetch', 'read_image', 'skill', 'document_render', 'document_convert', 'document_recalculate', 'apple_schedule', 'apple_wallpaper'])
+// The foreground command tool: DSH mounts PowerShell instead of bash on Windows.
+const shell = win ? 'pwsh' : 'bash'
 // A bash call without its own timeoutMs ends here instead of DSH's 120 s
 // default: one stuck command must not consume the whole task.
 const bashLimit = 15000
 const bashTimeout = `命令 ${bashLimit / 1000} 秒未结束，已终止。确需更久请显式传 timeoutMs。`
 // Scripting another app raises the system automation prompt nobody can answer.
-const scripting = /\bosascript\b|tell\s+application/iu
+const scripting = win ? winScripting : /\bosascript\b|tell\s+application/iu
 const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
 // Launching from the shell (open -a/-b, open X.app, a bundle's binary) skips the app-access gate.
-const launching = /\bopen\s+(?:-\S+\s+)*-[a-z]*[ab]\b|\bopen\b[^;&|\n]*\.app(?:["'\s/]|$)|(?:^|[;&|(\n])\s*(?:exec\s+|nohup\s+)?["']?\/[^;&|\n]*?\.app\/Contents\/MacOS\//u
+const launching = win ? winLaunching : /\bopen\s+(?:-\S+\s+)*-[a-z]*[ab]\b|\bopen\b[^;&|\n]*\.app(?:["'\s/]|$)|(?:^|[;&|(\n])\s*(?:exec\s+|nohup\s+)?["']?\/[^;&|\n]*?\.app\/Contents\/MacOS\//u
 const launchRefusal = '不要用命令行启动应用。打开应用或用应用打开文件，在 cua_run_code 里一步完成：var [dfApp, dfWin] = await dfOpen("应用名", "/文件绝对路径")，不打开文件就省掉第二个参数。'
 // Ending a desktop app by name, or by the pid of an app seen here, loses its unsaved documents; so does its Activity Monitor.
-const killing = /(?:^|[;&|(\n`]|\b(?:sudo|xargs|exec)\s+)\s*(?:\/(?:usr\/)?bin\/)?(killall|pkill|kill)\b(?!\s+-[0l]\b)([^;&|\n]*)/u
+const killing = win ? winKilling : /(?:^|[;&|(\n`]|\b(?:sudo|xargs|exec)\s+)\s*(?:\/(?:usr\/)?bin\/)?(killall|pkill|kill)\b(?!\s+-[0l]\b)([^;&|\n]*)/u
 const killRefusal = '不能用活动监视器、强制退出或命令行结束应用，用户没保存的内容会丢。应用卡死或没响应就停手，跟用户说清楚、由用户决定；查看进程用 ps。'
 // A top menu-bar item opened by invoke keeps its menu tracking: later keys run as menu shortcuts past an open sheet and can deadlock the app.
 // A made-up helper name (#504: one program error in seven) gets the real list, on that error only.
@@ -229,15 +232,10 @@ export const argText = () => {
 const beats: Record<string, string> = { click: '正在点击…', drag: '正在拖动…', invoke: '正在点击…', performAction: '正在点击…',
   typeText: '正在输入文字…', setValue: '正在输入文字…', paste: '正在粘贴…', pressKey: '正在按键…', sendKeyEvent: '正在按键…',
   scroll: '正在滚动…', screenshot: '正在看屏幕…', getState: '正在读窗口…', activate: '正在切换应用…', show: '正在打开应用…',
-  launchApp: '正在打开应用…', bash: '正在执行命令…', read: '正在读文件…', web_search: '正在搜索…', web_fetch: '正在打开网页…' }
+  launchApp: '正在打开应用…', bash: '正在执行命令…', pwsh: '正在执行命令…', read: '正在读文件…', web_search: '正在搜索…', web_fetch: '正在打开网页…' }
 const programBeat = (code: string) => /\bdfOpen\(/.test(code) ? '正在打开应用…' : /\bdfDialog\(/.test(code) ? '正在填文件面板…' : /\bdfMenu\(/.test(code) ? '正在点菜单…' :
   /\bdfPasteFile\(/.test(code) ? '正在粘贴文件…' : '正在执行操作代码…'
-// pixel 1: the last input went to a coordinate and nothing was shot since, so an
-// unchanged tree gets the window's screenshot; 2: this task already screenshot the window, so it does anyway.
-// read: the program itself read this window after its last input, the baseline an unchanged diff is against.
-export function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[], read?: boolean) {
-  return helpers + String.raw`
-await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed, read, cap }) => {
+const macPick = String.raw`
   // getApp starts an app that is not running, so an app the program just quit
   // would come straight back. Select only a running process, by its pid.
   const key = selector.toLowerCase()
@@ -247,7 +245,13 @@ await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, liste
   if (alive.length !== 1) return
   const app = await cua.getApp(String(alive[0].pid))
   if (app.appHandle !== appHandle) return
-  const target = windowId ? await app.getWindow(windowId) : app
+`
+// pixel 1: the last input went to a coordinate and nothing was shot since, so an
+// unchanged tree gets the window's screenshot; 2: this task already screenshot the window, so it does anyway.
+// read: the program itself read this window after its last input, the baseline an unchanged diff is against.
+export function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[], read?: boolean) {
+  return helpers + String.raw`
+await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed, read, cap }) => {${win ? winPick : macPick}  const target = windowId ? await app.getWindow(windowId) : app
   const known = (globalThis.dfKnown ??= {})[appHandle] ?? listed
   // Read until two diffs in a row agree, at most cap ms. A window of the same app that appears
   // meanwhile (a form, a panel) is read instead. One changed diff is the whole change since the action.
@@ -509,7 +513,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         delete s.yields
       }
       // A teaching session reads the window with frames before every instruction and never takes the local open shortcut.
-      if (s.userText && (s.teach || messages.filter(m => m.source.kind === 'user').length === 1)) {
+      if (s.userText && !win && (s.teach || messages.filter(m => m.source.kind === 'user').length === 1)) {
         const apps = names()
         // A local step is an assistant tool call with no reasoning. With thinking
         // on, DeepSeek rejects the next request of the same turn that carries it,
@@ -715,7 +719,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
               flush(true)
               callId = chunk.id
               scan = argText()
-              trace(s.agent, { beat: chunk.name === 'bash' ? '正在写命令…' : '正在写操作代码…', kind: 'step', text: '▶ ' + (chunk.name ?? '操作') })
+              trace(s.agent, { beat: chunk.name === shell ? '正在写命令…' : '正在写操作代码…', kind: 'step', text: '▶ ' + (chunk.name ?? '操作') })
             }
             text += scan(chunk.argumentsDelta)
             flush()
@@ -764,7 +768,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     const args = exec.arguments as { timeoutMs?: unknown, run_in_background?: unknown } | undefined
     if (!s || exec.agent !== s.agent || exec.parent) return next()
-    const fused = exec.name === 'bash' && args?.timeoutMs === undefined && args?.run_in_background !== true
+    const fused = exec.name === shell && args?.timeoutMs === undefined && args?.run_in_background !== true
     const touched = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? foldersOf(args) : []
     const watch = touched.length > 0
     if (!fused && !watch) return next()
@@ -838,7 +842,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (!s || exec.agent !== s.agent || exec.name !== program || exec.parent || runs.has(exec.token)) return next()
     if (!s.helpers && exec.definition) {
       try {
-        await exec.definition.execute({ code: helpers + appNames(catalog()), description: '准备观察助手' }, exec as ToolRunContext)
+        await exec.definition.execute({ code: helpers + appNames(catalog()) + (win ? winHelpers : ''), description: '准备观察助手' }, exec as ToolRunContext)
         s.helpers = true
       } catch { /* The model's own program still runs; dfFind stays undefined. */ }
     }
@@ -1011,7 +1015,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const args = exec.arguments as Record<string, unknown> | undefined
       if (exec.name === 'skill' && args?.name !== 'office') return '电脑操作规则已在提示中提供，本会话只可加载 office 技能。'
       // The block list also covers shell routes to an application.
-      const hit = exec.name === 'bash' && typeof args?.command === 'string' ? blocklist.mentioned(args.command) : undefined
+      const hit = exec.name === shell && typeof args?.command === 'string' ? blocklist.mentioned(args.command) : undefined
       if (hit) {
         s.failure = refusal(hit.name)
         return s.failure
@@ -1020,10 +1024,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const app = exec.name === 'apple_schedule' ? args?.kind === 'event' ? { id: 'com.apple.iCal', name: '日历' } : { id: 'com.apple.reminders', name: '提醒事项' } : undefined
       const listed = app && blocklist.blocked(app)
       if (listed) return s.failure = refusal(listed.name)
-      if (exec.name === 'bash' && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
-      if (exec.name === 'bash' && typeof args?.command === 'string' && launching.test(args.command)) return launchRefusal
-      const kill = exec.name === 'bash' && typeof args?.command === 'string' ? args.command.match(killing) : undefined
-      if (kill && (kill[1] !== 'kill' || /\bpgrep\b/.test(String(args?.command)) || kill[2].split(/\s+/).some(w => w && blocklist.selector(w)))) return killRefusal
+      if (exec.name === shell && typeof args?.command === 'string' && scripting.test(args.command)) return scriptingRefusal
+      if (exec.name === shell && typeof args?.command === 'string' && launching.test(args.command)) return launchRefusal
+      const kill = exec.name === shell && typeof args?.command === 'string' ? args.command.match(killing) : undefined
+      if (kill && (win || kill[1] !== 'kill' || /\bpgrep\b/.test(String(args?.command)) || kill[2].split(/\s+/).some(w => w && blocklist.selector(w)))) return killRefusal
       if (/^(?:read|read_image|bash|document_\w+)$/.test(exec.name) && foldersOf(args).some(d => folders.get(d) === false)) return folderDenied
       show(s, 'active', '正在用文件、命令行或网页工具处理。')
       return

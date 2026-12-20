@@ -85,7 +85,7 @@ export function installThinking(ctx: Context) {
 export async function prepareFlash(ctx: Context, agent: Agent, signal: AbortSignal, thinking: Thinking = 'off') {
   const current = agent.model.current()?.provider
   const provider = !current || current === 'deepseek-official' ? await flashProvider(ctx) : current
-  if (!provider) throw Error('请用安装器的 --setup-key 设置 DeepSeek API Key，或先在 DSH 登录官方账号。')
+  if (!provider) throw Error('还没连上 DeepSeek：在 Deepfall 设置里填好 API Key，或先登录 DeepSeek 官方账号。')
   const target: ModelSelection = { provider, model }
   checkRoutes(ctx, target)
   const listed = await ctx.llm.listModels(provider)

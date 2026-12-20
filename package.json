@@ -5,7 +5,7 @@
   "type": "module",
   "private": true,
   "license": "MIT",
-  "os": ["darwin"],
+  "os": ["darwin", "win32"],
   "cpu": ["arm64", "x64"],
   "main": "./lib/index.js",
   "exports": {
@@ -30,7 +30,8 @@
     "third-party/LICENSE.Peekaboo",
     "third-party/LICENSE.Cua",
     "native",
-    "!native/AppIcon.icns"
+    "!native/AppIcon.icns",
+    "!native/windows"
   ],
   "dsh": {
     "bundle": {
@@ -52,6 +53,7 @@
   },
   "scripts": {
     "build": "rm -rf lib && npm run panel --silent && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js",
+    "build:win": "esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js",
     "panel": "b=lib/panel-bundle/Contents && mkdir -p $b/MacOS $b/Resources && cp native/Whale.svg native/AppIcon.icns $b/Resources/ && cp native/Info.plist $b/ && sh packaging/compile-panel.sh $b/MacOS/Deepfall && codesign --force ${DEEPFALL_SIGN_IDENTITY:+--options runtime --timestamp --entitlements native/Deepfall.entitlements} --sign \"${DEEPFALL_SIGN_IDENTITY:--}\" lib/panel-bundle"
   }
 }

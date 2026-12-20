@@ -12,13 +12,14 @@ import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { open } from './control.ts'
 import { program } from './desktop.ts'
 import { teachIdentity } from './teach.ts'
+import { win, winCwd, winIdentity } from './win.ts'
 
 // An empty directory outside the home tree: no project files to scan and no
 // AGENTS.md or CLAUDE.md up the chain. DSH's sandbox writes only here and /tmp.
-const cwd = '/tmp/deepfall-cwd'
+const cwd = win ? winCwd() : '/tmp/deepfall-cwd'
 // dsh-system-prompt PERSONA_PREFIX_SECTION; importing the value would bundle the package.
 const persona = 'deployment:persona-prefix'
-const identity = '你是 Deepfall，在用户的 Mac 上替用户操作桌面应用的助手。按用户在悬浮窗里的原话，直接在眼前的应用里完成任务，并用一两句纯文本回复已核实的结果。'
+const identity = win ? winIdentity : '你是 Deepfall，在用户的 Mac 上替用户操作桌面应用的助手。按用户在悬浮窗里的原话，直接在眼前的应用里完成任务，并用一两句纯文本回复已核实的结果。'
 // Sections this panel keeps: identity, computer use (DSH and Deepfall), the
 // program SDK and the guidance of tools it allows. Others are emptied, which
 // withdraws them; restricted tools already drop their own guidance.
@@ -34,6 +35,8 @@ const contexts = new Set(['working-directory:current', 'sandbox:policy', 'approv
 // even where the host has a job service.
 const parts: [string, object?][] = [['tool-bash', { enableRunInBackground: false }], ['tool-fs', { write: false, edit: false }],
   ['tool-web', { fetch: true, searchTimeoutMs: 60000 }], ['tool-skill'], ['tool-document']]
+// Windows: PowerShell in the bash slot; no skill or document tools without the office engine.
+if (win) parts.splice(0, parts.length, ['tool-pwsh', { enableRunInBackground: false }], parts[1]!, parts[2]!)
 const compaction: [string, object?][] = [['compaction-basic'],
   ['compaction-tool-result-pruner', { thresholdChars: 8192, headChars: 4096, tailChars: 1024 }]]
 

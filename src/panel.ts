@@ -1,7 +1,7 @@
 import { type ChildProcess, execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, createReadStream, mkdtempSync, openSync, readdirSync, rmSync } from 'node:fs'
-import { Socket } from 'node:net'
+import { Socket, connect } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Known } from './blocklist.ts'
 import { expLog } from './exp-log.ts'
+import { win } from './win.ts'
 
 // The plugin's own panel has no .app suffix, so Spotlight and Launchpad never
 // list it beside the installed Deepfall.app.
@@ -20,7 +21,7 @@ const build = (app: string) => {
   try { return execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleVersion', 'raw', '-o', '-', join(app, 'Contents/Info.plist')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() }
   catch { return undefined }
 }
-export const ownBuild = Number(build(own)) || 0
+export const ownBuild = win ? 0 : Number(build(own)) || 0
 const failedBuild = () => {
   try { return Number(execFileSync('/usr/bin/defaults', ['read', 'app.deepfall.panel', 'upgrade.failed'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })) }
   catch { return 0 }
@@ -66,8 +67,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   // The running panel's pipe folder, also removed when the host stops before the panel's close arrives.
   let folder: string | undefined
   function start() {
-    if (process.platform !== 'darwin') throw Error('顶部悬浮窗仅适用于 Mac。')
-    const bundle = panelApp()
+    if (process.platform !== 'darwin' && !win) throw Error('顶部悬浮窗仅适用于 Mac。')
+    const bundle = win ? own : panelApp()
     if (!bundle) {
       ctx.logger.info('已装的 Deepfall.app 更新，交给它升级后台。')
       process.kill(process.pid, 'SIGTERM')
@@ -75,7 +76,12 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     }
     let dir: string | undefined, pipes: string[] = []
     let app: ChildProcess & { stdin: Writable, stdout: Readable }
-    if (bundle.endsWith('.app')) {
+    if (win) {
+      // Windows: the panel is this host's parent and owns one private named pipe, named in
+      // DEEPFALL_PANEL_PIPE (\\.\pipe\deepfall-<random>); the same JSON lines both ways, no port.
+      const socket = connect(process.env.DEEPFALL_PANEL_PIPE!)
+      app = Object.assign(socket, { stdin: socket, stdout: socket }) as unknown as typeof app
+    } else if (bundle.endsWith('.app')) {
       // Launch Services starts Deepfall.app as its own responsible process, so the
       // microphone grant is Deepfall's, never node's or a terminal's. Two named
       // pipes in a private 0700 folder carry the JSON lines.
@@ -139,7 +145,9 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       child = undefined
       void ended().catch(() => ctx.logger.warn('悬浮窗关闭后无法确认已停稳。'))
       // The panel is this headless host's only surface: without it, exit cleanly.
-      process.kill(process.pid, 'SIGTERM')
+      // Windows has no signals: emit DSH's own SIGTERM shutdown instead of terminating at once.
+      if (win) process.emit('SIGTERM')
+      else process.kill(process.pid, 'SIGTERM')
     })
     return app
   }
@@ -151,7 +159,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   // warm; without it, the same scan in a one-off process. A timeout or stop
   // resolves undefined at once and drops any late answer.
   async function scan(path: string, signal: AbortSignal, timeoutMs: number): Promise<string | undefined> {
-    if (signal.aborted) return
+    // Windows has no local text scan: the screenshot stands alone.
+    if (signal.aborted || win) return
     if (!child?.stdin.writable) {
       expLog('scan-fallback')
       try { return (await promisify(execFile)(executable, ['scan', path], { timeout: timeoutMs, signal, maxBuffer: 1 << 16 })).stdout }
@@ -183,7 +192,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   const schedule = (item: object, signal: AbortSignal) => child?.stdin.writable ? ask({ type: 'schedule', ...item }, 60000, signal) : Promise.resolve(undefined)
   // The desktop picture, set by the panel app outside the command-line sandbox; JSON text, or undefined.
   const wallpaper = (path: string, signal: AbortSignal) => child?.stdin.writable ? ask({ type: 'wallpaper', path }, 15000, signal) : Promise.resolve(undefined)
-  if (process.platform === 'darwin') start()
+  if (process.platform === 'darwin' || (win && process.env.DEEPFALL_PANEL_PIPE)) start()
   ctx.effect(() => () => {
     const app = child
     send({ type: 'quit' })
