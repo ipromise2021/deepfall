@@ -102,6 +102,26 @@ test('Settings find keeps DSH apps named displayName (Windows) or name (Mac), an
   Object.defineProperty(process, 'platform', { value: real })
 })
 
+// index.ts starts a clean session when the list it opened with is no longer the list: every real change is a new
+// array, a repeated add is not, so an app taken off the list is not refused from the old conversation.
+test('A block list change, and only a real one, gives the list a new identity for stale()', async () => {
+  for (const platform of ['win32', 'darwin']) {
+    const list = (await load('blocklist', platform)).installBlocklist(ctx(), () => [], () => {})
+    await list.ready
+    const opened = list.list()
+    assert.equal(list.list(), opened)
+    await list.add('计算器', 'calc.exe')
+    const added = list.list()
+    assert.notEqual(added, opened)
+    await list.add('计算器', 'calc.exe')
+    assert.equal(list.list(), added)
+    await list.remove('calc.exe')
+    assert.notEqual(list.list(), added)
+    assert.deepEqual(list.list(), [])
+  }
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
 // The helper's own admission: DSH's native wire schema (the generator the helpers are built from) and,
 // where it is installed (macOS only), the Mac helper's shipped copy, checked with a JSON Schema validator.
 test('Every request Deepfall sends straight to the CUA helper passes the real native schema', async () => {

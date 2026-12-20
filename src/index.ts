@@ -120,6 +120,9 @@ export function apply(ctx: Context) {
   // When the last task settled; a new instruction after ten idle minutes starts a clean session.
   let lastDoneAt = 0
   let memoDirty = false
+  // The block list the open session started with: a list changed since (each save is a new array) starts a clean
+  // session at the next line too, so an app just taken off it is not refused from the old conversation.
+  let listAt: unknown
   // The open session's mode (只教我 or doing it), and the panel's count of the submit a frame answers.
   let teach = false, asked: number | undefined
   const memo = installMemo(ctx, items => panel.send({ type:'memo', items }))
@@ -290,7 +293,9 @@ export function apply(ctx: Context) {
 
   async function start(mode = false) {
     await memo.ready
+    await blocklist.ready
     memoDirty = false
+    listAt = blocklist.list()
     teach = mode
     const handle = await openPanelSession(ctx, win ? [] : [scheduleTool(panel.schedule), wallpaperTool(panel.wallpaper)], mode)
     session = handle
@@ -497,7 +502,7 @@ export function apply(ctx: Context) {
   }
   let watching: ReturnType<typeof setInterval> | undefined
   let framing: Promise<void> | undefined
-  const stale = () => !opening && !!session && (memoDirty || !!lastDoneAt && Date.now() - lastDoneAt > 10 * 60_000)
+  const stale = () => !opening && !!session && (memoDirty || blocklist.list() !== listAt || !!lastDoneAt && Date.now() - lastDoneAt > 10 * 60_000)
     && controller.status(session.agent).phase === 'ready'
   const pushState = async () => {
     const provider = await flashProvider(ctx).catch(() => undefined)
