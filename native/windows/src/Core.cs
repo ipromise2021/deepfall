@@ -35,6 +35,10 @@ namespace Deepfall
         public bool Onboarded;
         public List<string> History = new List<string>();
         public string Theme = Deepfall.Theme.Follow;
+        // The look on the desktop: "bluebell" (the default, for upgrades too), "capsule" or "skin:<id>"; whether the pet moves; where it was put.
+        public string Appearance = "bluebell";
+        public bool MascotAnimate = true;
+        public PetPlace MascotPos = new PetPlace();
         public static Prefs Load(string? path = null) { try { return JsonConvert.DeserializeObject<Prefs>(File.ReadAllText(path ?? Paths.Prefs)) ?? new Prefs(); } catch { return new Prefs(); } }
         public void Save(string? path = null) { try { File.WriteAllText(path ?? Paths.Prefs, JsonConvert.SerializeObject(this, Formatting.Indented)); } catch (IOException) { } }
     }

@@ -64,6 +64,11 @@ namespace Deepfall
         public JArray Blocked = new JArray();
         public bool Animations = true;
         bool Working => phase == "active" || phase == "stopping" || phase == "blocked" || yieldId != null;
+        // The pet, when the look is not the capsule; a line sent with no answer yet; whether the panel had nothing to show.
+        Mascot? pet;
+        bool submitted, wasEmpty = true, wasWorking;
+        readonly HashSet<string> unreadable = new HashSet<string>();
+        readonly DispatcherTimer finished = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
 
         public PanelWindow(EventWaitHandle showSignal)
         {
@@ -108,11 +113,15 @@ namespace Deepfall
             shell.Children.Add(Look.Use(Look.Use(new Border { CornerRadius = radius }, Border.BackgroundProperty, Look.Base), UIElement.EffectProperty, Look.Shadow));
             var card = new Border { Child = root, Padding = new Thickness(12, 0, 7, 0), CornerRadius = radius, BorderThickness = new Thickness(1) };
             shell.Children.Add(Look.Use(Look.Use(card, Border.BackgroundProperty, Look.Card), Border.BorderBrushProperty, Look.Edge));
-            shell.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+            shell.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed && pet == null) DragMove(); };
             Content = shell;
             input.TextChanged += (_, __) => hint.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
             input.PreviewKeyDown += OnKey;
             Closing += (_, e) => { e.Cancel = true; Collapse(); };
+            // Beside the pet, a card that grows or moves to another monitor's scale is placed again; one with nothing left to show goes.
+            SizeChanged += (_, __) => Anchor();
+            Deactivated += (_, __) => Render();
+            finished.Tick += (_, __) => { finished.Stop(); if (notice == "已完成") { notice = null; Render(); } };
             host.Message += OnMessage;
             host.Failed += text => { hostUp = false; phase = "off"; Say(text + " 可在托盘菜单里点「重启后台」。", true); };
             hotkey.Pressed += OnHotkey;
@@ -127,6 +136,7 @@ namespace Deepfall
         public void Boot()
         {
             tray = new Tray(this);
+            Dress();
             if (!hotkey.Register(prefs.Hotkey)) Say("快捷键 " + prefs.Hotkey + " 被别的程序占用了，在设置里换一个。", true);
             var signal = new Thread(() => { while (true) { showSignal.WaitOne(); Dispatcher.BeginInvoke(new Action(() => Toggle(true))); } }) { IsBackground = true };
             signal.Start();
@@ -146,18 +156,20 @@ namespace Deepfall
             if (IsVisible && !show) { Collapse(); return; }
             var front = Native.GetForegroundWindow();
             if (front != new WindowInteropHelper(this).Handle) previous = front;
-            if (!IsVisible)
-            {
-                // Top centre of the screen under the pointer, in that monitor's own pixels.
-                var area = Native.WorkAreaUnderPointer();
-                Show();
-                var hwnd = new WindowInteropHelper(this).Handle;
-                Native.GetWindowRect(hwnd, out var r);
-                Native.SetWindowPos(hwnd, IntPtr.Zero, area.Left + (area.Right - area.Left - (r.Right - r.Left)) / 2, area.Top + (area.Bottom - area.Top) / 12, 0, 0, 0x0001 | 0x0004 | 0x0010);
-            }
+            if (!IsVisible) { Show(); if (pet == null) PlaceTop(); }
+            pet?.Poke();
+            Anchor();
             Activate();
             input.Focus();
             if (hostUp) host.Send(new { action = "shown" });
+        }
+        // Top centre of the screen under the pointer, in that monitor's own pixels.
+        void PlaceTop()
+        {
+            var area = Native.WorkAreaUnderPointer();
+            var hwnd = new WindowInteropHelper(this).Handle;
+            Native.GetWindowRect(hwnd, out var r);
+            Native.SetWindowPos(hwnd, IntPtr.Zero, area.Left + (area.Right - area.Left - (r.Right - r.Left)) / 2, area.Top + (area.Bottom - area.Top) / 12, 0, 0, 0x0001 | 0x0004 | 0x0010);
         }
         void Collapse() { CancelVoice(); Hide(); }
         void OnHotkey()
@@ -195,6 +207,7 @@ namespace Deepfall
             if (prefs.History.Count > 50) prefs.History.RemoveAt(0);
             prefs.Save();
             reply.Visibility = Visibility.Collapsed;
+            submitted = true;
             host.Send(new { action = "submit", text });
             // Hand the foreground back: DSH's helper may need it, and the user's window is the default target.
             Native.AllowSetForegroundWindow(Native.AsfwAny);
@@ -253,7 +266,15 @@ namespace Deepfall
         void OnMessage(JObject m)
         {
             var text = (string?)m["text"] ?? "";
-            switch ((string?)m["type"])
+            var type = (string?)m["type"];
+            // A line counts as sent until the host answers it, as on the Mac.
+            if (m["stopped"]?.Value<bool>() == true || type == "done" || type == "unsent" || (type == "reply" || type == "error") && text.Length > 0) submitted = false;
+            else if (type == "status") submitted = m["next"]?.Value<bool>() == true || submitted && (string?)m["phase"] != "active";
+            // Beside the pet, a task starting, any answer, a problem or a done receipt opens the panel without taking the keyboard.
+            if (pet != null && (type == "reply" || type == "error") && text.Length > 0) Pop();
+            if (type == "error") pet?.Flash("wait");
+            if (type == "done" && pet != null) { pet.Flash("done"); Pop(); finished.Stop(); finished.Start(); }
+            switch (type)
             {
                 case "status":
                     hostUp = true;
@@ -263,6 +284,8 @@ namespace Deepfall
                     phase = (string?)m["phase"] ?? phase; detail = (string?)m["detail"] ?? detail; target = (string?)m["target"] ?? target; yields = (int?)m["yields"] ?? 0;
                     if (!Working) target = null;
                     notice = null;
+                    if (pet != null && Working && !wasWorking) Pop();
+                    wasWorking = Working;
                     Render();
                     break;
                 case "reply": if (text.Length > 0) ShowReply(text, false); else if (m["stopped"]?.Value<bool>() == true) Say("已停下。"); break;
@@ -293,6 +316,11 @@ namespace Deepfall
         void ShowReply(string text, bool warn) { reply.Text = text; Look.Use(reply, Control.ForegroundProperty, warn ? Look.Warm : Look.Text); reply.Visibility = Visibility.Visible; Render(); }
         void Render()
         {
+            if (pet != null)
+            {
+                var (act, urgent) = Pet.Mood(phase, yieldId != null, voice?.Gate.Speaking == true, pending != null || heard.Count > 0, submitted, Updates.Pending, voice != null);
+                pet.Update(act, urgent, Working);
+            }
             stop.Visibility = Working ? Visibility.Visible : Visibility.Collapsed;
             Look.Use(mic, Control.ForegroundProperty, voice != null ? Look.Listen : Look.Dim);
             var listening = pending != null ? "识别中" : voice == null ? null : !voice.Ready ? "准备中…" : voice.Gate.Speaking ? "在听你说…" : "正在听";
@@ -311,7 +339,60 @@ namespace Deepfall
             if (mode != breath) { breath = mode; Look.Breathe(dot, mode == "ready" ? 1.2 : mode == "busy" ? 0.9 : mode == "voice" ? 0.45 : 0); }
             statusRow.Visibility = status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             more.Visibility = statusRow.Visibility == Visibility.Visible || reply.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+            // With the pet on screen, a panel that has just run out of things to show goes away and the pet stays alone.
+            var empty = pet != null && !IsActive && input.Text.Length == 0 && voice == null && !Working && !submitted && more.Visibility == Visibility.Collapsed;
+            if (empty && !wasEmpty && IsVisible) Hide();
+            wasEmpty = empty;
         }
+
+        // ---- the look: 蓝铃 by default, the capsule, or an imported skin ----
+        // The capsule creates nothing and reads nothing. A skin that cannot show even its idle leaves the capsule, said once.
+        void Dress()
+        {
+            var dir = Shelf.Folder(prefs.Appearance);
+            if (pet != null && pet.Dir == dir) return;
+            pet?.Dispose();
+            pet = null;
+            var skin = dir == null ? null : Skin.Load(dir);
+            if (dir != null && skin == null) Unreadable(dir);
+            else if (skin != null)
+            {
+                var p = pet = new Mascot(dir!, skin, prefs.MascotPos, () => prefs.MascotAnimate, () => IsVisible, Menus.Build(this));
+                p.Clicked += () => Toggle(true);
+                p.Moved += Anchor;
+                p.Dropped += () => prefs.Save();
+                p.Broken += () => { if (pet != p) return; pet = null; p.Dispose(); Unreadable(p.Dir); };
+                wasEmpty = false;
+            }
+            else if (IsVisible) PlaceTop();
+            Render();
+        }
+        void Unreadable(string dir) { if (unreadable.Add(dir)) Say("这个桌宠形象读不了，先用极简胶囊。", true); else Render(); }
+        // Beside the pet without taking the keyboard.
+        void Pop()
+        {
+            pet!.Poke();
+            if (!IsVisible) { ShowActivated = false; Show(); ShowActivated = true; }
+            Anchor();
+        }
+        // The card (18 DIP inside its window, for the shadow) above or below the pet, whole on its monitor and clear of it.
+        void Anchor()
+        {
+            if (pet == null || !IsVisible) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            Native.GetWindowRect(hwnd, out var r);
+            var p = pet.Target;
+            var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            var inset = (int)Math.Round(18 * scale);
+            var (x, y) = Pet.Anchor(r.Right - r.Left - 2 * inset, r.Bottom - r.Top - 2 * inset, p, Native.MonitorAt((p.Left + p.Right) / 2, (p.Top + p.Bottom) / 2).work,
+                (int)Math.Round(4 * scale), (int)Math.Round(8 * scale));
+            if (x - inset != r.Left || y - inset != r.Top) Native.SetWindowPos(hwnd, IntPtr.Zero, x - inset, y - inset, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        }
+        public bool PetOn => prefs.Appearance != "capsule";
+        public string Appearance => prefs.Appearance;
+        public void SetLook(string look) { prefs.Appearance = look; prefs.Save(); Dress(); settings?.Refresh(); }
+        public void ToggleLook() => SetLook(PetOn ? "capsule" : "bluebell");
+        public bool Motion { get => prefs.MascotAnimate; set { prefs.MascotAnimate = value; prefs.Save(); pet?.Refresh(); } }
         public bool CanContinue => yieldId != null;
         public bool CanStop => Working || phase == "paused";
 
@@ -381,6 +462,7 @@ namespace Deepfall
         public void RestartHost() { hostUp = false; phase = "off"; Say("正在重启后台…"); host.Restart(); }
         public void Quit()
         {
+            pet?.Dispose();
             CancelVoice();
             host.Stop();
             hotkey.Dispose();

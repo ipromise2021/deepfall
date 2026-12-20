@@ -1,5 +1,6 @@
 // The few Win32 calls WPF and .NET Framework do not wrap.
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -60,6 +61,74 @@ namespace Deepfall
             var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
             GetMonitorInfo(MonitorFromPoint(p, 2), ref info);
             return info.Work;
+        }
+
+        // The pet's monitors: each one's device name (as \\.\DISPLAY1), work area and whole area, in pixels.
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct MonitorInfoEx { public int Size; public Rect Monitor, Work; public int Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; }
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfoEx info);
+        delegate bool MonitorProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
+        [DllImport("user32")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc proc, IntPtr data);
+        public static (string device, Rect work, Rect area, bool primary) Info(IntPtr monitor)
+        {
+            var info = new MonitorInfoEx { Size = Marshal.SizeOf(typeof(MonitorInfoEx)) };
+            GetMonitorInfo(monitor, ref info);
+            return (info.Device ?? "", info.Work, info.Monitor, (info.Flags & 1) != 0);
+        }
+        public static List<(string device, Rect work, Rect area, bool primary)> Monitors()
+        {
+            var list = new List<(string, Rect, Rect, bool)>();
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (m, _, __, ___) => { list.Add(Info(m)); return true; }, IntPtr.Zero);
+            return list;
+        }
+        // The monitor holding (or nearest to) a point.
+        public static (string device, Rect work, Rect area, bool primary) MonitorAt(int x, int y) => Info(MonitorFromPoint(new Point { X = x, Y = y }, 2));
+        public static (int x, int y) Cursor() { GetCursorPos(out var p); return (p.X, p.Y); }
+
+        // A window that never takes the foreground or a taskbar or Alt+Tab place, and (while a task runs) lets every
+        // click and wheel through to what is below it.
+        [DllImport("user32")] static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32")] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+        public const int ExTransparent = 0x20, ExToolWindow = 0x80, ExNoActivate = 0x8000000;
+        public static void ExStyle(IntPtr hwnd, int add, int remove) => SetWindowLong(hwnd, -20, GetWindowLong(hwnd, -20) & ~remove | add);
+        public static bool Captioned(IntPtr hwnd) => (GetWindowLong(hwnd, -16) & 0xC00000) == 0xC00000;
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+        public static string ClassName(IntPtr hwnd) { var b = new StringBuilder(64); GetClassName(hwnd, b, 64); return b.ToString(); }
+        // The shell's own view: 2 a full-screen app, 3 Direct3D exclusive full screen, 4 presentation mode.
+        [DllImport("shell32")] static extern int SHQueryUserNotificationState(out int state);
+        public static int NotificationState() => SHQueryUserNotificationState(out var state) == 0 ? state : 0;
+
+        // Windows' own folder picker (IFileOpenDialog with FOS_PICKFOLDERS); null when cancelled.
+        [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialog { }
+        [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellItem { void BindToHandler(); void GetParent(); void GetDisplayName(uint sigdn, [MarshalAs(UnmanagedType.LPWStr)] out string name); }
+        [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IFileDialog
+        {
+            [PreserveSig] int Show(IntPtr parent);
+            void SetFileTypes(); void SetFileTypeIndex(); void GetFileTypeIndex(); void Advise(); void Unadvise();
+            void SetOptions(uint options); void GetOptions(out uint options); void SetDefaultFolder(); void SetFolder(); void GetFolder(); void GetCurrentSelection();
+            void SetFileName(); void GetFileName();
+            void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title); void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+            void SetFileNameLabel(); void GetResult(out IShellItem item);
+        }
+        public static string? PickFolder(IntPtr owner, string title)
+        {
+            var dialog = (IFileDialog)new FileOpenDialog();
+            try
+            {
+                dialog.GetOptions(out var options);
+                // FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR
+                dialog.SetOptions(options | 0x20 | 0x40 | 0x8);
+                dialog.SetTitle(title);
+                dialog.SetOkButtonLabel("导入");
+                if (dialog.Show(owner) != 0) return null;
+                dialog.GetResult(out var item);
+                // SIGDN_FILESYSPATH
+                item.GetDisplayName(0x80058000, out var path);
+                return path;
+            }
+            finally { Marshal.ReleaseComObject(dialog); }
         }
 
         // Credential Manager: a generic credential of this user, encrypted by Windows (DPAPI); never a plain file.

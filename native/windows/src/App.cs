@@ -97,11 +97,11 @@ namespace Deepfall
         }
     }
 
-    // The tray icon with a WPF menu in the same Fluent style as the rest; tasks' items are grey when no task can use them.
-    sealed class Tray : IDisposable
+    // The same short menu from the tray and from a right click on the pet, in the same Fluent style as the rest; tasks'
+    // items are grey when no task can use them. Everything else lives in the settings window.
+    static class Menus
     {
-        readonly TaskbarIcon icon;
-        public Tray(PanelWindow panel)
+        public static ContextMenu Build(PanelWindow panel)
         {
             MenuItem Item(string text, Ui.SymbolRegular symbol, Action click)
             {
@@ -111,12 +111,23 @@ namespace Deepfall
             }
             var resume = Item("继续任务", Ui.SymbolRegular.Play24, panel.Continue);
             var stop = Item("停止当前任务", Ui.SymbolRegular.RecordStop24, panel.StopTask);
+            var look = Item("", Ui.SymbolRegular.Emoji24, panel.ToggleLook);
             var menu = new ContextMenu { FontFamily = Look.Font, MinWidth = 200 };
-            foreach (var i in new object[] { Item("显示或收起小窗", Ui.SymbolRegular.Window24, () => panel.Toggle(false)), new Separator(), resume, stop, new Separator(),
+            foreach (var i in new object[] { Item("显示或收起小窗", Ui.SymbolRegular.Window24, () => panel.Toggle(false)), new Separator(), resume, stop, new Separator(), look,
                 Item("设置…", Ui.SymbolRegular.Settings24, () => panel.OpenSettings(null)), Item("重启后台", Ui.SymbolRegular.ArrowClockwise24, panel.RestartHost), new Separator(),
                 Item("退出 Deepfall", Ui.SymbolRegular.Power24, panel.Quit) })
                 menu.Items.Add(i);
-            menu.Opened += (_, __) => { resume.IsEnabled = panel.CanContinue; stop.IsEnabled = panel.CanStop; };
+            menu.Opened += (_, __) => { resume.IsEnabled = panel.CanContinue; stop.IsEnabled = panel.CanStop; look.Header = panel.PetOn ? "切回极简胶囊" : "开启桌宠蓝铃"; };
+            return menu;
+        }
+    }
+
+    sealed class Tray : IDisposable
+    {
+        readonly TaskbarIcon icon;
+        public Tray(PanelWindow panel)
+        {
+            var menu = Menus.Build(panel);
             System.Drawing.Icon? image;
             try { image = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetEntryAssembly()!.Location); } catch { image = System.Drawing.SystemIcons.Application; }
             icon = new TaskbarIcon { Icon = image, ToolTipText = "Deepfall", ContextMenu = menu, MenuActivation = PopupActivationMode.RightClick, NoLeftClickDelay = true };

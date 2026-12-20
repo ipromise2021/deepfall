@@ -36,6 +36,12 @@ namespace Deepfall
         readonly (string choice, RadioButton button)[] themes = new[] { (Theme.Follow, "跟随系统"), (Theme.Light, "浅色"), (Theme.Dark, "深色") }
             .Select(t => (t.Item1, new RadioButton { Content = t.Item2, GroupName = "theme", Style = Pill(typeof(RadioButton), ToggleButton.IsCheckedProperty, 6), MinWidth = 76 })).ToArray();
         string? asked;
+        // The look: which one, whether it moves, where its pictures come from; an import running keeps its staging folder.
+        readonly ComboBox looks = new ComboBox { MinWidth = 200 };
+        readonly Ui.ToggleSwitch motion = new Ui.ToggleSwitch();
+        readonly TextBlock source = new TextBlock { FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 12, 0) };
+        readonly Ui.Button drop;
+        bool importing, filling;
 
         public Settings(PanelWindow panel)
         {
@@ -58,6 +64,9 @@ namespace Deepfall
             autostart.Click += (_, __) => Autostart.Set(autostart.IsChecked == true);
             animations.Click += (_, __) => panel.Send(new { action = animations.IsChecked == true ? "animations-on" : "animations-off" });
             search.KeyDown += (_, e) => { if (e.Key == Key.Enter) Find(); };
+            looks.SelectionChanged += (_, __) => { if (!filling && looks.SelectedItem is ComboBoxItem { Tag: string look } && look != panel.Appearance) panel.SetLook(look); };
+            motion.Click += (_, __) => panel.Motion = motion.IsChecked == true;
+            drop = Act("删除这个皮肤", DropSkin);
             foreach (var (choice, button) in themes) button.Checked += (_, __) => { if (choice != panel.ThemeChoice) panel.SetTheme(choice); };
             var track = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(3), BorderThickness = new Thickness(1), Child = Row(themes.Select(t => (UIElement)t.button).ToArray()) };
             track.SetResourceReference(Border.BackgroundProperty, "ControlFillColorDefaultBrush");
@@ -83,6 +92,10 @@ namespace Deepfall
                 Subtitle("名单里的应用 Deepfall 一律不碰"), new Ui.Card { Content = blocked, Padding = new Thickness(16, 8, 16, 8) },
                 Subtitle("添加应用"), Note("从电脑上的应用里挑，名字与 Windows 显示的一致。"), searchRow, found);
             Page("experience", "体验", Ui.SymbolRegular.Sparkle24,
+                Card(Ui.SymbolRegular.Emoji24, "桌面形象", "蓝铃住在桌面右下角，点它打字、拖它挪地方，拖到左右或上边会躲起来探头；右键是菜单。输入条和回复贴着它弹出", looks),
+                Card(Ui.SymbolRegular.Play24, "动起来", "关掉只留静止的一帧；锁屏、睡眠、全屏和 Windows 关掉动画效果时也会自动停下", motion),
+                new Ui.CardControl { Icon = Look.Icon(Ui.SymbolRegular.FolderAdd24, 20), Header = Stack(new TextBlock { Text = "皮肤", FontSize = 14 }, source), Content = Row(drop, Act("导入皮肤文件夹…", ImportSkin)),
+                    Margin = new Thickness(0, 0, 0, 4), Padding = new Thickness(16, 14, 16, 14) },
                 Card(Ui.SymbolRegular.DarkTheme24, "外观主题", "跟随系统时随 Windows 自动切换", track),
                 Card(Ui.SymbolRegular.CursorClick24, "操作时显示窗口边框和光标动画", "操作软件时窗口边缘亮起边框、光标飞到要点的地方；关掉后只静态标出位置", animations),
                 Card(Ui.SymbolRegular.Mic24, "语音", "点麦克风或按唤醒快捷键开始连续听，停顿约 1.5 秒自动发送；没有麦克风时直接打字", null));
@@ -92,7 +105,7 @@ namespace Deepfall
             Page("about", "关于", Ui.SymbolRegular.Info24, about,
                 Card(Ui.SymbolRegular.ArrowSync24, "检查更新", null, Act("检查更新", async () => { Say("正在检查…"); try { Say(await Updates.Check()); } catch (Exception e) { Say("没检查成：" + e.Message); } })),
                 Card(Ui.SymbolRegular.Folder24, "数据文件夹", "设置、禁止名单和小本子都在这里", Act("打开", () => Open(Paths.Data))),
-                Card(Ui.SymbolRegular.Delete24, "卸载", "卸载只删程序，你的设置、禁止名单和小本子留在数据文件夹里；要彻底清除，卸载后删掉这个文件夹", Act("卸载…", () => Open("ms-settings:appsfeatures"))));
+                Card(Ui.SymbolRegular.Delete24, "卸载", "卸载只删程序，你的设置、禁止名单、小本子和导入的皮肤留在数据文件夹里；要彻底清除，卸载后删掉这个文件夹", Act("卸载…", () => Open("ms-settings:appsfeatures"))));
 
             nav.SelectionChanged += (_, __) => { if (nav.SelectedItem is ListBoxItem { Tag: UIElement p }) { page.Content = p; Say(""); } };
             var side = new DockPanel();
@@ -138,6 +151,17 @@ namespace Deepfall
             var stored = Native.ReadSecret(Native.KeyTarget) != null;
             var provider = (string?)panel.State["provider"];
             account.Text = stored ? "已连接：专用 API Key（存在 Windows 凭据管理器）" : provider != null ? "已连接：" + provider : "还没连接 DeepSeek。";
+            filling = true;
+            looks.Items.Clear();
+            foreach (var (tag, label) in new[] { ("bluebell", "蓝铃（默认）"), ("capsule", "极简胶囊") }.Concat(Shelf.List(importing: importing).Select(s => ("skin:" + s[0], s[1]))))
+                looks.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
+            looks.SelectedItem = looks.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == panel.Appearance) ?? looks.Items[1];
+            filling = false;
+            motion.IsChecked = panel.Motion;
+            var m = Shelf.Folder(panel.Appearance) is string dir ? Skin.Manifest(dir) : null;
+            source.Text = m == null ? "极简胶囊不读任何图片。可导入含 skin.json、社区 pet.json 或一张 PNG 的文件夹，只读图片，不运行任何东西"
+                : "来源：" + ((string?)m["author"] ?? "未提供") + "　许可：" + ((string?)m["license"] ?? "未提供");
+            drop.Visibility = panel.Appearance.StartsWith("skin:") ? Visibility.Visible : Visibility.Collapsed;
             Apps(blocked, panel.Blocked, "移出", a => panel.Send(new { action = "unblock", text = a.ToString() }), "名单是空的：除了 Deepfall 自己，所有应用都可以操作。");
         }
 
@@ -158,13 +182,13 @@ namespace Deepfall
         public void Found(JArray items)
         {
             Apps(found, items, "加入", a => panel.Send(new { action = "block", text = a.ToString() }), null,
-                a => (string?)a["id"] is string id && panel.Blocked.OfType<JObject>().Any(b => (string?)b["id"] == id));
+                a => (string?)a["id"] is string id && panel.Blocked.OfType<JObject>().Any(b => (string?)b["id"] == id), a => Say("已把「" + (string?)a["name"] + "」加入禁止名单。"));
             Say(items.Count == 0 ? "没找到，换个名字试试。" : "找到 " + items.Count + " 个，点「加入」放进禁止名单。");
         }
 
         // One row per app: its name, its path or id on hover, and one action at the right; a found app already on
         // the list, or just added, shows a greyed 「已加入」.
-        static void Apps(Panel list, JArray apps, string verb, Action<JObject> act, string? empty, Func<JObject, bool>? added = null)
+        static void Apps(Panel list, JArray apps, string verb, Action<JObject> act, string? empty, Func<JObject, bool>? added = null, Action<JObject>? done = null)
         {
             list.Children.Clear();
             foreach (var a in apps.OfType<JObject>())
@@ -172,7 +196,7 @@ namespace Deepfall
                 var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4), ToolTip = (string?)a["id"] };
                 Ui.Button? button = null;
                 void Added() { button!.Content = "已加入"; button.IsEnabled = false; }
-                button = Act(verb, () => { act(a); if (added != null) Added(); });
+                button = Act(verb, () => { act(a); if (added != null) Added(); done?.Invoke(a); });
                 if (added?.Invoke(a) == true) Added();
                 DockPanel.SetDock(button, Dock.Right);
                 row.Children.Add(button);
@@ -180,6 +204,27 @@ namespace Deepfall
                 list.Children.Add(list is StackPanel { Parent: Ui.Card } ? row : new Ui.Card { Content = row, Padding = new Thickness(16, 6, 12, 6), Margin = new Thickness(0, 0, 0, 4) });
             }
             if (apps.Count == 0 && empty != null) list.Children.Add(Note(empty));
+        }
+
+        // Windows' own folder picker; the folder is only read, then converted and checked in a staging folder beside the skins.
+        async Task ImportSkin()
+        {
+            if (importing) return;
+            var folder = Native.PickFolder(new WindowInteropHelper(this).Handle, "选一个皮肤文件夹：含 skin.json、社区 pet.json，或只有一张 PNG");
+            if (folder == null) return;
+            importing = true;
+            Say("正在导入…");
+            try { var id = await Task.Run(() => Shelf.Install(folder, Mascot.CutClassic)); importing = false; panel.SetLook("skin:" + id); Say("已导入。"); }
+            catch (Exception e) { Say("没导入：" + (e is Refusal ? e.Message : "这个文件夹读不了")); }
+            finally { importing = false; }
+        }
+        // The skin in use: the capsule first, then its copy goes; the folder picked at import is never touched.
+        void DropSkin()
+        {
+            if (!(Shelf.Folder(panel.Appearance) is string dir) || !panel.Appearance.StartsWith("skin:")) return;
+            panel.SetLook("capsule");
+            try { System.IO.Directory.Delete(dir, true); Say("已删除。"); } catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException) { Say("没删掉，过一会儿再试。"); }
+            Refresh();
         }
 
         // A free model-list call checks the key before it is stored, as the Mac does.

@@ -42,6 +42,23 @@ Write-Host '4. 窗口边框与光标动画（DSH 自带脚本）'
 Write-Host '5. 悬浮窗'
 dotnet publish native/windows/Deepfall.Windows.csproj -c Release -o $stage "-p:DeepfallFeed=$FeedUrl" "-p:Version=$version"
 
+Write-Host '5b. 桌宠蓝铃：插件里的 WebP 动图转成 6 列 PNG 网格（构建机自带的 ImageMagick；Windows 不一定装了 WebP 解码）'
+$skin = Join-Path $stage 'skins/bluebell'
+New-Item -ItemType Directory -Force $skin | Out-Null
+$source = Get-Content skins/bluebell/skin.json -Raw | ConvertFrom-Json
+$states = [ordered]@{}
+foreach ($state in $source.states.PSObject.Properties) {
+  $webp = Join-Path skins/bluebell $state.Value.file
+  # Each frame's own time in milliseconds (ImageMagick keeps WebP's at 1/1000 s); below 20 means another unit, so stop.
+  $ms = @((-join (magick identify -format '%T,' $webp)).TrimEnd(',').Split(',') | ForEach-Object { [int]$_ })
+  if ($ms.Count -lt 1 -or $ms.Count -gt 240 -or ($ms | Where-Object { $_ -lt 20 })) { throw "$($state.Name)：帧时长读不对" }
+  magick montage -background none $webp -coalesce -tile 6x -geometry +0+0 "PNG32:$(Join-Path $skin "$($state.Name).png")"
+  $states[$state.Name] = [ordered]@{ file = "$($state.Name).png"; columns = 6; count = $ms.Count; ms = $ms }
+}
+[ordered]@{ format = $source.format; name = $source.name; author = $source.author; license = $source.license; scale = $source.scale; states = $states } |
+  ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM (Join-Path $skin 'skin.json')
+Copy-Item skins/bluebell/LICENSE-ARTWORK $skin
+
 Write-Host '6. Velopack 安装包'
 dotnet tool update --global vpk --version 1.2.161
 vpk pack --packId DeepfallApp --packVersion $version --packDir $stage --mainExe Deepfall.exe --packTitle Deepfall `
@@ -51,7 +68,9 @@ Copy-Item $setup.FullName (Join-Path $Out 'release/Deepfall-Setup-win-x64.exe')
 
 Write-Host '7. 产物核对'
 $need = 'Deepfall.exe', 'node/node.exe', 'host/node_modules/@deepseek-ai/dsh/lib/bin.js', 'host/node_modules/.bin/pnpm.cmd',
-  'host/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/win32-x64/dsh-cua-animator.exe', "plugin/dsh-flash-control-$version.tgz"
+  'host/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/win32-x64/dsh-cua-animator.exe', "plugin/dsh-flash-control-$version.tgz",
+  'skins/bluebell/skin.json', 'skins/bluebell/LICENSE-ARTWORK'
+$need += @($states.Keys | ForEach-Object { "skins/bluebell/$_.png" })
 $missing = $need | Where-Object { -not (Test-Path (Join-Path $stage $_)) }
 if ($missing) { throw "缺少：$($missing -join '、')" }
 if (Get-ChildItem (Join-Path $host_ 'node_modules/@deepseek-ai') -Directory -Filter 'libreoffice-kit-win32-*') { throw '办公引擎不该进包。' }

@@ -5,10 +5,15 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <UseWPF Condition="'$(TargetFramework)' == 'net48'">true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/Core.cs" Link="Core.cs" />
     <Compile Include="../src/Native.cs" Link="Native.cs" />
+    <Compile Include="../src/Skin.cs" Link="Skin.cs" />
+    <!-- The pet's picture code needs WPF's imaging, part of .NET Framework: net48 only. -->
+    <Compile Include="../src/Mascot.cs" Link="Mascot.cs" Condition="'$(TargetFramework)' == 'net48'" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
