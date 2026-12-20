@@ -82,7 +82,9 @@ struct Skin {
 }
 
 // The pet's one serial queue, imports included: a frame in work and only the newest request waiting, each drawn
-// there into a bitmap of its own, so the main thread only swaps the layer's contents.
+// there into an sRGB bitmap of its own, so the main thread only swaps the layer's contents. A moving picture's frame
+// is left undecoded until that draw, which decodes it once straight into the bitmap: decoded ahead
+// (kCGImageSourceShouldCacheImmediately), an animated WebP comes back from ImageIO with red and blue swapped.
 final class Reel {
     static let queue = DispatchQueue(label: "app.deepfall.mascot", qos: .userInitiated)
     private var busy = false, waiting: (Clip, Int, (CGImage?) -> Void)?
@@ -110,7 +112,7 @@ final class Reel {
             image = sheet?.1.cropping(to: CGRect(x: i % clip.columns * w, y: i / clip.columns * h, width: w, height: h))
         } else {
             if source?.0 != clip.url { source = CGImageSourceCreateWithURL(clip.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary).map { (clip.url, $0) } }
-            image = source.flatMap { CGImageSourceCreateImageAtIndex($0.1, i, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) }
+            image = source.flatMap { CGImageSourceCreateImageAtIndex($0.1, i, [kCGImageSourceShouldCache: false] as CFDictionary) }
         }
         guard let image, let c = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
@@ -157,6 +159,9 @@ final class Mascot {
         win.level = .floating
         win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         (win.backgroundColor, win.isOpaque, win.hasShadow) = (.clear, false, false)
+        // In the frames' own space, Core Animation takes each as it is instead of converting it on the main thread;
+        // the window server matches the window to the display.
+        win.colorSpace = .sRGB
         win.hidesOnDeactivate = false
         win.isReleasedWhenClosed = false
         win.contentView = view
@@ -290,7 +295,7 @@ final class Mascot {
         if i == 0, looped, act == "idle" {
             looped = false
             if now >= napAt { napping = true; running = false; reel.release(); return }
-            return wait(.random(in: 8...15), tolerance: 2) { $0.due = true; $0.fetch(1) }
+            return wait(.random(in: 12...18), tolerance: 3) { $0.due = true; $0.fetch(1) }
         }
         if last { looped = true }
         wait(clip.delays[i]) { $0.due = true; if $0.next != nil { $0.advance() } }

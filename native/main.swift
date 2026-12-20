@@ -357,6 +357,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let whale = NSImageView()
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
+    // The input's rounded fill sits on a plain view under the box: a scroll view resets its own layer's color
+    // whenever its look settles (as the panel first goes on screen), so a color painted there does not stay.
+    let field = NSView()
     // The live drawer under the bar: the code Flash is writing and each step, off until the user opens it.
     // It is its own child window so that, while a task runs, it lets every click through to the app below.
     let drawer = NSScrollView(), log = NSTextView(), peek = NSButton(), strip = NSView()
@@ -502,6 +505,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         send.symbolConfiguration = .init(pointSize: 17, weight: .medium)
         button(mic, "mic", "开启连续语音", #selector(toggleVoice), blue)
         mic.symbolConfiguration = .init(pointSize: 14, weight: .medium)
+        glass.addSubview(field)
         for (scroll, text) in [(box, input as NSTextView), (transcript, caption), (drawer, log)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -559,10 +563,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         // Esc (once the input method has its turn) takes a frame down first.
         input.cancel = { [weak self] in if self?.guide.shown == true { self?.guide.clear() } else { self?.finishEditing(); self?.render() } }
         input.changed = { [weak self] in self?.render() }
-        box.wantsLayer = true
-        box.layer?.cornerRadius = 10
-        // The system's own switches (the theme, or the Mac's look while following it) reach here; see `paint`.
-        looks = NSApp.observe(\.effectiveAppearance, options: [.initial]) { [weak self] _, _ in DispatchQueue.main.async { self?.paint() } }
+        field.wantsLayer = true
+        field.layer?.cornerRadius = 10
+        // Painted now, before the panel first shows; then the system's own switches (the theme, or the Mac's look
+        // while following it) reach here; see `paint`.
+        paint()
+        looks = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.paint() } }
 
         tray.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Deepfall")
         tray.button?.target = self
@@ -1069,7 +1075,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             glass.material = look.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .hudWindow : .popover
             shade.layer?.backgroundColor = base(0.71).cgColor
             strip.layer?.backgroundColor = base(0.9).cgColor
-            box.layer?.backgroundColor = tone(NSColor(white: 1, alpha: 0.09), NSColor(white: 0, alpha: 0.05)).cgColor
+            field.layer?.backgroundColor = tone(NSColor(white: 1, alpha: 0.09), NSColor(white: 0, alpha: 0.05)).cgColor
             for layer in [glass.layer, strip.layer] { layer?.borderColor = edge.cgColor }
             for b in [stop, unmark] { b.layer?.backgroundColor = b.contentTintColor?.withAlphaComponent(0.13).cgColor }
             guide.paint()
@@ -1757,6 +1763,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         whale.isHidden = !editing
         whale.frame = NSRect(x: 14, y: y + 8, width: 16, height: 12)
         box.isHidden = !editing
+        field.isHidden = !editing
         send.isHidden = !editing
         let micLabel = listening || awaitingPermission ? "关闭麦克风" : "开启连续语音"
         mic.image = NSImage(systemSymbolName: listening ? "mic.fill" : "mic", accessibilityDescription: micLabel)
@@ -1773,6 +1780,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             // The box shows exactly one to four whole lines; its top and bottom padding is outside it.
             let visible = ceil(inputLine + inputExtra)
             box.frame = NSRect(x: left, y: y + 23 - visible, width: right - 30 - left, height: visible)
+            field.frame = box.frame
             input.minSize = box.contentSize
             input.setFrameSize(NSSize(width: box.contentSize.width, height: max(input.frame.height, box.contentSize.height)))
             input.scrollRangeToVisible(input.selectedRange())
