@@ -21,10 +21,16 @@ final class Guide {
         win.contentView = NSView()
         for (v, radius) in [(ring, 6.0), (pad, 8.0)] { v.wantsLayer = true; v.layer?.cornerRadius = radius; win.contentView?.addSubview(v) }
         ring.layer?.borderWidth = 3
-        ring.layer?.borderColor = NSColor.systemOrange.cgColor
-        pad.layer?.backgroundColor = NSColor(srgbRed: 0.038, green: 0.063, blue: 0.094, alpha: 0.92).cgColor
-        (line.font, line.textColor, line.preferredMaxLayoutWidth) = (.systemFont(ofSize: 13, weight: .medium), .white, 260)
+        pad.layer?.borderWidth = 1
+        (line.font, line.textColor, line.preferredMaxLayoutWidth) = (.systemFont(ofSize: 13, weight: .medium), ink(), 260)
         pad.addSubview(line)
+        paint()
+    }
+    // Under the app's current look (the panel's `paint`): a light bubble gets a thin edge, the dark one stays as it was.
+    func paint() {
+        ring.layer?.borderColor = NSColor.systemOrange.cgColor
+        pad.layer?.backgroundColor = base(0.92).cgColor
+        pad.layer?.borderColor = tone(.clear, NSColor(white: 0, alpha: 0.15)).cgColor
     }
 
     // Global points with the origin top left → AppKit: flipped by the primary screen's height only; x as it is

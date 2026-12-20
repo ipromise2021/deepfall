@@ -50,7 +50,7 @@ final class Entry: NSTextView {
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
             ((placeholder.isEmpty ? "想让我帮你做什么？" : placeholder) as NSString).draw(at: NSPoint(x: 11, y: placeholder.isEmpty ? 0 : 1), withAttributes: [
-                .foregroundColor: NSColor.white.withAlphaComponent(placeholder.isEmpty ? 0.5 : 0.8),
+                .foregroundColor: ink(placeholder.isEmpty ? 0.5 : 0.8),
                 .font: placeholder.isEmpty ? font ?? NSFont.systemFont(ofSize: 13) : NSFont.systemFont(ofSize: 11)])
         }
     }
@@ -315,9 +315,9 @@ final class CloseButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         let c = NSPoint(x: bounds.midX, y: bounds.midY)
         let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 3, dy: 3))
-        NSColor(white: isHighlighted ? 0.17 : 0.29, alpha: 1).setFill()
+        tone(NSColor(white: isHighlighted ? 0.17 : 0.29, alpha: 1), NSColor(white: isHighlighted ? 0.84 : 0.96, alpha: 1)).setFill()
         circle.fill()
-        NSColor.white.withAlphaComponent(0.36).setStroke()
+        tone(NSColor(white: 1, alpha: 0.36), NSColor(white: 0, alpha: 0.22)).setStroke()
         circle.lineWidth = 0.75
         circle.stroke()
         let cross = NSBezierPath()
@@ -325,14 +325,14 @@ final class CloseButton: NSButton {
             cross.move(to: NSPoint(x: c.x - 2.6, y: c.y - d))
             cross.line(to: NSPoint(x: c.x + 2.6, y: c.y + d))
         }
-        NSColor.white.setStroke()
+        ink(0.92).setStroke()
         cross.lineCapStyle = .round
         cross.lineWidth = 1.4
         cross.stroke()
     }
 }
 
-final class Surface: NSView {
+class Surface: NSView {
     var hover: (Bool) -> Void = { _ in }
     private var tracking: NSTrackingArea?
     override func updateTrackingAreas() {
@@ -349,17 +349,20 @@ final class Surface: NSView {
 
 final class Deepfall: NSObject, NSApplicationDelegate {
     let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    let surface = Surface(), glass = NSVisualEffectView()
+    let surface = Surface(), glass = NSVisualEffectView(), shade = NSView()
     let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    let blue = NSColor(srgbRed: 0.28, green: 0.87, blue: 1, alpha: 1)
+    let blue = brand
     let title = NSButton(), closeButton = CloseButton(), stop = NSButton()
     let send = NSButton(), mic = NSButton()
     let whale = NSImageView()
     let input = Entry(), caption = NSTextView()
     let box = NSScrollView(), transcript = NSScrollView()
+    // The input's rounded fill sits on a plain view under the box: a scroll view resets its own layer's color
+    // whenever its look settles (as the panel first goes on screen), so a color painted there does not stay.
+    let field = NSView()
     // The live drawer under the bar: the code Flash is writing and each step, off until the user opens it.
     // It is its own child window so that, while a task runs, it lets every click through to the app below.
-    let drawer = NSScrollView(), log = NSTextView(), peek = NSButton()
+    let drawer = NSScrollView(), log = NSTextView(), peek = NSButton(), strip = NSView()
     var logStep = false
     let drawerWin = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var beat = "", drawerWas = false
@@ -393,9 +396,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     #endif
     // From the updater (AutoUpdate.swift): a found version offered in the tray menu, and an
     // accepted update waiting for the work below to settle, which holds new tasks back.
-    var newVersion: String?, submitted = false
-    // Accepted: the update starts at the next quiet moment; a frame on screen does not hold it back and goes now.
-    var holding = false { didSet { if holding { asks += 1; guide.clear() } } }
+    var newVersion: String?
+    var submitted = false { didSet { if submitted != oldValue { syncMascot() } } }
+    // Accepted: the update starts at the next quiet moment; a frame on screen does not hold it back and goes now,
+    // as does a skin import not yet in place.
+    var holding = false { didSet { if holding { asks += 1; guide.clear(); Mascot.importing = nil }; syncMascot() } }
     // Work an update must not cut: a task running, stopping or not confirmed stopped, a task
     // handed back to the user, a line being typed or sent with no answer yet (a redirect or a
     // continuation until it runs), or speech still being transcribed.
@@ -448,23 +453,20 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         panel.isReleasedWhenClosed = false
         panel.contentView = surface
         surface.addSubview(glass)
-        glass.appearance = NSAppearance(named: .darkAqua)
+        NSApp.appearance = Theme.appearance()
         glass.state = .active
         glass.blendingMode = .behindWindow
-        glass.material = .hudWindow
         glass.wantsLayer = true
         glass.layer?.cornerCurve = .continuous
         glass.layer?.masksToBounds = true
         // Keep a readable base over light desktops and busy document windows.
-        let shade = NSView(frame: glass.bounds)
+        shade.frame = glass.bounds
         shade.wantsLayer = true
         shade.autoresizingMask = [.width, .height]
-        shade.layer?.backgroundColor = NSColor(srgbRed:0.038, green:0.063, blue:0.094, alpha:0.71).cgColor
         glass.addSubview(shade)
         glass.layer?.borderWidth = 1
-        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
 
-        func button(_ b: NSButton, _ icon: String?, _ label: String, _ action: Selector, _ tint: NSColor = .white) {
+        func button(_ b: NSButton, _ icon: String?, _ label: String, _ action: Selector, _ tint: NSColor = ink()) {
             b.isBordered = false
             b.focusRingType = .none
             b.font = .systemFont(ofSize: 12, weight: .medium)
@@ -479,7 +481,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             } else {
                 b.title = label
                 b.wantsLayer = true
-                b.layer?.backgroundColor = tint.withAlphaComponent(0.13).cgColor
                 b.layer?.cornerRadius = 12
             }
             if b === closeButton { surface.addSubview(b) } else { glass.addSubview(b) }
@@ -504,6 +505,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         send.symbolConfiguration = .init(pointSize: 17, weight: .medium)
         button(mic, "mic", "开启连续语音", #selector(toggleVoice), blue)
         mic.symbolConfiguration = .init(pointSize: 14, weight: .medium)
+        glass.addSubview(field)
         for (scroll, text) in [(box, input as NSTextView), (transcript, caption), (drawer, log)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -516,7 +518,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             text.autoresizingMask = [.width]
             text.textContainer?.widthTracksTextView = true
             text.drawsBackground = false
-            text.textColor = .white
+            text.textColor = ink()
             text.font = .systemFont(ofSize: 13)
             text.textContainerInset = NSSize(width: 5, height: 4)
             scroll.documentView = text
@@ -542,19 +544,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             w.becomesKeyOnlyIfNeeded = true
             w.isReleasedWhenClosed = false
         }
-        cards.win.appearance = NSAppearance(named: .darkAqua)
-        let card = NSView()
-        card.wantsLayer = true
-        card.appearance = NSAppearance(named: .darkAqua)
-        card.layer?.backgroundColor = NSColor(srgbRed: 0.038, green: 0.063, blue: 0.094, alpha: 0.9).cgColor
-        card.layer?.cornerRadius = 12
-        card.layer?.cornerCurve = .continuous
-        card.layer?.borderWidth = 1
-        card.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
-        card.addSubview(drawer)
-        drawerWin.contentView = card
+        strip.wantsLayer = true
+        strip.layer?.cornerRadius = 12
+        strip.layer?.cornerCurve = .continuous
+        strip.layer?.borderWidth = 1
+        strip.addSubview(drawer)
+        drawerWin.contentView = strip
         button(peek, "chevron.down.circle", "实时查看操作与代码", #selector(toggleTrace))
-        peek.contentTintColor = NSColor.white.withAlphaComponent(0.7)
+        peek.contentTintColor = ink(0.7)
         input.isAutomaticQuoteSubstitutionEnabled = false
         input.isAutomaticDashSubstitutionEnabled = false
         input.isAutomaticTextReplacementEnabled = false
@@ -566,9 +563,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         // Esc (once the input method has its turn) takes a frame down first.
         input.cancel = { [weak self] in if self?.guide.shown == true { self?.guide.clear() } else { self?.finishEditing(); self?.render() } }
         input.changed = { [weak self] in self?.render() }
-        box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
-        box.layer?.cornerRadius = 10
+        field.wantsLayer = true
+        field.layer?.cornerRadius = 10
+        // Painted now, before the panel first shows; then the system's own switches (the theme, or the Mac's look
+        // while following it) reach here; see `paint`.
+        paint()
+        looks = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.paint() } }
 
         tray.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Deepfall")
         tray.button?.target = self
@@ -617,6 +617,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let unlocked = { [weak self] (_: Notification) in if self?.lockPaused == true { self?.lockPaused = false; self?.say("刚才锁屏我就停了，活还没干完", seconds: 6) } }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main, using: unlocked)
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: unlocked)
+        dress()
         render()
         emit("ready")
         #if DEEPFALL_SPARKLE
@@ -1030,6 +1031,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Mascot.importing = nil
+        mascot = nil
         clipRestore()
         guide.clear()
         trackInputOff()
@@ -1042,6 +1045,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         // The screen it woke on was unplugged: the one under the pointer now.
         if let home, !NSScreen.screens.contains(where: { displayNumber($0) == home }) { self.home = pointerDisplay() }
+        mascot?.place()
         render()
     }
 
@@ -1051,6 +1055,94 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
     // Until onboarding is finished, opening the app returns to it.
     func reopen() { if OnboardingFlow.done { edit() } else { onboarding.show() } }
+
+    // The look: the pet 蓝铃 by default, the capsule, or an imported skin. The built-in skin ships once, in the
+    // plugin package; the host names its folder in `state`.
+    var mascot: Mascot? { didSet { if oldValue !== mascot { oldValue?.close() } } }
+    var skinsDir: String?, wasEmpty = true, warned = Set<String>()
+    var look: String { UserDefaults.standard.string(forKey: "appearance") ?? "bluebell" }
+    var motion: Bool {
+        get { UserDefaults.standard.object(forKey: "mascot.motion") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "mascot.motion"); mascot?.refresh(); settings.changed() }
+    }
+    func setLook(_ to: String) { UserDefaults.standard.set(to, forKey: "appearance"); dress(); settings.changed() }
+    // The theme (Theme, in Onboarding.swift); every change of the app's look, chosen or the Mac's own while following it, repaints the layers.
+    var looks: NSKeyValueObservation?
+    func setTheme(_ to: String) { UserDefaults.standard.set(to, forKey: "theme"); NSApp.appearance = Theme.appearance(to); settings.changed() }
+    func paint() {
+        let look = NSApp.effectiveAppearance
+        look.performAsCurrentDrawingAppearance {
+            glass.material = look.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .hudWindow : .popover
+            shade.layer?.backgroundColor = base(0.71).cgColor
+            strip.layer?.backgroundColor = base(0.9).cgColor
+            field.layer?.backgroundColor = tone(NSColor(white: 1, alpha: 0.09), NSColor(white: 0, alpha: 0.05)).cgColor
+            for layer in [glass.layer, strip.layer] { layer?.borderColor = edge.cgColor }
+            for b in [stop, unmark] { b.layer?.backgroundColor = b.contentTintColor?.withAlphaComponent(0.13).cgColor }
+            guide.paint()
+        }
+    }
+    func lookDir(_ look: String) -> URL? {
+        if look == "bluebell" { return skinsDir.map { URL(fileURLWithPath: $0).appendingPathComponent("bluebell") } }
+        let id = look.hasPrefix("skin:") ? String(look.dropFirst(5)) : ""
+        return id.isEmpty || id.contains("/") || id.hasPrefix(".") ? nil : Mascot.shelf.appendingPathComponent(id)
+    }
+    // The capsule creates nothing and reads nothing. A skin that cannot show even its idle leaves the capsule, said once.
+    func dress() {
+        guard let dir = lookDir(look) else { mascot = nil; return render() }
+        guard mascot?.dir != dir else { return }
+        let pet = Mascot(dir)
+        pet.clicked = { [weak self] in self?.poke() }
+        pet.moved = { [weak self] in if self?.hidden == false { self?.render() } }
+        pet.menu = { [weak self] e, v in if let menu = self?.trayMenu() { NSMenu.popUpContextMenu(menu, with: e, for: v) } }
+        pet.broken = { [weak self, weak pet] in
+            guard let self, let pet, self.mascot === pet else { return }
+            self.mascot = nil
+            if self.warned.insert(pet.dir.path).inserted { self.say("这个桌宠形象读不了，先用极简胶囊", seconds: 6) } else { self.render() }
+        }
+        mascot = pet
+        wasEmpty = false
+    }
+    // Before the bar's early return, so a collapsed bar still moves the pet; frames never call back into render.
+    func syncMascot() {
+        guard let mascot else { return }
+        let mood = Mascot.mood(phase: phase, yielding: yieldId != nil, speaking: voice?.gate.speaking == true, recognizing: pending != nil || !queue.isEmpty,
+                               submitted: submitted, holding: holding, listening: voice != nil || awaitingPermission)
+        mascot.update(mood.act, urgent: mood.urgent, dim: working || guide.shown)
+    }
+    // A click on the pet opens the box as reopening the app does; an open microphone or card stays as it is.
+    func poke() {
+        guard voice == nil, card == nil, !awaitingPermission else {
+            hidden = false
+            render()
+            if card?.form == true { cards.win.makeKeyAndOrderFront(nil) }
+            return
+        }
+        reopen()
+    }
+    @objc func toggleLook() { setLook(look == "capsule" ? "bluebell" : "capsule") }
+    func importSkin() {
+        guard !holding else { settings.skinNote = "马上就升级了，升级好再导入"; return }
+        let picker = NSOpenPanel()
+        (picker.canChooseDirectories, picker.canChooseFiles, picker.prompt) = (true, false, "导入")
+        picker.message = "选一个皮肤文件夹：含 skin.json、社区 pet.json，或只有一张 PNG"
+        NSApp.activate()
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        settings.skinNote = "正在导入…"
+        Mascot.install(url) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let id): self.settings.skinNote = "已导入"; self.settings.refresh(); self.setLook("skin:" + id)
+            case .failure(let e): self.settings.skinNote = "没导入：" + ((e as? Refusal)?.why ?? e.localizedDescription)
+            }
+        }
+    }
+    // The skin in use: the capsule first, then its copy goes; the folder picked at import is never touched.
+    func dropSkin() {
+        guard let dir = lookDir(look), look.hasPrefix("skin:") else { return }
+        setLook("capsule")
+        try? FileManager.default.removeItem(at: dir)
+        settings.refresh()
+    }
     // The first permission report (or none within five seconds) decides an upgrade's onboarding.
     var upgrading = false
     func settleUpgrade(_ granted: Bool) {
@@ -1143,7 +1235,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         render()
         if traceOn { log.scrollToEndOfDocument(nil) }
     }
-    @objc func menu(_ sender: NSButton) {
+    @objc func menu(_ sender: NSButton) { trayMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 5 : -5), in: sender) }
+    // The same menu from the tray and from a right click on the pet.
+    func trayMenu() -> NSMenu {
         let menu = NSMenu()
         func item(_ label: String, _ action: String) -> NSMenuItem {
             let row = menu.addItem(withTitle: label, action: #selector(choose(_:)), keyEquivalent: "")
@@ -1161,7 +1255,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         #endif
         if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
         if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
-        if phase == "active" || yieldId != nil { _ = item("停止当前任务", "stop") }
+        // Also while stopping or not confirmed stopped: a stop may be asked again.
+        if working { _ = item("停止当前任务", "stop") }
         let raw = actionsRaw, acts = actions
         if let last = input.history.last, raw != nil, !acts.contains(where: { $0.text == last || $0.run && $0.name == last }) { _ = item("收藏最近一条指令", "favorite") }
         let saved = NSMenu()
@@ -1178,13 +1273,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "快捷动作与常用指令", action: nil, keyEquivalent: "").submenu = saved
         menu.addItem(.separator())
         item("实时查看操作与代码", "trace").state = traceOn ? .on : .off
+        menu.addItem(withTitle: look == "capsule" ? "开启桌宠蓝铃" : "切回极简胶囊", action: #selector(toggleLook), keyEquivalent: "").target = self
         // Shortcut, block list, pointer animation and onboarding live in the settings window.
         item("设置…", "settings").keyEquivalent = ","
         _ = item("检查系统授权", "permissions")
         menu.addItem(.separator())
         _ = item("结束对话", "disable")
         _ = item("退出 Deepfall", "quit")
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 5 : -5), in: sender)
+        return menu
     }
 
     // Up to twelve, saved only when the user asks. The first read copies the old favorites as plain lines and leaves them.
@@ -1396,7 +1492,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             bubble.cancel()
             error = type == "error"
             // A failure, a stop that needs checking or a refusal opens a collapsed bar; a plain reply does not.
-            if error && !text.isEmpty { hidden = false }
+            if error && !text.isEmpty { hidden = false; mascot?.flash("wait") }
+            // Beside the pet any answer is the pet speaking: it opens a collapsed bar too.
+            if mascot != nil && !text.isEmpty { hidden = false }
             if error && detail == "连接 DeepSeek Flash…" { phase = "off" }
             reply = text
             showReply = !reply.isEmpty
@@ -1410,6 +1508,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             reply = "已完成"
             showReply = false
             finished = true
+            if let mascot { mascot.flash("done"); hidden = false }
             flash = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
                 self?.finished = false
                 self?.render()
@@ -1424,13 +1523,15 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 let head = (step || logStep) && !store.string.isEmpty && !store.string.hasSuffix("\n") ? "\n" : ""
                 logStep = step
                 store.append(NSAttributedString(string: head + line, attributes: [.font: log.font!,
-                    .foregroundColor: step ? blue.withAlphaComponent(0.85) : NSColor.white.withAlphaComponent(0.88)]))
+                    .foregroundColor: step ? blue.withAlphaComponent(0.85) : ink(0.88)]))
                 if store.length > 24000 { store.deleteCharacters(in: NSRange(location: 0, length: store.length - 16000)) }
                 if !drawer.isHidden { log.scrollToEndOfDocument(nil) }
             }
         case "animations": animations = data["on"] as? Bool; return
         case "state":
             settings.host = data
+            // The plugin's own skins folder; the same one sent again changes nothing.
+            if let dir = data["skinsDir"] as? String, dir != skinsDir { skinsDir = dir; dress() }
             // The upgraded host reports the plugin it really loaded: only a match is a finished upgrade.
             if let build = data["pluginBuild"] as? Int, build > 0, build == UserDefaults.standard.integer(forKey: "upgrade.to") {
                 UserDefaults.standard.removeObject(forKey: "upgrade.to")
@@ -1555,7 +1656,15 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         #if DEEPFALL_SPARKLE
         updates?.settled()
         #endif
-        guard !hidden, let screen = NSScreen.screens.first(where: { home != nil && displayNumber($0) == home }) ?? panel.screen ?? NSScreen.main
+        syncMascot()
+        // With the pet on screen, a bar that has just run out of things to show goes away and the pet stays alone.
+        let pet = mascot?.frame
+        let empty = !panel.editing && input.string.isEmpty && voice == nil && !awaitingPermission && pending == nil && queue.isEmpty && !working && !submitted
+            && phase != "paused" && !showReply && !finished && card == nil && !guide.shown && notice.isEmpty && recorder == nil && memoSaving == nil
+        if mascot != nil, empty, !wasEmpty { hidden = true }
+        wasEmpty = empty
+        guard !hidden, let screen = pet.flatMap({ p in NSScreen.screens.first { $0.frame.contains(NSPoint(x: p.midX, y: p.midY)) } })
+                ?? NSScreen.screens.first(where: { home != nil && displayNumber($0) == home }) ?? panel.screen ?? NSScreen.main
         else { showDrawer(nil); cards.show(nil, under: .zero, width: 0, parent: panel); panel.orderOut(nil); return }
         let editing = panel.editing
         let running = yieldId != nil || phase == "active" || phase == "stopping" || phase == "blocked"
@@ -1578,7 +1687,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if showText, let layout = caption.layoutManager, let container = caption.textContainer {
             caption.setFrameSize(NSSize(width: textWidth + 20, height: caption.frame.height))
             if changed { caption.string = text }
-            caption.textColor = error ? .systemOrange : .white
+            caption.textColor = error ? warm : ink()
             layout.ensureLayout(for: container)
             contentHeight = ceil(layout.usedRect(for: container).height) + 12
         }
@@ -1606,7 +1715,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         let height = 34 + inputExtra + extra
         let safeTop = min(screen.frame.maxY - screen.safeAreaInsets.top, screen.visibleFrame.maxY)
-        let frame = NSRect(x: round(screen.frame.midX - width / 2) - 7, y: safeTop - 8 - height, width: width + 14, height: height + 7)
+        var frame = NSRect(x: round(screen.frame.midX - width / 2) - 7, y: safeTop - 8 - height, width: width + 14, height: height + 7)
+        let padY: CGFloat = 8
+        // Beside the pet instead: the bar with its strip and card, above or below it, whole on its screen and clear of it.
+        if let pet {
+            let stack = frame.height + (tracing ? 6 + drawerHeight + 2 * padY : 0) + (card.map { 6 + cards.height($0, width: max(width, 300)) } ?? 0)
+            let top = Mascot.anchor(width: frame.width, stack: stack, pet: pet, in: screen.visibleFrame)
+            frame.origin = NSPoint(x: round(top.x), y: round(top.y - frame.height))
+        }
         let toggled = tracing != drawerWas
         drawerWas = tracing
         if frame != panel.frame { panel.setFrame(frame, display: toggled, animate: toggled) }
@@ -1624,9 +1740,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         title.lineBreakMode = .byTruncatingTail
         let heading = NSMutableAttributedString(string: "  " + state, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: ink()])
         heading.append(NSAttributedString(string: "   " + label, attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white.withAlphaComponent(0.83)]))
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: ink(0.83)]))
         title.attributedTitle = heading
         title.setAccessibilityLabel(state + "，" + label)
         title.toolTip = !notice.isEmpty ? notice : detail.isEmpty ? "输入指令" : detail
@@ -1647,6 +1763,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         whale.isHidden = !editing
         whale.frame = NSRect(x: 14, y: y + 8, width: 16, height: 12)
         box.isHidden = !editing
+        field.isHidden = !editing
         send.isHidden = !editing
         let micLabel = listening || awaitingPermission ? "关闭麦克风" : "开启连续语音"
         mic.image = NSImage(systemSymbolName: listening ? "mic.fill" : "mic", accessibilityDescription: micLabel)
@@ -1663,6 +1780,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             // The box shows exactly one to four whole lines; its top and bottom padding is outside it.
             let visible = ceil(inputLine + inputExtra)
             box.frame = NSRect(x: left, y: y + 23 - visible, width: right - 30 - left, height: visible)
+            field.frame = box.frame
             input.minSize = box.contentSize
             input.setFrameSize(NSSize(width: box.contentSize.width, height: max(input.frame.height, box.contentSize.height)))
             input.scrollRangeToVisible(input.selectedRange())
@@ -1680,7 +1798,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if !panel.isVisible { panel.orderFrontRegardless() }
         // Synthetic clicks land on the app below while a task runs; otherwise the log scrolls and selects.
         drawerWin.ignoresMouseEvents = running
-        let padY: CGFloat = 8
         showDrawer(tracing ? NSRect(x: frame.minX + 7, y: frame.minY - 6 - drawerHeight - 2 * padY, width: width, height: drawerHeight + 2 * padY) : nil)
         if tracing {
             drawer.frame = NSRect(x: 6, y: padY, width: width - 12, height: drawerHeight)

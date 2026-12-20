@@ -1,0 +1,15 @@
+{
+  "format": "deepfall-skin/1",
+  "name": "蓝铃（Bluebell）",
+  "author": "Deepfall contributors",
+  "license": "MIT，见 LICENSE-ARTWORK",
+  "scale": 2,
+  "states": {
+    "idle": { "file": "idle.webp" },
+    "listening": { "file": "listening.webp" },
+    "thinking": { "file": "thinking.webp" },
+    "working": { "file": "working.webp" },
+    "wait": { "file": "wait.webp" },
+    "done": { "file": "done.webp" }
+  }
+}

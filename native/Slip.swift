@@ -103,7 +103,7 @@ struct SlipView: View {
                         .focused($focus, equals: card.labels.count).onSubmit { next(card.labels.count) }
                 } else { Button("剪贴板：粘贴并预览") { card.paste() } }
             }
-            if !card.note.isEmpty { Text(card.note).font(.caption).foregroundStyle(.orange) }
+            if !card.note.isEmpty { Text(card.note).font(.caption).foregroundStyle(Color(nsColor: warm)) }
             HStack {
                 Spacer()
                 ForEach(card.buttons.indices, id: \.self) { i in Button(card.buttons[i].0) { card.buttons[i].1(); card.done() } }
@@ -114,7 +114,7 @@ struct SlipView: View {
             }
         }
         .textFieldStyle(.roundedBorder).controlSize(.small).padding(10).frame(width: width, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.038, green: 0.063, blue: 0.094).opacity(0.94)).stroke(Color.white.opacity(0.15)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: base(0.94))).stroke(Color(nsColor: edge)))
         .onExitCommand { card.done() }
         .onAppear { focus = card.labels.isEmpty ? nil : 0 }
     }
@@ -126,12 +126,17 @@ final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
 final class SlipWindow {
     let win = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private weak var shown: Slip?
+    private var fresh = false
+    // Also asked before placing, so the bar beside the pet can leave room for the card.
+    func height(_ card: Slip, width: CGFloat) -> CGFloat {
+        if shown !== card { win.contentView = NSHostingView(rootView: SlipView(card: card, width: width)); shown = card; fresh = true }
+        return win.contentView?.fittingSize.height ?? 0
+    }
     func show(_ card: Slip?, under top: NSPoint, width: CGFloat, parent: NSWindow) {
         guard let card else { parent.removeChildWindow(win); win.orderOut(nil); shown = nil; return }
-        let fresh = shown !== card
-        if fresh { win.contentView = NSHostingView(rootView: SlipView(card: card, width: width)); shown = card }
-        let size = win.contentView?.fittingSize ?? .zero
-        win.setFrame(NSRect(x: top.x, y: top.y - 6 - size.height, width: width, height: size.height), display: true)
+        let h = height(card, width: width), fresh = self.fresh
+        self.fresh = false
+        win.setFrame(NSRect(x: top.x, y: top.y - 6 - h, width: width, height: h), display: true)
         if win.parent == nil { parent.addChildWindow(win, ordered: .above) }
             if fresh && card.form { win.makeKeyAndOrderFront(nil) } else if !win.isVisible { win.orderFrontRegardless() }
     }

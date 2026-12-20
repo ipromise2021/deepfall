@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Deepfall-macOS%20%E6%9C%80%E6%96%B0%E7%89%88%20.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" height="56" alt="下载最新版 Deepfall（.dmg）"></a>
   <br>
-  <sub>约 3.7 MB · 打开发布页，点里面的 <code>.dmg</code> 文件</sub>
+  <sub>约 5.5 MB · 打开发布页，点里面的 <code>.dmg</code> 文件</sub>
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 </p>
 
 - **苹果官方公证，双击直开。** 安装包带 Apple Developer ID 签名并通过苹果公证，下载后双击就能打开，不用终端，也不用管理员权限。
-- **Apple 芯片和 Intel 都支持。** 一个约 3.7 MB 的通用安装包，macOS 15.4 及以上的 Mac 都能装。
+- **Apple 芯片和 Intel 都支持。** 一个约 5.5 MB 的通用安装包，macOS 15.4 及以上的 Mac 都能装。
 - **专为 DeepSeek Flash 调优的中文桌控。** 中文界面，直接说中文就行；只围着这一个模型打磨：点得准、跑得快，你一接手它就让。
 
 <p align="center">
@@ -47,7 +47,12 @@
 
 做到一半想改主意？直接再说一句“换成青岛，保留这张图”，它会停稳、重新看窗口，按新要求接着做。说“停”“停下”“取消”就是叫停。
 
-**最新 0.18.0**：点得更快、开文档一步到位，新增一键快捷动作、本机小本子和“只教我”模式。[全部更新记录 →](CHANGELOG.md)
+**最新 0.19.0**：桌面上住进一只会动的蓝铃（Bluebell），输入条和回复贴着她弹出；新增“跟随系统／浅色／深色”三种外观。[全部更新记录 →](CHANGELOG.md)
+
+<p align="center">
+  <img src="assets/v019-bluebell-light.png" width="48%" alt="浅色主题：桌面上坐着蓝发女仆装、带鱼尾的小桌宠蓝铃，她头顶弹出白色磨砂玻璃输入条，里面写着“想让我帮你做什么？”，右边是发送和麦克风按钮">
+  <img src="assets/v019-bluebell-dark.png" width="48%" alt="深色主题：同一只蓝铃，头顶弹出深炭色磨砂玻璃输入条，里面写着“想让我帮你做什么？”，右边是发送和麦克风按钮">
+</p>
 
 > 目前是**实验版**。长任务可能要几分钟，复杂界面仍可能出错。先在没有隐私内容的窗口里试，重要操作让它停在确认前。
 
@@ -55,7 +60,7 @@
 
 - **说人话就行。** 按快捷键直接开口，或点一下小窗打字。Chrome、WPS、Finder 和其他桌面应用，它自己点、自己输、自己核对。
 - **不跟你抢鼠标。** 你在别的应用里动鼠标、滚动、打字，它照常干活；你一碰它正在操作的那个应用，它立刻停手让给你，等你停手 3 秒，重新看一遍窗口再接着做。
-- **下载即用，不动你的环境。** 一个约 3.7 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
+- **下载即用，不动你的环境。** 一个约 5.5 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
 
 <p align="center">
   <img src="assets/09-hero-workspace.png" width="100%" alt="Deepfall 实拍：屏幕顶部的小窗显示“执行中”和红色“停止”按钮，下方浏览器正在自动搜索资料">
@@ -98,7 +103,7 @@ Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/de
 
 ### 方式一（推荐，零终端）：下载 `.dmg`
 
-1. 打开 [最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)，下载里面的 **`.dmg` 安装包**（文件名是 `Deepfall-版本号.dmg`，约 3.7 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
+1. 打开 [最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)，下载里面的 **`.dmg` 安装包**（文件名是 `Deepfall-版本号.dmg`，约 5.5 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
 2. 打开 `.dmg`，把 `Deepfall` 拖进“应用程序”，再双击打开。
 3. 第一次安装就跟着 5 步新手引导走完：引导会联网自动装好专用后台（新电脑没装过 DSH 或 Node.js 也会自动装好，视网络 1～5 分钟，不碰你的日常 DSH），帮你连上 DeepSeek、打开系统权限、选好唤醒快捷键，最后试跑一句。从旧版升级的，双击打开新应用一次即可，见下面的[从旧版升级](#从旧版升级)。
 
@@ -139,7 +144,7 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 <details>
 <summary><strong>手动安装、从源码构建、换路径</strong></summary>
 
-- **手动下载发布包**　从[最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-版本号.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-版本号.tgz`（“版本号”换成你下载到的那个，例如 `0.18.0`）。脚本会先按 `SHA256SUMS` 校验安装包。
+- **手动下载发布包**　从[最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-版本号.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-版本号.tgz`（“版本号”换成你下载到的那个，例如 `0.19.0`）。脚本会先按 `SHA256SUMS` 校验安装包。
 - **指定版本**　`DEEPFALL_VERSION=x.y.z sh install.sh` 安装某一个发布版本；不指定时安装最新发布版本。
 - **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，会生成 `dsh-flash-control-版本号.tgz`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-版本号.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
 - **换路径**　`DEEPFALL_HOME`、`DEEPFALL_HOST`、`DAILY_DSH_HOME`、`DEEPFALL_NODE_DIR` 可分别覆盖数据目录、宿主目录、日常 DSH 目录和 node 所在目录。
@@ -258,3 +263,5 @@ Deepfall 由社区独立维护，与 DeepSeek 和 OpenAI 无官方隶属关系�
 | [Freefall](https://github.com/walidboulanouar/freefall) | 快捷操作、重复动作反馈的思路，设置窗口的布局 | [MIT](third-party/LICENSE.Freefall) |
 | [Peekaboo](https://github.com/steipete/Peekaboo) | 菜单直达、文件对话框按路径跳转、剪贴板临时写入后还原的做法 | [MIT](third-party/LICENSE.Peekaboo) |
 | [Cua](https://github.com/trycua/cua) | 菜单栏直接调用、匹配不上就不动的做法 | [MIT](third-party/LICENSE.Cua) |
+
+桌宠“蓝铃（Bluebell）”是 Deepfall 原创美术，和代码一样用 MIT 协议，见 [skins/bluebell/LICENSE-ARTWORK](skins/bluebell/LICENSE-ARTWORK)。
