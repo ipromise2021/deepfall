@@ -368,7 +368,7 @@ test('#577 the pet cheers once a task that used the desktop ends well, not for a
 })
 
 test('#574 owner setting: 300 ms of keyboard quiet before activate, for the Mac and the Windows helper alike', () => {
-  const patch = readFileSync('cua.patch.yml', 'utf8')
+  const patch = readFileSync('cua.patch.yml', 'utf8').replace(/\r\n/g, '\n')
   for (const id of ['cua-macos', 'cua-windows']) {
     const block = patch.slice(patch.indexOf(`id: ${id}`)).split(/\n {8}- id:/)[0]
     assert.match(block, /\n {12}inputGap:\n {14}activate:\n {16}quietForMs: 300(?:\n|$)/, id)
