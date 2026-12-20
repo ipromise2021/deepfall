@@ -429,6 +429,9 @@ struct SettingsView: View {
                 Text("极简胶囊").tag("capsule")
                 ForEach(model.skins, id: \.self) { Text($0[1]).tag("skin:" + $0[0]) }
             }
+            Picker("主题", selection: Binding(get: { Theme.value }, set: { model.app.setTheme($0) })) {
+                ForEach(Theme.choices, id: \.0) { Text($0.1).tag($0.0) }
+            }.pickerStyle(.segmented)
             toggle("动起来", "关掉只留静止的一帧；锁屏、低电量、减少动态效果和被挡住时也会自动停下", Binding(get: { model.app.motion }, set: { model.app.motion = $0 }))
             if let m = model.app.lookDir(model.app.look).flatMap(Skin.manifest) {
                 caption("来源：\(m["author"] as? String ?? "未提供")　许可：\(m["license"] as? String ?? "未提供")")
@@ -439,7 +442,7 @@ struct SettingsView: View {
                 if model.app.look.hasPrefix("skin:") { Button("删除这个皮肤") { model.app.dropSkin() } }
                 Button("导入皮肤文件夹…") { model.app.importSkin() }
             }
-        } header: { Text("外观") } footer: { caption("蓝铃住在桌面上，点它打字，右键是菜单；输入条和回复贴着它弹出。可导入含 skin.json、社区 pet.json 或一张 PNG 的文件夹，只读图片，不运行任何东西。") }
+        } header: { Text("外观") } footer: { caption("主题选跟随系统时，Mac 换浅色或深色，小窗和设置页立刻跟着变。蓝铃住在桌面上，点它打字，右键是菜单；输入条和回复贴着它弹出。可导入含 skin.json、社区 pet.json 或一张 PNG 的文件夹，只读图片，不运行任何东西。") }
         Section {
             toggle("操作时显示蓝框和指针动画", "操作软件时窗口边缘亮起蓝框、指针飞到要点的地方，一眼看清它在点哪；关掉后只静态标出位置，会略快一点", Binding(get: { model.app.animations ?? true },
                 set: { model.app.emit($0 ? "animations-on" : "animations-off") })).disabled(model.app.animations == nil)

@@ -11,6 +11,7 @@ What changed for people using Deepfall, newest first. The date under each headin
 - **Out of the way while it works.** During a task or under a teach-me frame she fades and clicks pass through her to the app below; Stop stays in the bar and the menu bar.
 - **Back to the capsule in one click,** from her right-click menu, the menu bar or Settings › Experience › Appearance. The capsule creates no pet and reads no image, exactly as in 0.18.0.
 - **Import your own skin:** a folder with `skin.json` (PNG grids, PNG, WebP, GIF), a community `pet.json` atlas, or a single PNG. Images only, nothing runs; paths outside the folder, links and oversized images are refused.
+- **Light, dark or follow the system.** Settings › Experience › Appearance › Theme, following the system by default: when the Mac switches between light and dark, the bar, the live drawer, quick cards, the teach-me bubble, Settings and setup follow at once, no restart. Light is frosted white glass with dark text; dark looks as before.
 - Bluebell's artwork is an internal test preview; its license will be decided before any public release.
 
 ## What's new in 0.18.0

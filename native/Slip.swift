@@ -103,7 +103,7 @@ struct SlipView: View {
                         .focused($focus, equals: card.labels.count).onSubmit { next(card.labels.count) }
                 } else { Button("剪贴板：粘贴并预览") { card.paste() } }
             }
-            if !card.note.isEmpty { Text(card.note).font(.caption).foregroundStyle(.orange) }
+            if !card.note.isEmpty { Text(card.note).font(.caption).foregroundStyle(Color(nsColor: warm)) }
             HStack {
                 Spacer()
                 ForEach(card.buttons.indices, id: \.self) { i in Button(card.buttons[i].0) { card.buttons[i].1(); card.done() } }
@@ -114,7 +114,7 @@ struct SlipView: View {
             }
         }
         .textFieldStyle(.roundedBorder).controlSize(.small).padding(10).frame(width: width, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.038, green: 0.063, blue: 0.094).opacity(0.94)).stroke(Color.white.opacity(0.15)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: base(0.94))).stroke(Color(nsColor: edge)))
         .onExitCommand { card.done() }
         .onAppear { focus = card.labels.isEmpty ? nil : 0 }
     }

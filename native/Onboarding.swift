@@ -118,6 +118,7 @@ final class Bootstrap: NSObject, NSApplicationDelegate {
     static func run() -> Never {
         let delegate = Bootstrap()
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSApp.appearance = Theme.appearance()
         NSApplication.shared.delegate = delegate
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
         exit(0)
@@ -178,6 +179,7 @@ final class Revive: NSObject, NSApplicationDelegate {
         if up { exit(0) }
         let delegate = Revive()
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSApp.appearance = Theme.appearance()
         NSApplication.shared.delegate = delegate
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
         exit(0)
@@ -308,7 +310,26 @@ struct UpgradeView: View {
     }
 }
 
-let whaleBlue = Color(red: 0.28, green: 0.87, blue: 1)
+// The theme for every window: 跟随系统 (nil) by default, or light or dark. A color below carries both looks and
+// resolves when drawn; a layer's CGColor is fixed, so `paint` sets those again whenever the look changes.
+enum Theme {
+    static let choices = [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")]
+    static var value: String { UserDefaults.standard.string(forKey: "theme") ?? "system" }
+    static func appearance(_ v: String = value) -> NSAppearance? {
+        v == "light" ? NSAppearance(named: .aqua) : v == "dark" ? NSAppearance(named: .darkAqua) : nil
+    }
+}
+func tone(_ dark: NSColor, _ light: NSColor) -> NSColor {
+    NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
+}
+// Text on the glass, its base, its edge, the brand blue and a warning orange that stays readable on white.
+func ink(_ a: CGFloat = 1) -> NSColor { tone(NSColor(white: 1, alpha: a), NSColor(srgbRed: 0.09, green: 0.1, blue: 0.12, alpha: a)) }
+func base(_ a: CGFloat) -> NSColor { tone(NSColor(srgbRed: 0.038, green: 0.063, blue: 0.094, alpha: a), NSColor(srgbRed: 0.98, green: 0.985, blue: 0.99, alpha: min(a + 0.12, 0.96))) }
+let edge = tone(NSColor(white: 1, alpha: 0.15), NSColor(white: 0, alpha: 0.13))
+let brand = tone(NSColor(srgbRed: 0.28, green: 0.87, blue: 1, alpha: 1), NSColor(srgbRed: 0, green: 0.43, blue: 0.7, alpha: 1))
+let warm = tone(.systemOrange, NSColor(srgbRed: 0.66, green: 0.26, blue: 0, alpha: 1))
+
+let whaleBlue = Color(nsColor: brand), onBrand = Color(nsColor: tone(.black, .white))
 
 struct OnboardingView: View {
     @ObservedObject var flow: Onboarding
@@ -325,7 +346,7 @@ struct OnboardingView: View {
                     }
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .background(Capsule().fill(c == flow.card ? whaleBlue.opacity(0.9) : Color.secondary.opacity(0.12)))
-                    .foregroundStyle(c == flow.card ? Color.black : Color.secondary)
+                    .foregroundStyle(c == flow.card ? onBrand : Color.secondary)
                 }
             }
             .padding(.top, 34)
@@ -470,7 +491,7 @@ struct OnboardingView: View {
                     if r.3 { Text("已允许").foregroundStyle(.green) }
                     else if i == first {
                         Button(r.4 == "Privacy_Microphone" && setup.microphone == .notDetermined ? "允许" : "去系统设置开启") { setup.open(r.4) }
-                            .buttonStyle(.borderedProminent).tint(whaleBlue).foregroundStyle(.black)
+                            .buttonStyle(.borderedProminent).tint(whaleBlue).foregroundStyle(onBrand)
                     } else { Button("未允许 · 打开") { setup.open(r.4) }.buttonStyle(.link) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, r.3 || i != first ? 10 : 16)

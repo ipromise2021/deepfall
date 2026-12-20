@@ -50,7 +50,7 @@ final class Entry: NSTextView {
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
             ((placeholder.isEmpty ? "想让我帮你做什么？" : placeholder) as NSString).draw(at: NSPoint(x: 11, y: placeholder.isEmpty ? 0 : 1), withAttributes: [
-                .foregroundColor: NSColor.white.withAlphaComponent(placeholder.isEmpty ? 0.5 : 0.8),
+                .foregroundColor: ink(placeholder.isEmpty ? 0.5 : 0.8),
                 .font: placeholder.isEmpty ? font ?? NSFont.systemFont(ofSize: 13) : NSFont.systemFont(ofSize: 11)])
         }
     }
@@ -315,9 +315,9 @@ final class CloseButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         let c = NSPoint(x: bounds.midX, y: bounds.midY)
         let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 3, dy: 3))
-        NSColor(white: isHighlighted ? 0.17 : 0.29, alpha: 1).setFill()
+        tone(NSColor(white: isHighlighted ? 0.17 : 0.29, alpha: 1), NSColor(white: isHighlighted ? 0.84 : 0.96, alpha: 1)).setFill()
         circle.fill()
-        NSColor.white.withAlphaComponent(0.36).setStroke()
+        tone(NSColor(white: 1, alpha: 0.36), NSColor(white: 0, alpha: 0.22)).setStroke()
         circle.lineWidth = 0.75
         circle.stroke()
         let cross = NSBezierPath()
@@ -325,7 +325,7 @@ final class CloseButton: NSButton {
             cross.move(to: NSPoint(x: c.x - 2.6, y: c.y - d))
             cross.line(to: NSPoint(x: c.x + 2.6, y: c.y + d))
         }
-        NSColor.white.setStroke()
+        ink(0.92).setStroke()
         cross.lineCapStyle = .round
         cross.lineWidth = 1.4
         cross.stroke()
@@ -349,9 +349,9 @@ class Surface: NSView {
 
 final class Deepfall: NSObject, NSApplicationDelegate {
     let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    let surface = Surface(), glass = NSVisualEffectView()
+    let surface = Surface(), glass = NSVisualEffectView(), shade = NSView()
     let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    let blue = NSColor(srgbRed: 0.28, green: 0.87, blue: 1, alpha: 1)
+    let blue = brand
     let title = NSButton(), closeButton = CloseButton(), stop = NSButton()
     let send = NSButton(), mic = NSButton()
     let whale = NSImageView()
@@ -359,7 +359,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let box = NSScrollView(), transcript = NSScrollView()
     // The live drawer under the bar: the code Flash is writing and each step, off until the user opens it.
     // It is its own child window so that, while a task runs, it lets every click through to the app below.
-    let drawer = NSScrollView(), log = NSTextView(), peek = NSButton()
+    let drawer = NSScrollView(), log = NSTextView(), peek = NSButton(), strip = NSView()
     var logStep = false
     let drawerWin = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var beat = "", drawerWas = false
@@ -450,23 +450,20 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         panel.isReleasedWhenClosed = false
         panel.contentView = surface
         surface.addSubview(glass)
-        glass.appearance = NSAppearance(named: .darkAqua)
+        NSApp.appearance = Theme.appearance()
         glass.state = .active
         glass.blendingMode = .behindWindow
-        glass.material = .hudWindow
         glass.wantsLayer = true
         glass.layer?.cornerCurve = .continuous
         glass.layer?.masksToBounds = true
         // Keep a readable base over light desktops and busy document windows.
-        let shade = NSView(frame: glass.bounds)
+        shade.frame = glass.bounds
         shade.wantsLayer = true
         shade.autoresizingMask = [.width, .height]
-        shade.layer?.backgroundColor = NSColor(srgbRed:0.038, green:0.063, blue:0.094, alpha:0.71).cgColor
         glass.addSubview(shade)
         glass.layer?.borderWidth = 1
-        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
 
-        func button(_ b: NSButton, _ icon: String?, _ label: String, _ action: Selector, _ tint: NSColor = .white) {
+        func button(_ b: NSButton, _ icon: String?, _ label: String, _ action: Selector, _ tint: NSColor = ink()) {
             b.isBordered = false
             b.focusRingType = .none
             b.font = .systemFont(ofSize: 12, weight: .medium)
@@ -481,7 +478,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             } else {
                 b.title = label
                 b.wantsLayer = true
-                b.layer?.backgroundColor = tint.withAlphaComponent(0.13).cgColor
                 b.layer?.cornerRadius = 12
             }
             if b === closeButton { surface.addSubview(b) } else { glass.addSubview(b) }
@@ -518,7 +514,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             text.autoresizingMask = [.width]
             text.textContainer?.widthTracksTextView = true
             text.drawsBackground = false
-            text.textColor = .white
+            text.textColor = ink()
             text.font = .systemFont(ofSize: 13)
             text.textContainerInset = NSSize(width: 5, height: 4)
             scroll.documentView = text
@@ -544,19 +540,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             w.becomesKeyOnlyIfNeeded = true
             w.isReleasedWhenClosed = false
         }
-        cards.win.appearance = NSAppearance(named: .darkAqua)
-        let card = NSView()
-        card.wantsLayer = true
-        card.appearance = NSAppearance(named: .darkAqua)
-        card.layer?.backgroundColor = NSColor(srgbRed: 0.038, green: 0.063, blue: 0.094, alpha: 0.9).cgColor
-        card.layer?.cornerRadius = 12
-        card.layer?.cornerCurve = .continuous
-        card.layer?.borderWidth = 1
-        card.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
-        card.addSubview(drawer)
-        drawerWin.contentView = card
+        strip.wantsLayer = true
+        strip.layer?.cornerRadius = 12
+        strip.layer?.cornerCurve = .continuous
+        strip.layer?.borderWidth = 1
+        strip.addSubview(drawer)
+        drawerWin.contentView = strip
         button(peek, "chevron.down.circle", "实时查看操作与代码", #selector(toggleTrace))
-        peek.contentTintColor = NSColor.white.withAlphaComponent(0.7)
+        peek.contentTintColor = ink(0.7)
         input.isAutomaticQuoteSubstitutionEnabled = false
         input.isAutomaticDashSubstitutionEnabled = false
         input.isAutomaticTextReplacementEnabled = false
@@ -569,8 +560,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         input.cancel = { [weak self] in if self?.guide.shown == true { self?.guide.clear() } else { self?.finishEditing(); self?.render() } }
         input.changed = { [weak self] in self?.render() }
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
         box.layer?.cornerRadius = 10
+        // The system's own switches (the theme, or the Mac's look while following it) reach here; see `paint`.
+        looks = NSApp.observe(\.effectiveAppearance, options: [.initial]) { [weak self] _, _ in DispatchQueue.main.async { self?.paint() } }
 
         tray.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Deepfall")
         tray.button?.target = self
@@ -1068,6 +1060,21 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "mascot.motion"); mascot?.refresh(); settings.changed() }
     }
     func setLook(_ to: String) { UserDefaults.standard.set(to, forKey: "appearance"); dress(); settings.changed() }
+    // The theme (Theme, in Onboarding.swift); every change of the app's look, chosen or the Mac's own while following it, repaints the layers.
+    var looks: NSKeyValueObservation?
+    func setTheme(_ to: String) { UserDefaults.standard.set(to, forKey: "theme"); NSApp.appearance = Theme.appearance(to); settings.changed() }
+    func paint() {
+        let look = NSApp.effectiveAppearance
+        look.performAsCurrentDrawingAppearance {
+            glass.material = look.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .hudWindow : .popover
+            shade.layer?.backgroundColor = base(0.71).cgColor
+            strip.layer?.backgroundColor = base(0.9).cgColor
+            box.layer?.backgroundColor = tone(NSColor(white: 1, alpha: 0.09), NSColor(white: 0, alpha: 0.05)).cgColor
+            for layer in [glass.layer, strip.layer] { layer?.borderColor = edge.cgColor }
+            for b in [stop, unmark] { b.layer?.backgroundColor = b.contentTintColor?.withAlphaComponent(0.13).cgColor }
+            guide.paint()
+        }
+    }
     func lookDir(_ look: String) -> URL? {
         if look == "bluebell" { return skinsDir.map { URL(fileURLWithPath: $0).appendingPathComponent("bluebell") } }
         let id = look.hasPrefix("skin:") ? String(look.dropFirst(5)) : ""
@@ -1510,7 +1517,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 let head = (step || logStep) && !store.string.isEmpty && !store.string.hasSuffix("\n") ? "\n" : ""
                 logStep = step
                 store.append(NSAttributedString(string: head + line, attributes: [.font: log.font!,
-                    .foregroundColor: step ? blue.withAlphaComponent(0.85) : NSColor.white.withAlphaComponent(0.88)]))
+                    .foregroundColor: step ? blue.withAlphaComponent(0.85) : ink(0.88)]))
                 if store.length > 24000 { store.deleteCharacters(in: NSRange(location: 0, length: store.length - 16000)) }
                 if !drawer.isHidden { log.scrollToEndOfDocument(nil) }
             }
@@ -1674,7 +1681,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if showText, let layout = caption.layoutManager, let container = caption.textContainer {
             caption.setFrameSize(NSSize(width: textWidth + 20, height: caption.frame.height))
             if changed { caption.string = text }
-            caption.textColor = error ? .systemOrange : .white
+            caption.textColor = error ? warm : ink()
             layout.ensureLayout(for: container)
             contentHeight = ceil(layout.usedRect(for: container).height) + 12
         }
@@ -1727,9 +1734,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         title.lineBreakMode = .byTruncatingTail
         let heading = NSMutableAttributedString(string: "  " + state, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: ink()])
         heading.append(NSAttributedString(string: "   " + label, attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white.withAlphaComponent(0.83)]))
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: ink(0.83)]))
         title.attributedTitle = heading
         title.setAccessibilityLabel(state + "，" + label)
         title.toolTip = !notice.isEmpty ? notice : detail.isEmpty ? "输入指令" : detail
