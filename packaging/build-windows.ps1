@@ -1,0 +1,58 @@
+# Builds the Windows download on a Windows machine with Node and the .NET 10 SDK (GitHub's windows-latest):
+# the plugin package (the Mac's esbuild bundle, without the Mac panel), Node, the DSH host with DSH's own
+# Windows border and pointer animator, the WPF panel, and one Velopack per-user installer. The optional
+# office engine (about 74 MB) is left out. Users install nothing else and need no npm or .NET SDK.
+#   pwsh packaging/build-windows.ps1 [-Out dist/windows] [-FeedUrl https://<update folder>]
+# -FeedUrl is built into the panel for Velopack's update check; the source names no feed.
+param([string]$Out = 'dist/windows', [string]$FeedUrl = '')
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+Set-Location (Split-Path $PSScriptRoot)
+if ($FeedUrl -and $FeedUrl -notmatch '^https://') { throw '-FeedUrl 必须是 https 地址。' }
+$package = Get-Content package.json -Raw | ConvertFrom-Json
+$version = $package.version
+$node = '26.15.0'
+# nodejs.org's SHASUMS256.txt for node-v26.15.0-win-x64.zip, the same version install.sh pins for the Mac.
+$nodeSha = '879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53'
+$stage = Join-Path $Out 'stage'
+if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
+New-Item -ItemType Directory -Force (Join-Path $stage 'plugin') | Out-Null
+
+Write-Host '1. 插件包'
+npm run build:win
+npm pack --pack-destination (Join-Path $stage 'plugin')
+
+Write-Host "2. Node $node"
+$zip = Join-Path $Out 'node.zip'
+Invoke-WebRequest "https://nodejs.org/dist/v$node/node-v$node-win-x64.zip" -OutFile $zip
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $nodeSha) { throw 'Node.js 校验失败。' }
+Expand-Archive $zip $Out
+Move-Item (Join-Path $Out "node-v$node-win-x64") (Join-Path $stage 'node')
+Remove-Item $zip
+
+Write-Host "3. DSH 宿主 $($package.engines.dsh)"
+$host_ = Join-Path $stage 'host'
+& (Join-Path $stage 'node/npm.cmd') install --prefix $host_ --no-fund --no-audit --no-update-notifier --loglevel=error "@deepseek-ai/dsh@$($package.engines.dsh)" pnpm@11.25.0
+# The office engine is optional and not shipped in this first version.
+Get-ChildItem (Join-Path $host_ 'node_modules/@deepseek-ai') -Directory -Filter 'libreoffice-kit-win32-*' | Remove-Item -Recurse -Force
+
+Write-Host '4. 窗口边框与光标动画（DSH 自带脚本）'
+& (Join-Path $stage 'node/node.exe') (Join-Path $host_ 'node_modules/@deepseek-ai/dsh-cua-animations/native/build.mjs') --arch x64
+
+Write-Host '5. 悬浮窗'
+dotnet publish native/windows/Deepfall.Windows.csproj -c Release -o $stage "-p:DeepfallFeed=$FeedUrl" "-p:Version=$version"
+
+Write-Host '6. Velopack 安装包'
+dotnet tool update --global vpk --version 1.2.161
+vpk pack --packId DeepfallApp --packVersion $version --packDir $stage --mainExe Deepfall.exe --packTitle Deepfall `
+  --packAuthors 'Deepfall contributors' --icon native/windows/Deepfall.ico --outputDir (Join-Path $Out 'release')
+$setup = Get-ChildItem (Join-Path $Out 'release') -Filter '*-Setup.exe' | Select-Object -First 1
+Copy-Item $setup.FullName (Join-Path $Out 'release/Deepfall-Setup-win-x64.exe')
+
+Write-Host '7. 产物核对'
+$need = 'Deepfall.exe', 'node/node.exe', 'host/node_modules/@deepseek-ai/dsh/lib/bin.js', 'host/node_modules/.bin/pnpm.cmd',
+  'host/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/win32-x64/dsh-cua-animator.exe', "plugin/dsh-flash-control-$version.tgz"
+$missing = $need | Where-Object { -not (Test-Path (Join-Path $stage $_)) }
+if ($missing) { throw "缺少：$($missing -join '、')" }
+if (Get-ChildItem (Join-Path $host_ 'node_modules/@deepseek-ai') -Directory -Filter 'libreoffice-kit-win32-*') { throw '办公引擎不该进包。' }
+Get-ChildItem (Join-Path $Out 'release') | ForEach-Object { '{0,12:N0}  {1}  {2}' -f $_.Length, (Get-FileHash $_.FullName).Hash.Substring(0, 16), $_.Name }

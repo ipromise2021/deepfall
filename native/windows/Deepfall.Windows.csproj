@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The same runtime as DSH's own Windows helper (net48, SDK-style), so Deepfall adds no runtime to install. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Deepfall</AssemblyName>
+    <RootNamespace>Deepfall</RootNamespace>
+    <AssemblyTitle>Deepfall</AssemblyTitle>
+    <Product>Deepfall</Product>
+    <Version>0.18.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Deepfall.ico</ApplicationIcon>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <DebugType>embedded</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+    <!-- The update feed comes from the build (packaging/build-windows.ps1 -FeedUrl); the source names none. -->
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="tests/**" />
+    <AssemblyMetadata Include="Feed" Value="$(DeepfallFeed)" />
+    <Reference Include="System.Net.Http" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="NAudio.Core" Version="2.2.1" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+</Project>

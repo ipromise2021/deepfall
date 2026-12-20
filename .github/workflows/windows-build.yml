@@ -1,0 +1,83 @@
+# Deepfall for Windows on GitHub's hosted windows-latest: type check and offline tests of the shared src,
+# the WPF panel's offline tests, then the per-user installer with its integrity and privacy checks.
+name: windows-build
+on:
+  workflow_dispatch:
+    inputs:
+      feed-url:
+        description: Velopack update folder (https), built into the panel; empty for none
+        required: false
+        default: ''
+  push:
+    paths: [native/windows/**, src/**, packaging/build-windows.ps1, package.json, package-lock.json, cua.patch.yml, cordis.patch.yml, .github/workflows/windows-build.yml]
+  pull_request:
+    paths: [native/windows/**, src/**, packaging/build-windows.ps1, package.json, package-lock.json, cua.patch.yml, cordis.patch.yml, .github/workflows/windows-build.yml]
+permissions:
+  contents: read
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  src:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '${{ matrix.node }}', cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit --strict --skipLibCheck --module nodenext --moduleResolution nodenext --target esnext --allowImportingTsExtensions --types node (Get-ChildItem src/*.ts).FullName
+        shell: pwsh
+      - run: node --test native/windows/tests/src.test.mjs
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    needs: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 26, cache: npm }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: npm ci --no-audit --no-fund
+      - name: Panel offline tests (net48 and net10.0)
+        run: dotnet test native/windows/tests/Deepfall.Windows.Tests.csproj -c Release
+      - name: Installer
+        shell: pwsh
+        env: { FEED_URL: '${{ inputs.feed-url }}' }
+        run: pwsh packaging/build-windows.ps1 -Out dist/windows -FeedUrl "$env:FEED_URL"
+      - name: Offline plugin install and merged config on Windows
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = (Resolve-Path dist/windows/stage).Path
+          $env:DSH_HOME = Join-Path $env:RUNNER_TEMP 'df-home'
+          $env:PATH = "$stage\node;$stage\host\node_modules\.bin;$env:PATH"
+          $bin = "$stage\host\node_modules\@deepseek-ai\dsh\lib\bin.js"
+          $tgz = (Get-ChildItem "$stage\plugin\dsh-flash-control-*.tgz").FullName
+          & "$stage\node\node.exe" $bin plugin --profile deepfall add $tgz --config.update-notifier=false
+          & "$stage\node\node.exe" $bin --profile deepfall --dump-config > dump-config.txt 2> dump-config.err
+          if ($LASTEXITCODE) { Get-Content dump-config.err; throw "dump-config exit $LASTEXITCODE" }
+          $warn = Select-String -Path dump-config.err -Pattern 'warn' -SimpleMatch
+          if ($warn) { $warn; throw 'dump-config warnings' }
+          if (-not (Select-String -Path dump-config.txt -Pattern 'cua-windows' -SimpleMatch)) { throw 'cua-windows row missing' }
+      - name: Privacy scan (sources and package)
+        shell: pwsh
+        run: |
+          $patterns = '-----BEGIN [A-Z ]*PRIVATE KEY-----', 'sk-[A-Za-z0-9]{32,}', '/Users/[a-z]', '[A-Za-z]:\\Users\\(?!runneradmin)[A-Za-z]'
+          $files = @(git ls-files | Where-Object { $_ -notmatch '\.(png|gif|icns|ico)$' }) + @(Get-ChildItem dist/windows/stage/plugin, dist/windows/stage/*.config -Recurse -File | ForEach-Object FullName)
+          $hits = $files | ForEach-Object { Select-String -Path $_ -Pattern $patterns -AllMatches } | Where-Object { $_.Path -notmatch 'LICENSE' }
+          if ($hits) { $hits | ForEach-Object { "$($_.Path):$($_.LineNumber)" }; throw "privacy scan: $($hits.Count) hit(s)" }
+          'privacy scan: 0 hits'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deepfall-windows
+          path: |
+            dist/windows/release
+            dump-config.txt
+          if-no-files-found: error
