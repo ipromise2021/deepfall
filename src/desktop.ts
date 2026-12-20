@@ -28,7 +28,10 @@ const windowTargets = String.raw`
 // Past the limit it keeps, in order: header rows, focused and editable controls,
 // rare keyword hits with their small container (a table row with its buttons),
 // named controls inside the content area, then window chrome.
-export const helpers = String.raw`
+// DSH starts each program with an empty process.env, so the DEVELOPER_DIR that
+// bin/deepfall sets on a Mac without the command line tools is handed back here:
+// python3 and the other stubs a program spawns then fail at once, with no install dialog.
+export const helpers = (process.env.DEVELOPER_DIR ? 'process.env.DEVELOPER_DIR = ' + JSON.stringify(process.env.DEVELOPER_DIR) : '') + String.raw`
 var dfSecret = /AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i
 var dfBrief = (tree, keywords, maxChars) => {
   const max = Math.max(600, Number(maxChars) || 4000)

@@ -60,7 +60,7 @@ final class Setup: ObservableObject {
     var frameNote: String? {
         switch frame {
         case .asking: return "系统如果再弹出询问，点一下「允许」，以后干活就不再问啦"
-        case .failed: return "还没看到画面：系统再问时点「允许」，重开本页会再试一次"
+        case .failed: return "还没看到画面：屏上要有一个别的窗口（比如系统设置），系统再问时点「允许」，重开本页会再试一次"
         default: return nil
         }
     }

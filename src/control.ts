@@ -831,6 +831,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   // sandbox, so the cua object keeps the newest snapshot, and append a bounded
   // result. The model then acts on current ids without a plain read turn.
   const runs = new Map<ToolExecutionToken, Run>()
+  // A timeout or crash restarts the sandbox empty: define the helpers again before the next program.
+  ctx.on('ptc-runtime/state-lost', ({ owner }) => { if (current?.agent === owner) delete current.helpers })
   ctx.on('tools/execute', async (exec, next) => {
     const s = current
     if (!s || exec.agent !== s.agent || exec.name !== program || exec.parent || runs.has(exec.token)) return next()
