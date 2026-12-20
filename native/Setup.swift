@@ -51,8 +51,19 @@ final class Setup: ObservableObject {
     @Published var account = UserDefaults.standard.string(forKey: "onboarding.account") {
         didSet { UserDefaults.standard.set(account, forKey: "onboarding.account") }
     }
-    @Published var accessibility = false
-    @Published var screenRecording = false
+    @Published var accessibility = false { didSet { probe() } }
+    @Published var screenRecording = false { didSet { probe() } }
+    // Both grants on and no frame seen yet: the host takes one through DSH Computer Use (never this app),
+    // so macOS 27's second screen question comes up here. Once per opening of a permission page.
+    enum Frame { case none, asking, ok, failed }
+    @Published var frame: Frame = UserDefaults.standard.bool(forKey: "frame.ok") ? .ok : .none
+    var frameNote: String? {
+        switch frame {
+        case .asking: return "系统如果再弹出询问，点一下「允许」，以后干活就不再问啦"
+        case .failed: return "还没看到画面：系统再问时点「允许」，重开本页会再试一次"
+        default: return nil
+        }
+    }
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @Published var hotkey = ""
     let dailyLogin = ((try? FileManager.default.attributesOfItem(atPath: Setup.daily)[.size] as? Int) ?? 0) > 0
@@ -213,11 +224,22 @@ final class Setup: ObservableObject {
     // Accessibility and screen recording belong to DSH Computer Use: only the host can tell.
     func watch(_ on: Bool) {
         poll?.invalidate()
+        if on, frame == .failed { frame = .none }
         poll = on ? Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.microphone = AVCaptureDevice.authorizationStatus(for: .audio) } : nil
         if bridged { emit("permissions-watch", on ? "on" : "off") }
         refresh()
     }
     func refresh() { microphone = AVCaptureDevice.authorizationStatus(for: .audio) }
+    func probe() {
+        guard bridged, accessibility, screenRecording, frame == .none else { return }
+        frame = .asking
+        emit("frame", nil)
+    }
+    func framed(_ ok: Bool) {
+        guard frame == .asking else { return }
+        frame = ok ? .ok : .failed
+        if ok { UserDefaults.standard.set(true, forKey: "frame.ok") }
+    }
     // Where macOS lists the control grant: Accessibility before 27, Device Control and Data
     // Access from 27, and from 27.3 possibly the per-app System & App Protection Override.
     static let controlHint: String = {

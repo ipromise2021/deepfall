@@ -464,6 +464,7 @@ struct OnboardingView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(r.1).font(.headline)
                         if !r.3 && i == first { Text(r.2).font(.callout).foregroundStyle(.secondary) }
+                        if r.3, r.4 == "Privacy_ScreenCapture", let note = setup.frameNote { Text(note).font(.callout).foregroundStyle(.secondary) }
                     }
                     Spacer()
                     if r.3 { Text("已允许").foregroundStyle(.green) }

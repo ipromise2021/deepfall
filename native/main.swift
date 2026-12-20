@@ -1445,6 +1445,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             onboarding.setup.screenRecording = data["screenRecording"] as? Bool ?? false
             settleUpgrade(onboarding.setup.accessibility && onboarding.setup.screenRecording)
             return
+        case "frame": onboarding.setup.framed(data["ok"] as? Bool ?? false); return
         case "speech":
             speech = data["on"] as? Bool ?? false
             if !speech { cancelVoice() }

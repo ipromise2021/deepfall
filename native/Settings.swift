@@ -322,7 +322,7 @@ struct SettingsView: View {
         let ek = { (t: EKEntityType) in [EKAuthorizationStatus.fullAccess: 1, .notDetermined: 0][EKEventStore.authorizationStatus(for: t)] ?? -1 }
         Section {
             grant("accessibility", "辅助功能", "DSH Computer Use · 替你点按和输入", setup.accessibility ? 1 : -1, "Privacy_Accessibility", core: true)
-            grant("rectangle.dashed.badge.record", "屏幕录制", "DSH Computer Use · 看清屏幕才知道点哪", setup.screenRecording ? 1 : -1, "Privacy_ScreenCapture", core: true)
+            grant("rectangle.dashed.badge.record", "屏幕录制", (setup.screenRecording ? setup.frameNote : nil) ?? "DSH Computer Use · 看清屏幕才知道点哪", setup.screenRecording ? 1 : -1, "Privacy_ScreenCapture", core: true)
         } header: { Text("电脑操作（核心必需）") } footer: { caption(Setup.controlHint + "打开后这里每秒自动刷新变绿，不用重启。") }
         Section {
             grant("mic", "麦克风", "Deepfall · 听你说话，只打字可不开", [AVAuthorizationStatus.authorized: 1, .notDetermined: 0][setup.microphone] ?? -1, "Privacy_Microphone")

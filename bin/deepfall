@@ -66,8 +66,13 @@ run)
   # Foreground, for launchd. Clean environment first: no Node runs before this
   # line. The model key is read from the keychain after the wipe and never
   # appears in an argument.
+  # Without Xcode's command line tools, /usr/bin/python3, git and the like are
+  # stubs that pop an install dialog mid-task. With DEVELOPER_DIR set they never
+  # request the install and just fail ("missing DEVELOPER_DIR path"); naming the
+  # tools' usual home keeps that error readable and works once they are installed.
+  dev=; /usr/bin/xcode-select -p >/dev/null 2>&1 || dev=/Library/Developer/CommandLineTools
   exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TMPDIR="$TMPDIR" LANG=zh_CN.UTF-8 \
-    PATH="$node:/usr/bin:/bin:/usr/sbin:/sbin" \
+    ${dev:+DEVELOPER_DIR=$dev} PATH="$node:/usr/bin:/bin:/usr/sbin:/sbin" \
     DSH_HOME="$home" DSH_AGENTS_HOME="$home/agents" DEEPFALL_CREDENTIALS_PATH="$credentials" \
     DEEPFALL_SKILLS="${self%/bin/*}/skills" \
     /bin/sh -c 'pgrep -qf "$2 --profile deepfall" && { echo "Deepfall 已在运行。"; exit 0; }
