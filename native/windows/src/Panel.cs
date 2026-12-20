@@ -67,6 +67,8 @@ namespace Deepfall
         // The pet, when the look is not the capsule; a line sent with no answer yet; whether the panel had nothing to show.
         Mascot? pet;
         bool submitted, wasEmpty = true, wasWorking;
+        // The window being worked in, while the heartbeat knows it (#586 targetBounds), for the pet to keep out of its way.
+        Native.Rect? spot;
         readonly HashSet<string> unreadable = new HashSet<string>();
         readonly DispatcherTimer finished = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
 
@@ -157,7 +159,7 @@ namespace Deepfall
             var front = Native.GetForegroundWindow();
             if (front != new WindowInteropHelper(this).Handle) previous = front;
             if (!IsVisible) { Show(); if (pet == null) PlaceTop(); }
-            pet?.Poke();
+            pet?.Poke(true);
             Anchor();
             Activate();
             input.Focus();
@@ -309,7 +311,17 @@ namespace Deepfall
                 case "found": settings?.Found(m["items"] as JArray ?? new JArray()); break;
                 case "animations": Animations = m["on"]?.Value<bool>() ?? true; settings?.Refresh(); break;
                 case "speech": speech = m["on"]?.Value<bool>() == true; hostUp = true; Render(); break;
-                case "trace": var beat = (string?)m["beat"]; if (!string.IsNullOrEmpty(beat) && phase == "active") { detail = beat!; Render(); } break;
+                case "trace":
+                    var beat = (string?)m["beat"];
+                    var was = spot;
+                    if (m["reset"]?.Value<bool>() == true) spot = null;
+                    if (Pet.Bounds(m["targetBounds"]) is Native.Rect bounds) spot = bounds;
+                    // For the pet (#586): the step's kind.
+                    if ((string?)m["kind"] == "step" || m["actionKind"] != null) pet?.Step((string?)m["actionKind"]);
+                    var beating = !string.IsNullOrEmpty(beat) && phase == "active";
+                    if (beating) detail = beat!;
+                    if (beating || !Equals(was, spot)) Render();
+                    break;
                 case "restart": host.Restart(); break;
             }
         }
@@ -321,7 +333,7 @@ namespace Deepfall
             if (pet != null)
             {
                 var (act, urgent) = Pet.Mood(phase, yieldId != null, voice?.Gate.Speaking == true, pending != null || heard.Count > 0, submitted, Updates.Pending, voice != null);
-                pet.Update(act, urgent, Working);
+                pet.Update(act, urgent, Working, spot);
             }
             stop.Visibility = Working ? Visibility.Visible : Visibility.Collapsed;
             Look.Use(mic, Control.ForegroundProperty, voice != null ? Look.Listen : Look.Dim);
@@ -373,7 +385,7 @@ namespace Deepfall
         // Beside the pet without taking the keyboard.
         void Pop()
         {
-            pet!.Poke();
+            pet!.Poke(true);
             if (!IsVisible) { ShowActivated = false; Show(); ShowActivated = true; }
             Anchor();
         }
@@ -395,6 +407,8 @@ namespace Deepfall
         public void SetLook(string look) { prefs.Appearance = look; prefs.Save(); Dress(); settings?.Refresh(); }
         public void ToggleLook() => SetLook(PetOn ? "capsule" : "bluebell");
         public bool Motion { get => prefs.MascotAnimate; set { prefs.MascotAnimate = value; prefs.Save(); pet?.Refresh(); } }
+        // 看看我在忙啥 from the menu: sent as a typed line would be, leaving any draft in the box.
+        public void Glance() => Submit(Pet.GlanceLine, true);
         public bool CanContinue => yieldId != null;
         public bool CanStop => Working || phase == "paused";
 

@@ -58,7 +58,9 @@ foreach ($state in $source.states.PSObject.Properties) {
     $at += 8 + $size + $size % 2
   }
   if ($ms.Count -lt 1 -or $ms.Count -gt 240 -or ($ms | Where-Object { $_ -lt 20 })) { throw "$($state.Name)：帧时长读不对" }
-  magick montage -background none $webp -coalesce -tile 6x -geometry +0+0 "PNG32:$(Join-Path $skin "$($state.Name).png")"
+  # Lossless at zlib's top level: a 256-colour palette (ImageMagick's or pngquant's) cost a quarter to a third of the
+  # newer actions' soft edges in a test (#589), so every pixel and its alpha stay as decoded.
+  magick montage -background none $webp -coalesce -tile 6x -geometry +0+0 -strip -define png:compression-level=9 "PNG32:$(Join-Path $skin "$($state.Name).png")"
   $states[$state.Name] = [ordered]@{ file = "$($state.Name).png"; columns = 6; count = $ms.Count; ms = $ms }
 }
 [ordered]@{ format = $source.format; name = $source.name; author = $source.author; license = $source.license; scale = $source.scale; states = $states } |
@@ -79,5 +81,7 @@ $need = 'Deepfall.exe', 'node/node.exe', 'host/node_modules/@deepseek-ai/dsh/lib
 $need += @($states.Keys | ForEach-Object { "skins/bluebell/$_.png" })
 $missing = $need | Where-Object { -not (Test-Path (Join-Path $stage $_)) }
 if ($missing) { throw "缺少：$($missing -join '、')" }
+$grids = Get-ChildItem $skin -Filter '*.png'
+'蓝铃网格 {0} 张，共 {1:N0} 字节' -f $grids.Count, ($grids | Measure-Object Length -Sum).Sum
 if (Get-ChildItem (Join-Path $host_ 'node_modules/@deepseek-ai') -Directory -Filter 'libreoffice-kit-win32-*') { throw '办公引擎不该进包。' }
 Get-ChildItem (Join-Path $Out 'release') | ForEach-Object { '{0,12:N0}  {1}  {2}' -f $_.Length, (Get-FileHash $_.FullName).Hash.Substring(0, 16), $_.Name }

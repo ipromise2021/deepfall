@@ -25,7 +25,15 @@ namespace Deepfall
 
     public sealed class Skin
     {
-        public static readonly string[] Acts = { "idle", "listening", "thinking", "working", "wait", "done" };
+        // The panel's six, then a task's steps, the gestures and the pet's own pastimes (#589), as on the Mac. A skin may have
+        // any of them past idle: a missing step plays working, anything else missing plays idle, and a gesture or pastime it
+        // lacks never starts.
+        public static readonly string[] Acts = { "idle", "listening", "thinking", "working", "wait", "done", "typing", "pointing", "blackboard", "drawing", "surfing",
+            "carrying", "sweating", "picked_up", "petted", "peek_side", "sleep", "night_lamp", "eating", "bubble", "stretch" };
+        // A task's step by its kind in the plugin's heartbeat (#586 actionKind).
+        public static readonly Dictionary<string, string> Steps = new Dictionary<string, string> { ["type"] = "typing", ["point"] = "pointing", ["code"] = "blackboard",
+            ["draw"] = "drawing", ["web"] = "surfing", ["carry"] = "carrying", ["error"] = "sweating" };
+        public static string Fallback(string act) => Steps.ContainsValue(act) ? "working" : "idle";
         public readonly Dictionary<string, Clip> Clips;
         // Its size on screen in DIP: idle's cell over the skin's scale (2 by default, so a 256-pixel cell is 128 DIP).
         public readonly double Width, Height;
@@ -131,6 +139,35 @@ namespace Deepfall
             return (listening ? "listening" : "idle", false);
         }
 
+        public static bool Night(int hour) => hour >= 23 || hour < 5;
+        public static bool Busy(string act) => act == "working" || Skin.Steps.ContainsValue(act);
+        // The heartbeat's targetBounds {x, y, w, h}: DSH's Windows helper is per-monitor DPI aware, as this app is, so it is in
+        // the same physical screen pixels as GetWindowRect, at any scale; nothing is converted.
+        public static Native.Rect? Bounds(JToken? t)
+        {
+            double? N(string k) => t?[k]?.Type == JTokenType.Integer || t?[k]?.Type == JTokenType.Float ? (double?)t![k] : null;
+            if (!(t is JObject) || !(N("x") is double x) || !(N("y") is double y) || !(N("w") is double w) || !(N("h") is double h) || w <= 0 || h <= 0) return null;
+            return new Native.Rect { Left = (int)Math.Round(x), Top = (int)Math.Round(y), Right = (int)Math.Round(x + w), Bottom = (int)Math.Round(y + h) };
+        }
+        // Sharing any area (touching edges do not count), as AppKit's CGRect.intersects.
+        public static bool Overlaps(Native.Rect a, Native.Rect b) => a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
+        // A rub: within the samples kept (1.2 s), the pointer turned back at least 3 times over at least 36 DIP of travel.
+        public static bool Rubbing(IList<(double t, double x)> s)
+        {
+            int turns = 0;
+            double path = 0, last = 0;
+            for (var i = 1; i < s.Count; i++)
+            {
+                var dx = s[i].x - s[i - 1].x;
+                if (Math.Abs(dx) < 1) continue;
+                if (last != 0 && dx > 0 != last > 0) turns++;
+                (path, last) = (path + Math.Abs(dx), dx);
+            }
+            return turns >= 3 && path >= 36;
+        }
+        // 看看我在忙啥: the Mac's ready-made line (native/main.swift), sent as any typed line; nothing runs until it is chosen.
+        public const string Glance = "看看我在忙啥", GlanceLine = "看看我最前面的窗口在忙什么，给我一两句实用建议，或者问我要不要顺手帮忙。";
+
         public static (int x, int y) Origin(double[] at, int w, int h, Native.Rect work, int margin)
         {
             double fw = work.Right - work.Left - w - 2 * margin, fh = work.Bottom - work.Top - h - 2 * margin;
@@ -157,12 +194,13 @@ namespace Deepfall
         // Dropped within `pull` of the work area's left, right or top edge (or past it): that edge, to hide in.
         public static string? Edge(Native.Rect pet, Native.Rect work, int pull) =>
             pet.Left - work.Left <= pull ? "left" : work.Right - pet.Right <= pull ? "right" : pet.Top - work.Top <= pull ? "top" : null;
-        // At that edge, half of it out of the work area while hiding, or wholly in it, `margin` from the edge.
-        public static (int x, int y) Tuck(Native.Rect pet, Native.Rect work, string edge, bool hide, int margin)
+        // At that edge, half of it out of the work area while hiding (or, `whole`, peeking round the left or right edge, right
+        // against it), or wholly in it, `margin` from the edge.
+        public static (int x, int y) Tuck(Native.Rect pet, Native.Rect work, string edge, bool hide, int margin, bool whole = false)
         {
             int w = pet.Right - pet.Left, h = pet.Bottom - pet.Top;
-            if (edge == "left") return (hide ? work.Left - w / 2 : work.Left + margin, pet.Top);
-            if (edge == "right") return (hide ? work.Right - w / 2 : work.Right - w - margin, pet.Top);
+            if (edge == "left") return (hide ? work.Left - (whole ? 0 : w / 2) : work.Left + margin, pet.Top);
+            if (edge == "right") return (hide ? work.Right - (whole ? w : w / 2) : work.Right - w - margin, pet.Top);
             return (pet.Left, hide ? work.Top - h / 2 : work.Top + margin);
         }
         // A window that covers its whole monitor: a full-screen video, game or remote desktop.

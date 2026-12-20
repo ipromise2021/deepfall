@@ -1054,7 +1054,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     // The look: the pet 蓝铃 by default, the capsule, or an imported skin. The built-in skin ships once, in the
     // plugin package; the host names its folder in `state`.
     var mascot: Mascot? { didSet { if oldValue !== mascot { oldValue?.close() } } }
-    var skinsDir: String?, wasEmpty = true, warned = Set<String>()
+    var skinsDir: String?, wasEmpty = true, warned = Set<String>(), spot: CGRect?
     var look: String { UserDefaults.standard.string(forKey: "appearance") ?? "bluebell" }
     var motion: Bool {
         get { UserDefaults.standard.object(forKey: "mascot.motion") as? Bool ?? true }
@@ -1101,7 +1101,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         guard let mascot else { return }
         let mood = Mascot.mood(phase: phase, yielding: yieldId != nil, speaking: voice?.gate.speaking == true, recognizing: pending != nil || !queue.isEmpty,
                                submitted: submitted, holding: holding, listening: voice != nil || awaitingPermission)
-        mascot.update(mood.act, urgent: mood.urgent, dim: working || guide.shown)
+        // The window worked in (heartbeat targetBounds) or the one a teaching frame marks, in the plugin's top-left points.
+        let over = (guide.window ?? spot).map { Guide.flip($0, NSScreen.screens.first?.frame.height ?? 0) }
+        mascot.update(mood.act, urgent: mood.urgent, shy: working || guide.shown, over: over)
     }
     // A click on the pet opens the box as reopening the app does; an open microphone or card stays as it is.
     func poke() {
@@ -1494,8 +1496,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 self?.render()
             }
         case "trace":
-            if data["reset"] as? Bool == true { log.string = ""; beat = ""; logStep = false }
+            if data["reset"] as? Bool == true { log.string = ""; beat = ""; logStep = false; spot = nil }
             if let next = data["beat"] as? String, phase == "active" { beat = next }
+            // For the pet (#586): the step's kind, and the window being worked in while it is known.
+            if let b = data["targetBounds"] as? [String: Double], let x = b["x"], let y = b["y"], let w = b["w"], let h = b["h"] { spot = CGRect(x: x, y: y, width: w, height: h) }
+            if data["kind"] as? String == "step" || data["actionKind"] != nil { mascot?.step(data["actionKind"] as? String) }
             if let line = data["text"] as? String, let store = log.textStorage {
                 let step = data["kind"] as? String == "step"
                 // A step owns its line. The line break goes before the next text, never

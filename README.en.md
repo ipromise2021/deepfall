@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/Download%20Deepfall-latest%20.dmg%20for%20macOS-0A84FF?style=for-the-badge&logo=apple&logoColor=white" height="56" alt="Download the latest Deepfall (.dmg)"></a>
   <br>
-  <sub>About 5.5 MB · open the release page and pick the <code>.dmg</code> file</sub>
+  <sub>About 8.9 MB · open the release page and pick the <code>.dmg</code> file</sub>
   <br>
   <sub>Windows 10/11 (x64): <code>Deepfall-Setup-win-x64.exe</code> on the same release page; see <a href="#windows">Windows</a></sub>
 </p>
@@ -27,7 +27,7 @@
 </p>
 
 - **Notarized by Apple: double-click and it opens.** The installer is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click. No terminal and no administrator rights.
-- **Apple Silicon and Intel.** One universal installer of about 5.5 MB for any Mac on macOS 15.4 or later.
+- **Apple Silicon and Intel.** One universal installer of about 8.9 MB for any Mac on macOS 15.4 or later.
 - **Tuned for DeepSeek Flash.** Built around this one model: accurate clicks, fast runs, and it lets go the moment you step in. The interface is Chinese first; instructions in English are understood.
 - **Windows 10/11 too.** From 0.20.0 there is a Windows (x64) installer as well, with the same desktop control, voice and Bluebell.
 
@@ -51,7 +51,7 @@ Say any of these, or paste one into the panel:
 
 Changed your mind midway? Say “Make it Qingdao and keep that photo.” Deepfall stops cleanly, rereads the window and continues with the change. Saying 停, 停下 or 取消 stops the task.
 
-**Latest: 0.20.0.** Deepfall comes to Windows. On the Mac and on Windows, Bluebell steps out of the way of anything full screen and peeks out when you park her at the left, right or top edge of the screen. On the Mac the input bar is one piece of frosted glass and the menu is down to the everyday rows. An app Deepfall opens shows itself once while apps already open keep working in the background, and a follow-up carries on in the window the last line used. [Full changelog →](CHANGELOG.en.md)
+**Latest: 0.20.0.** Deepfall comes to Windows. On the Mac and on Windows, Bluebell has 21 moves: she types, works the mouse, chalks on a blackboard, paints, surfs in sunglasses, carries folders and sweats over a book step by step, kicks when picked up, scatters flowers when you rub her head, peeks round the edge she hides at, sleeps after 3 quiet minutes using no power and lights a lamp late at night. She fades only over the window being worked in, every click goes through her, and she steps out of the way of anything full screen. On the Mac the input bar is one piece of frosted glass and the menu is down to the everyday rows. An app Deepfall opens shows itself once while apps already open keep working in the background, and a follow-up carries on in the window the last line used. A named app opens in one step, an office outline becomes a whole file in one command, and “What am I up to?” is one click away. [Full changelog →](CHANGELOG.en.md)
 
 <p align="center">
   <img src="assets/v019-bluebell-light.png" width="48%" alt="Light theme: Bluebell, a small blue-haired pet in a maid dress with a fish tail, sits on the desktop; above her a frosted white input bar reads 想让我帮你做什么？ (What can I do for you?), with send and microphone buttons">
@@ -64,7 +64,7 @@ Changed your mind midway? Say “Make it Qingdao and keep that photo.” Deepfal
 
 - **Just say it.** Press the shortcut and talk, or click the panel to type. Deepfall clicks, types and checks the result in Chrome, WPS, Finder and any other desktop app.
 - **It never fights you for the mouse.** Move, scroll or type in other apps and it keeps working. Touch the app it is operating and it lets go at once. After you have been idle for 3 seconds it rereads the window and carries on.
-- **Download and go, and your setup stays as it is.** A `.dmg` of about 5.5 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
+- **Download and go, and your setup stays as it is.** A `.dmg` of about 8.9 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
 
 <p align="center">
   <img src="assets/09-hero-workspace.png" width="100%" alt="Deepfall at work: the panel at the top of the screen shows 执行中 (working) with a red stop button while a browser below searches the web by itself">
@@ -107,7 +107,7 @@ The Mac version needs macOS 15.4 or later, on Apple Silicon or Intel. No adminis
 
 ### Option 1 (recommended, no terminal): download the `.dmg`
 
-1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download the **`.dmg` installer** there (named `Deepfall-<version>.dmg`, about 5.5 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
+1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download the **`.dmg` installer** there (named `Deepfall-<version>.dmg`, about 8.9 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
 2. Open the `.dmg`, drag `Deepfall` into Applications and double-click it.
 3. On a first install, follow the five-step onboarding. It installs the dedicated background service over the network (on a new Mac without DSH or Node.js too, in 1–5 minutes depending on your network, without touching your everyday DSH), connects DeepSeek, walks you through the permissions, lets you pick the wake shortcut and ends with a test run. Upgrading from an earlier version only needs the new app opened once; see [Upgrading from an earlier version](#upgrading-from-an-earlier-version) below.
 
@@ -131,7 +131,7 @@ Windows 10 and Windows 11 on 64-bit (x64) PCs. It installs for the current user,
 
 1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download **`Deepfall-Setup-win-x64.exe`** (about 220 MB, with everything it needs inside).
 2. Double-click it. The installer is an open-source build without a commercial Windows code-signing certificate for now, so the first run may show “Windows protected your PC”: click **More info → Run anyway**.
-3. A Deepfall icon appears in the notification area and Bluebell on the desktop. Press <kbd>Alt</kbd> + <kbd>Space</kbd> or click Bluebell to talk or type. The tray icon and a right click on Bluebell open the same menu: show or hide the panel, continue, stop the task, switch to the capsule, settings, restart the background, quit.
+3. A Deepfall icon appears in the notification area and Bluebell on the desktop. Press <kbd>Alt</kbd> + <kbd>Space</kbd> or click Bluebell to talk or type. The tray icon and a right click on Bluebell open the same menu: show or hide the panel, what am I up to (看看我在忙啥), continue, stop the task, switch to the capsule, settings, restart the background, quit.
 
 How it differs from the Mac: this first version has no office document conversion engine (you can still work in WPS or Office through their windows), the command line is PowerShell, and the DeepSeek key is kept in Windows Credential Manager.
 

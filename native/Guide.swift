@@ -11,6 +11,8 @@ final class Guide {
     private var since = 0.0, front: pid_t?, timer: Timer?
     var gone: () -> Void = {}
     var shown: Bool { mark != nil }
+    // The marked window, in window-list coordinates (top left first), for the pet to keep out of its way.
+    var window: CGRect? { mark?.window }
 
     init() {
         win.level = .statusBar

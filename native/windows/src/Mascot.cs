@@ -1,6 +1,7 @@
 // 桌宠 on Windows: the pet's own small window that the panel opens beside. The capsule look creates none of this: no
 // window, no picture read, no timer. One action's PNG grid is held at a time and cut frame by frame; the pet never
-// takes the foreground, and while a task runs (DSH clicks with SendInput) it fades and lets every click through.
+// takes the foreground, and while a task runs (DSH clicks with SendInput) it lets every click through, fading only over
+// the window being worked in. What plays is decided as on the Mac (native/Mascot.swift), action for action.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -26,8 +27,9 @@ namespace Deepfall
         readonly PetPlace place;
         readonly Func<bool> motion, held;
         readonly Image pic = new Image { Stretch = Stretch.Uniform, RenderTransformOrigin = new Point(0.5, 0.5) };
-        // Hidden at the top edge it hangs upside down, so its face and eyes peek out, as on the Mac.
+        // Hidden at the top edge it hangs upside down, so its face and eyes peek out; at the left edge its peek is mirrored.
         readonly RotateTransform turn = new RotateTransform();
+        readonly ScaleTransform flip = new ScaleTransform();
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render), glide = new DispatcherTimer(DispatcherPriority.Render),
             watch = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(0.5) };
         static readonly int self = Process.GetCurrentProcess().Id;
@@ -37,11 +39,14 @@ namespace Deepfall
         public event Action? Clicked, Moved, Dropped, Broken;
         Clip? clip;
         BitmapSource? atlas;
-        string? atlasFile, cue;
+        string? atlasFile, cue, work;
         string act = "", mood = "idle";
-        int gen;
-        bool looped, napping, running, closed, moved, tucked, fullscreen;
-        double napAt, awayAt, glideAt;
+        int gen, rests, pastime = 4, pastimes;
+        bool looped, napping, asleep, running, closed, moved, tucked, fullscreen, shy, lifted;
+        double napAt, awayAt, glideAt, cueEnd, began, workFrom, worked, petAfter;
+        // The window being worked in (screen pixels) and the pointer's recent passes over the pet, for a rub.
+        Native.Rect? spot;
+        readonly List<(double t, double x)> rub = new List<(double t, double x)>();
         (int x, int y) from, to;
         Action? then;
         (int x, int y, Native.Rect at)? press;
@@ -56,7 +61,7 @@ namespace Deepfall
             RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.HighQuality);
             AutomationProperties.SetName(this, "Deepfall 桌宠，点一下输入指令");
             Content = pic;
-            pic.RenderTransform = turn;
+            pic.RenderTransform = new TransformGroup { Children = { flip, turn } };
             // The tray icon's way: the pet takes the foreground for its menu, so Esc or a click anywhere else closes it.
             // A left click still never activates it; when the menu goes with the pet still in front, the window the
             // user had gets the foreground back.
@@ -71,12 +76,14 @@ namespace Deepfall
             SourceInitialized += (_, __) => { hwnd = new WindowInteropHelper(this).Handle; Native.ExStyle(hwnd, Native.ExNoActivate | Native.ExToolWindow, 0); };
             // A press moves the pet only past 3 DIP, so a shaky click stays a click; the window follows the pointer until the button is up.
             MouseLeftButtonDown += (_, e) => { var (x, y) = Native.Cursor(); press = (x, y, Bounds); moved = false; CaptureMouse(); e.Handled = true; };
-            MouseMove += (_, __) =>
+            // Picked up, its legs kick until it is put down; with no button down, the pointer may be rubbing its head.
+            MouseMove += (_, e) =>
             {
-                if (!(press is (int px, int py, Native.Rect at))) return;
+                if (!(press is (int px, int py, Native.Rect at))) { Felt(e.GetPosition(this)); return; }
                 var (x, y) = Native.Cursor();
                 if (!moved && Math.Sqrt((x - px) * (x - px) + (y - py) * (y - py)) <= Px(3)) return;
                 moved = true;
+                if (!lifted) { (lifted, cue, asleep, napAt) = (true, null, false, Now + 180); Retarget(); }
                 Move(at.Left + x - px, at.Top + y - py);
                 Moved?.Invoke();
             };
@@ -85,9 +92,9 @@ namespace Deepfall
                 if (press == null) return;
                 press = null;
                 ReleaseMouseCapture();
-                if (moved) { Land(); Moved?.Invoke(); } else { Poke(); Clicked?.Invoke(); }
+                if (moved) { lifted = false; Land(); Retarget(); Moved?.Invoke(); } else { Poke(true); Clicked?.Invoke(); }
             };
-            LostMouseCapture += (_, __) => press = null;
+            LostMouseCapture += (_, __) => { press = null; if (lifted) { lifted = false; Retarget(); } };
             MouseEnter += (_, __) => Poke();
             MouseLeave += (_, __) => awayAt = Now;
             glide.Interval = TimeSpan.FromMilliseconds(15);
@@ -107,14 +114,15 @@ namespace Deepfall
             SystemEvents.SessionSwitch += OnSession;
             SystemEvents.PowerModeChanged += OnPower;
             SystemEvents.DisplaySettingsChanged += OnDisplay;
+            napAt = Now + 180;
             Show();
             Place();
-            Start(mood);
+            Start(Scene);
         }
 
         public Native.Rect Bounds { get { Native.GetWindowRect(hwnd, out var r); return r; } }
         int Px(double dip) => (int)Math.Round(dip * VisualTreeHelper.GetDpi(this).DpiScaleX);
-        void Move(int x, int y) => Native.SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        void Move(int x, int y) { Native.SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010); Fade(); }
 
         public void Dispose()
         {
@@ -130,31 +138,95 @@ namespace Deepfall
             Close();
         }
 
-        // ---- the action: the panel's mood, one-offs for events, a nap after three quiet minutes ----
-        public void Update(string act, bool urgent, bool dim)
+        // ---- the action: the panel's mood, a task's steps, one-offs for events, gestures, pastimes and sleep ----
+        // In a task (`shy`) every click goes through to what is below; the pet fades only while it is over the window being
+        // worked in (`over`, screen pixels) and stays clear on an empty part of the desktop.
+        public void Update(string act, bool urgent, bool shy, Native.Rect? over)
         {
-            if (hwnd != IntPtr.Zero) Native.ExStyle(hwnd, dim ? Native.ExTransparent : 0, dim ? 0 : Native.ExTransparent);
-            Opacity = dim ? 0.25 : 1;
+            if (hwnd != IntPtr.Zero) Native.ExStyle(hwnd, shy ? Native.ExTransparent : 0, shy ? 0 : Native.ExTransparent);
+            (this.shy, spot) = (shy, over);
+            Fade();
             if (urgent) cue = null;
-            mood = act;
-            if ((cue ?? act) != this.act) Start(cue ?? act);
+            if (act != mood)
+            {
+                if (act == "working") workFrom = Now; else if (mood == "working") (worked, work) = (Now - workFrom, null);
+                (mood, asleep, napAt) = (act, false, Now + 180);
+            }
+            Retarget();
         }
-        // A one-off for an event, played once and then back to the mood.
-        public void Flash(string act) { cue = act; Start(act); }
-        // Hover, a click or a drag wakes a napping pet.
-        public void Poke() { (napAt, awayAt) = (Now + 180, Now); if (napping) Start(act); Peek(false); }
+        void Fade() => Opacity = shy && spot is Native.Rect r && Pet.Overlaps(Bounds, r) ? 0.25 : 1;
+        // A task's step: typing, the pointer, the blackboard, drawing, the web, carrying files or sweating over an error; one
+        // of no kind, or one this skin lacks, is plain working.
+        public void Step(string? kind)
+        {
+            work = kind != null && Skin.Steps.TryGetValue(kind, out var s) && skin.Clips.ContainsKey(s) ? s : null;
+            Retarget();
+        }
+        // A one-off for an event, played once and then back to the mood; a task of 15 s or more that ends well stretches instead.
+        public void Flash(string act)
+        {
+            var longer = act == "done" && (mood == "working" ? Now - workFrom : worked) >= 15 && Has("stretch");
+            (worked, napAt) = (0, Now + 180);
+            Play(longer ? "stretch" : act);
+        }
+        // Hover, a click, a drag or the panel opening wakes a sleeping pet, which stretches once it slept, and ends a pastime;
+        // all but hover also end being petted. Hiding at an edge, it comes out.
+        public void Poke(bool hard = false)
+        {
+            (napAt, awayAt) = (Now + 180, Now);
+            if (asleep) { asleep = false; if (Has("stretch")) Play("stretch"); else Start(Scene); }
+            else if (napping) Start(act);
+            else if (cue is string c && (c == "eating" || c == "bubble" || hard && c == "petted")) { cue = null; Retarget(); }
+            Peek(false);
+        }
 
         double Now => clock.Elapsed.TotalSeconds;
+        bool Has(string name) => skin.Clips.ContainsKey(name);
         bool Playing => off.Count == 0 && !napping && IsVisible && motion() && SystemParameters.ClientAreaAnimation;
+        // What the mood shows: carried, its legs kick; in a task, the current step; hiding at the left or right edge, peeking
+        // round it; at rest, asleep once it fell asleep, the night lamp from 23:00 to 05:00, else idle.
+        string Scene
+        {
+            get
+            {
+                if (lifted && Has("picked_up")) return "picked_up";
+                if (mood == "working") return work ?? "working";
+                if (tucked && place.Edge != "top" && Has("peek_side")) return "peek_side";
+                if (mood != "idle") return mood;
+                if (asleep) return "sleep";
+                return Pet.Night(DateTime.Now.Hour) && Has("night_lamp") ? "night_lamp" : "idle";
+            }
+        }
+        // Plays what should show now, except that one step of a task gives way to another only after 1.5 s or a whole round.
+        void Retarget()
+        {
+            var want = cue ?? Scene;
+            if (want == act || Pet.Busy(want) && Pet.Busy(act) && Now - began < 1.5 && !looped) return;
+            Start(want);
+        }
+        void Play(string name, double seconds = 0) { (cue, cueEnd) = (name, seconds > 0 ? Now + seconds : 0); Start(name); }
+        // A rub over the top half of a pet at rest, out in the open with the panel away: petted for 2.5 s, then 3 s before the next.
+        void Felt(Point p)
+        {
+            var t = Now;
+            if (p.Y > ActualHeight / 2 || mood != "idle" || cue != null || held() || tucked || lifted || asleep || t < petAfter || !Has("petted")) { rub.Clear(); return; }
+            rub.RemoveAll(s => t - s.t > 1.2);
+            rub.Add((t, p.X));
+            if (!Pet.Rubbing(rub)) return;
+            rub.Clear();
+            (petAfter, napAt) = (t + 2.5 + 3, t + 180);
+            Play("petted", 2.5);
+        }
         // From the first frame; while it may not move, that frame stands still and a one-off has nothing to play.
         void Start(string name)
         {
             if (closed) return;
-            if (cue == name && !Playing) { cue = null; name = mood; }
-            (act, napping, napAt, looped) = (name, false, Now + 180, false);
+            napping = false;
+            if (cue == name && !Playing) { cue = null; name = Scene; }
+            (act, began, looped) = (name, Now, false);
             Halt();
             running = Playing;
-            var c = clip = skin.Clips.TryGetValue(name, out var found) ? found : skin.Clips["idle"];
+            var c = clip = skin.Clips.TryGetValue(name, out var found) || skin.Clips.TryGetValue(Skin.Fallback(name), out found) ? found : skin.Clips["idle"];
             if (atlasFile == c.File && atlas != null) { Show(0); return; }
             // The action's grid, read off the UI thread; the one before is let go at once.
             (atlas, atlasFile) = (null, null);
@@ -168,10 +240,12 @@ namespace Deepfall
             })));
         }
         void Halt() { gen++; timer.Stop(); then = null; }
-        // A broken action plays idle from then on; a broken idle gives up the skin.
+        // A broken action plays what stands in for it from then on; a broken idle gives up the skin.
         void Failed()
         {
-            if (act == "idle" || !skin.Clips.Remove(act)) { Broken?.Invoke(); return; }
+            var shown = Has(act) ? act : Has(Skin.Fallback(act)) ? Skin.Fallback(act) : "idle";
+            if (shown == "idle") { Broken?.Invoke(); return; }
+            skin.Clips.Remove(shown);
             Start(act);
         }
         void Show(int i)
@@ -180,13 +254,30 @@ namespace Deepfall
             pic.Source = Cut(atlas, clip, i);
             if (!running) return;
             var last = i == clip.Count - 1;
-            if (last && cue != null) { Wait(clip.Count > 1 ? clip.Delays[i] : 1, () => { cue = null; Start(mood); }); return; }
+            if (cue != null && (cueEnd > 0 ? Now >= cueEnd : last)) { Wait(clip.Count > 1 ? clip.Delays[i] : 1, () => { cue = null; Start(Scene); }); return; }
             if (clip.Count <= 1) return;
-            // A round of idle played: rest on its first frame for 12 to 18 seconds, or nap (no timer at all) after three quiet minutes.
-            if (i == 0 && looped && act == "idle")
+            // Asleep: still on its last frame, with no timer.
+            if (act == "sleep" && last) { napping = true; running = false; return; }
+            if (cue == null && Pet.Busy(act) && Scene != act && (Now - began >= 1.5 || looped)) { Start(Scene); return; }
+            // A round at rest played: what shows may have changed (the hour, the edge); else rest on its first frame for 12 to
+            // 18 seconds, by day now and then a pastime instead, or after three quiet minutes fall asleep (peeking, just stop).
+            if (i == 0 && looped && cue == null && (act == "idle" || act == "night_lamp" || act == "peek_side"))
             {
                 looped = false;
-                if (Now >= napAt) { napping = true; running = false; return; }
+                if (Now >= napAt)
+                {
+                    if (act != "peek_side" && Has("sleep")) { asleep = true; Start("sleep"); return; }
+                    napping = true; running = false; return;
+                }
+                if (Scene != act) { Start(Scene); return; }
+                var pastime = new[] { "eating", "bubble" }.Where(Has).ToArray();
+                if (act == "idle" && pastime.Length > 0 && rests + 1 >= this.pastime)
+                {
+                    (rests, this.pastime) = (0, random.Next(4, 7));
+                    Play(pastime[pastimes++ % pastime.Length]);
+                    return;
+                }
+                rests++;
                 Wait(12 + random.NextDouble() * 6, () => Show(1));
                 return;
             }
@@ -204,7 +295,7 @@ namespace Deepfall
             cue = null;
             Halt();
             running = false;
-            if (act != mood) Start(mood);
+            if (act != Scene) Start(Scene);
         }
         void OnSession(object? sender, SessionSwitchEventArgs e) => Dispatcher.BeginInvoke(new Action(() =>
         {
@@ -246,7 +337,7 @@ namespace Deepfall
         {
             if (place.Edge == null || tucked == hide || hwnd == IntPtr.Zero) return;
             Tuck(hide);
-            var (x, y) = Pet.Tuck(Target, Screen().work, place.Edge, hide, Px(4));
+            var (x, y) = Pet.Tuck(Target, Screen().work, place.Edge, hide, Px(4), Has("peek_side"));
             (from, to, glideAt) = ((Bounds.Left, Bounds.Top), (x, y), Now);
             glide.Start();
         }
@@ -254,6 +345,8 @@ namespace Deepfall
         {
             tucked = on;
             turn.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(on && place.Edge == "top" ? 180 : 0, TimeSpan.FromSeconds(0.18)));
+            flip.ScaleX = on && place.Edge == "left" && Has("peek_side") ? -1 : 1;
+            Retarget();
         }
         // Where it is going: the panel opens beside that, not beside a pet still sliding.
         public Native.Rect Target

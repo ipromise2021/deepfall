@@ -15,7 +15,13 @@ struct Clip {
 }
 
 struct Skin {
-    static let acts = ["idle", "listening", "thinking", "working", "wait", "done"]
+    // The bar's six, then a task's steps, the gestures and the pet's own pastimes (#589). A skin may have any of them
+    // past idle: a missing step plays working, anything else missing plays idle, and a gesture or pastime it lacks never starts.
+    static let acts = ["idle", "listening", "thinking", "working", "wait", "done", "typing", "pointing", "blackboard", "drawing", "surfing",
+                       "carrying", "sweating", "picked_up", "petted", "peek_side", "sleep", "night_lamp", "eating", "bubble", "stretch"]
+    // A task's step by its kind in the plugin's heartbeat (#586 actionKind).
+    static let steps = ["type": "typing", "point": "pointing", "code": "blackboard", "draw": "drawing", "web": "surfing", "carry": "carrying", "error": "sweating"]
+    static func fallback(_ act: String) -> String { steps.values.contains(act) ? "working" : "idle" }
     var clips: [String: Clip]
     let size: CGSize
 
@@ -130,8 +136,17 @@ final class PetWindow: NSPanel { override func constrainFrameRect(_ r: NSRect, t
 
 // A press moves the pet only past 3 points, so a shaky click stays a click; the window follows the pointer until the button is up.
 final class PetView: Surface {
-    var click = {}, drag = {}, drop = {}, context: (NSEvent) -> Void = { _ in }
-    private var press: (at: NSPoint, origin: NSPoint)?, moved = false
+    var click = {}, drag = {}, drop = {}, context: (NSEvent) -> Void = { _ in }, rub: (NSPoint) -> Void = { _ in }
+    private var press: (at: NSPoint, origin: NSPoint)?, moved = false, moves: NSTrackingArea?
+    // The pointer passing over it with no button down, for a rub (no permission: only over its own window).
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard moves == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseMoved, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        moves = area
+    }
+    override func mouseMoved(with e: NSEvent) { rub(convert(e.locationInWindow, from: nil)) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with e: NSEvent) { press = (NSEvent.mouseLocation, window?.frame.origin ?? .zero); moved = false }
     override func mouseDragged(with e: NSEvent) {
@@ -156,8 +171,13 @@ final class Mascot {
     private let view = PetView(), pic = CALayer(), reel = Reel()
     private(set) var skin: Skin?
     var clicked = {}, moved = {}, broken = {}, menu: (NSEvent, NSView) -> Void = { _, _ in }
-    private var act = "", base = "idle", cue: String?, clip: Clip?, gen = 0, looped = false
-    private var next: (Int, CGImage)?, due = false, timer: Timer?, napAt = 0.0, napping = false, running = false
+    private var act = "", base = "idle", cue: String?, cueEnd = 0.0, clip: Clip?, gen = 0, looped = false
+    private var next: (Int, CGImage)?, due = false, timer: Timer?, napAt = 0.0, napping = false, asleep = false, running = false
+    // #589: the task's step, when the action on screen began, when the task began and how long the last one took; the
+    // window being worked in (AppKit coordinates) and whether the pet keeps out of the way; carried by the pointer;
+    // a rub being felt and when the next may count; idle rounds rested since the last pastime.
+    private var work: String?, began = 0.0, workFrom = 0.0, worked = 0.0, spot: CGRect?, shy = false, lifted = false
+    private var rub = [(Double, CGFloat)](), petAfter = 0.0, rests = 0, pastime = 4, pastimes = 0
     private var off = Set<String>(), observers: [(NotificationCenter, NSObjectProtocol)] = [], closed = false
     // At an edge: the free area it hides in, whether it is tucked in now, and what holds it out (the bar open,
     // the pointer on it, a drag); out of the way of a full-screen window, it is off the screen and still.
@@ -183,9 +203,16 @@ final class Mascot {
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.button)
         view.setAccessibilityLabel("Deepfall 桌宠，点一下输入指令")
-        view.click = { [weak self] in self?.poke(); self?.clicked() }
-        view.drag = { [weak self] in self?.dragging = true; self?.moved() }
-        view.drop = { [weak self] in self?.dropped(); self?.moved() }
+        view.click = { [weak self] in self?.poke(hard: true); self?.clicked() }
+        // Picked up, its legs kick until it is put down.
+        view.drag = { [weak self] in
+            guard let self else { return }
+            if !lifted { (lifted, cue, asleep, napAt) = (true, nil, false, now + 180); retarget() }
+            dragging = true
+            moved()
+        }
+        view.drop = { [weak self] in self?.lifted = false; self?.dropped(); self?.retarget(); self?.moved() }
+        view.rub = { [weak self] p in self?.felt(p) }
         view.context = { [weak self] e in if let self { self.menu(e, self.view) } }
         view.hover = { [weak self] inside in
             guard let self else { return }
@@ -208,6 +235,8 @@ final class Mascot {
                 self?.refresh()
             }))
         }
+        // Moved (dragged, sliding at an edge, placed), it looks again whether it is over the window being worked in.
+        observers.append((nc, nc.addObserver(forName: NSWindow.didMoveNotification, object: win, queue: .main) { [weak self] _ in self?.fade() }))
         // Checked when another app comes forward or the space changes, and again once its animation has played.
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             observers.append((ws, ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -228,7 +257,8 @@ final class Mascot {
         pic.frame = view.bounds
         place()
         if !covered { win.orderFrontRegardless() }
-        start(cue ?? base)
+        napAt = now + 180
+        start(cue ?? scene)
         moved()
     }
     // Where the bar goes beside it, the whole pet even while it hides at an edge; none until the skin has loaded
@@ -262,33 +292,97 @@ final class Mascot {
         if holding { return ("thinking", false) }
         return (listening ? "listening" : "idle", false)
     }
-    // In a task or under a teaching frame the pet fades and lets every click through to what is below it.
-    func update(_ act: String, urgent: Bool, dim: Bool) {
-        win.ignoresMouseEvents = dim
-        win.alphaValue = dim ? 0.25 : 1
+    // In a task or under a teaching frame (`shy`) every click goes through to what is below; the pet fades only while it
+    // is over the window being worked in (`over`, AppKit coordinates) and stays clear on an empty part of the desktop.
+    func update(_ act: String, urgent: Bool, shy: Bool, over: CGRect?) {
+        (self.shy, spot) = (shy, over)
+        win.ignoresMouseEvents = shy
+        fade()
         if urgent { cue = nil }
-        base = act
-        if (cue ?? act) != self.act { start(cue ?? act) }
+        if act != base {
+            if act == "working" { workFrom = now } else if base == "working" { (worked, work) = (now - workFrom, nil) }
+            (base, asleep, napAt) = (act, false, now + 180)
+        }
+        retarget()
     }
-    // A one-off for an event, played once and then back to the bar's state.
-    func flash(_ act: String) { cue = act; start(act) }
-    // Hover, a click or a drag wakes a napping pet.
-    func poke() { napAt = now + 180; if napping { start(act) } }
+    func fade() { win.alphaValue = shy && (spot?.intersects(win.frame) ?? false) ? 0.25 : 1 }
+    // A task's step: typing, the pointer, the blackboard, drawing, the web, carrying files or sweating over an error;
+    // one of no kind, or one this skin lacks, is plain working.
+    func step(_ kind: String?) {
+        work = kind.flatMap { Skin.steps[$0] }.flatMap { has($0) ? $0 : nil }
+        retarget()
+    }
+    // A one-off for an event, played once and then back to the bar's state; a task of 15 s or more that ends well
+    // stretches instead of cheering.
+    func flash(_ act: String) {
+        let long = act == "done" && (base == "working" ? now - workFrom : worked) >= 15 && has("stretch")
+        (worked, napAt) = (0, now + 180)
+        play(long ? "stretch" : act)
+    }
+    // Hover, a click, a drag or the bar opening wakes a sleeping pet, which stretches once it slept, and ends a pastime;
+    // all but hover also end being petted.
+    func poke(hard: Bool = false) {
+        napAt = now + 180
+        if asleep { asleep = false; return has("stretch") ? play("stretch") : start(scene) }
+        if napping { return start(act) }
+        if let c = cue, ["eating", "bubble"].contains(c) || hard && c == "petted" { cue = nil; retarget() }
+    }
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private func has(_ act: String) -> Bool { skin?.clips[act] != nil }
+    static func night(_ hour: Int) -> Bool { hour >= 23 || hour < 5 }
+    static func busy(_ act: String) -> Bool { act == "working" || Skin.steps.values.contains(act) }
+    // What the bar's state shows: carried, its legs kick; in a task, the current step; hiding at the left or right edge,
+    // peeking round it; at rest, asleep once it fell asleep, the night lamp from 23:00 to 05:00, else idle.
+    private var scene: String {
+        if lifted, has("picked_up") { return "picked_up" }
+        if base == "working" { return work ?? "working" }
+        if tucked, dock != .top, has("peek_side") { return "peek_side" }
+        guard base == "idle" else { return base }
+        if asleep { return "sleep" }
+        return Mascot.night(Calendar.current.component(.hour, from: Date())) && has("night_lamp") ? "night_lamp" : "idle"
+    }
+    // Plays what should show now, except that one step of a task gives way to another only after 1.5 s or a whole round.
+    private func retarget() {
+        let want = cue ?? scene
+        guard want != act, !(Mascot.busy(want) && Mascot.busy(act) && now - began < 1.5 && !looped) else { return }
+        start(want)
+    }
+    private func play(_ act: String, for seconds: Double = 0) { (cue, cueEnd) = (act, seconds > 0 ? now + seconds : 0); start(act) }
+    // A rub: the pointer, no button down, going back and forth over the top half of a pet at rest, out in the open.
+    private func felt(_ p: NSPoint) {
+        let t = now
+        guard p.y >= view.bounds.midY, base == "idle", cue == nil, !held, !tucked, !lifted, !asleep, t >= petAfter, has("petted") else { rub = []; return }
+        rub = rub.filter { t - $0.0 <= 1.2 } + [(t, p.x)]
+        guard Mascot.rubbing(rub) else { return }
+        (rub, petAfter, napAt) = ([], t + 2.5 + 3, t + 180)
+        play("petted", for: 2.5)
+    }
+    // Within the samples kept (1.2 s), the pointer turned back at least 3 times over at least 36 points of travel.
+    static func rubbing(_ s: [(Double, CGFloat)]) -> Bool {
+        var turns = 0, path: CGFloat = 0, last: CGFloat = 0
+        for (a, b) in zip(s, s.dropFirst()) {
+            let dx = b.1 - a.1
+            guard abs(dx) >= 1 else { continue }
+            if last != 0, (dx > 0) != (last > 0) { turns += 1 }
+            (path, last) = (path + abs(dx), dx)
+        }
+        return turns >= 3 && path >= 36
+    }
     private var playing: Bool {
         off.isEmpty && !napping && win.occlusionState.contains(.visible) && !ProcessInfo.processInfo.isLowPowerModeEnabled
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && (UserDefaults.standard.object(forKey: "mascot.motion") as? Bool ?? true)
     }
     // From the first frame; while it may not move, that frame stands still and a one-off has nothing to play.
     private func start(_ name: String) {
+        napping = false
         var name = name
-        if cue == name, !playing { cue = nil; name = base }
-        (act, napping, napAt, looped) = (name, false, now + 180, false)
+        if cue == name, !playing { cue = nil; name = scene }
+        (act, began, looped) = (name, now, false)
         halt()
         running = playing
         guard let skin else { return }
-        clip = skin.clips[name] ?? skin.clips["idle"]
+        clip = skin.clips[name] ?? skin.clips[Skin.fallback(name)] ?? skin.clips["idle"]
         due = true
         fetch(0)
     }
@@ -304,10 +398,11 @@ final class Mascot {
             if self.due { self.advance() }
         }
     }
-    // A broken action plays idle from then on; a broken idle gives up the skin.
+    // A broken action plays what stands in for it from then on; a broken idle gives up the skin.
     private func failed() {
-        guard act != "idle", skin?.clips[act] != nil else { return broken() }
-        skin?.clips[act] = nil
+        let shown = has(act) ? act : has(Skin.fallback(act)) ? Skin.fallback(act) : "idle"
+        guard shown != "idle" else { return broken() }
+        skin?.clips[shown] = nil
         start(act)
     }
     private func advance() {
@@ -316,13 +411,28 @@ final class Mascot {
         pic.contents = image
         guard running else { return }
         let last = i == clip.count - 1
-        if last, cue != nil { return wait(clip.count > 1 ? clip.delays[i] : 1) { $0.cue = nil; $0.start($0.base) } }
+        if cue != nil, cueEnd > 0 ? now >= cueEnd : last { return wait(clip.count > 1 ? clip.delays[i] : 1) { $0.cue = nil; $0.start($0.scene) } }
         guard clip.count > 1 else { return }
-        // A round of idle played: rest on its first frame, holding no next frame, or nap after three quiet minutes.
-        if i == 0, looped, act == "idle" {
+        // Asleep: still on its last frame, with no timer and no picture held.
+        if act == "sleep", last { napping = true; running = false; reel.release(); return }
+        if cue == nil, Mascot.busy(act), scene != act, now - began >= 1.5 || looped { return start(scene) }
+        // A round at rest played: what shows may have changed (the hour, the edge); else rest on its first frame, holding
+        // no next frame, by day now and then a pastime instead, or after three quiet minutes fall asleep (peeking, just stop).
+        if i == 0, looped, cue == nil, ["idle", "night_lamp", "peek_side"].contains(act) {
             looped = false
-            if now >= napAt { napping = true; running = false; reel.release(); return }
+            if now >= napAt {
+                if act != "peek_side", has("sleep") { asleep = true; return start("sleep") }
+                napping = true; running = false; reel.release(); return
+            }
+            if scene != act { return start(scene) }
             cover()
+            let pastime = ["eating", "bubble"].filter(has)
+            if act == "idle", !pastime.isEmpty, (rests + 1) >= self.pastime {
+                let pick = pastime[pastimes % pastime.count]
+                (rests, self.pastime, pastimes) = (0, .random(in: 4...6), pastimes + 1)
+                return play(pick)
+            }
+            rests += 1
             return wait(.random(in: 12...18), tolerance: 3) { $0.due = true; $0.fetch(1) }
         }
         if last { looped = true }
@@ -344,12 +454,12 @@ final class Mascot {
         halt()
         running = false
         reel.release()
-        if act != base { start(base) }
+        if act != scene { start(scene) }
     }
 
     // At an edge it comes out while the bar is open, the pointer is on it or it is dragged, and tucks back in
     // 1.5 seconds after the last of these.
-    func hold(_ on: Bool) { if on != held { held = on; settle() } }
+    func hold(_ on: Bool) { if on != held { held = on; if on { poke(hard: true) }; settle() } }
     private func settle() {
         tuck?.invalidate()
         tuck = nil
@@ -357,15 +467,17 @@ final class Mascot {
         if held || hovering || dragging { return slide(false) }
         tuck = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.tuck = nil; self?.slide(true) }
     }
-    // Slides in 0.18 s; tucked under the top it hangs upside down, so its head is what shows.
+    // Slides in 0.18 s. Tucked under the top it hangs upside down, so its head is what shows; at the right edge it holds
+    // on and peeks round it, whole, and at the left the same mirrored; a skin without that peek hides half out of sight.
     private func slide(_ inside: Bool, animate: Bool = true) {
-        let to = dock.map { Mascot.docked(win.frame.origin, win.frame.size, $0, area, tucked: inside) } ?? win.frame.origin
+        let to = dock.map { Mascot.docked(win.frame.origin, win.frame.size, $0, area, tucked: inside, whole: has("peek_side")) } ?? win.frame.origin
         tucked = inside && dock != nil
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.18)
         CATransaction.setDisableActions(!animate)
-        pic.setAffineTransform(tucked && dock == .top ? CGAffineTransform(rotationAngle: .pi) : .identity)
+        pic.setAffineTransform(tucked && dock == .top ? CGAffineTransform(rotationAngle: .pi) : tucked && dock == .left && has("peek_side") ? CGAffineTransform(scaleX: -1, y: 1) : .identity)
         CATransaction.commit()
+        retarget()
         guard to != win.frame.origin else { return }
         guard animate else { return win.setFrameOrigin(to) }
         NSAnimationContext.runAnimationGroup { c in
@@ -467,14 +579,15 @@ final class Mascot {
         return !others.contains { $0.intersects(beyond) }
     }
     static func others(_ screen: NSScreen) -> [CGRect] { NSScreen.screens.filter { $0 != screen }.map(\.frame) }
-    // At an edge, along it where it was: out, against it inside the free area; tucked, past it until `peek` of it shows.
+    // At an edge, along it where it was: out, against it inside the free area; tucked, past it until `peek` of it shows,
+    // or (`whole`, peeking round the left or right edge) right against it.
     static let peek: CGFloat = 0.52
-    static func docked(_ o: CGPoint, _ size: CGSize, _ e: Edge, _ vf: CGRect, tucked: Bool) -> CGPoint {
+    static func docked(_ o: CGPoint, _ size: CGSize, _ e: Edge, _ vf: CGRect, tucked: Bool, whole: Bool = false) -> CGPoint {
         let x = min(max(o.x, vf.minX + margin), max(vf.minX + margin, vf.maxX - size.width - margin))
         let y = min(max(o.y, vf.minY + margin), max(vf.minY + margin, vf.maxY - size.height - margin))
         switch e {
-        case .left: return CGPoint(x: tucked ? vf.minX - size.width * (1 - peek) : vf.minX + margin, y: y)
-        case .right: return CGPoint(x: tucked ? vf.maxX - size.width * peek : vf.maxX - size.width - margin, y: y)
+        case .left: return CGPoint(x: tucked ? vf.minX - (whole ? 0 : size.width * (1 - peek)) : vf.minX + margin, y: y)
+        case .right: return CGPoint(x: tucked ? vf.maxX - size.width * (whole ? 1 : peek) : vf.maxX - size.width - margin, y: y)
         case .top: return CGPoint(x: x, y: tucked ? vf.maxY - size.height * peek : vf.maxY - size.height - margin)
         }
     }

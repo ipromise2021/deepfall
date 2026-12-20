@@ -242,6 +242,118 @@ public class PetTests
         foreach (var bad in new[] { "skin:", "skin:..", "skin:../x", "skin:.staging-" + id, "skin:" + id + "/..", "purple" }) Assert.Null(Shelf.Folder(bad, "S", "B"));
     }
 
+    // ---- #589: 21 actions, a task's steps, keeping out of the window worked in, gestures, pastimes and sleep ----
+    static string Repo()
+    {
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+            if (File.Exists(Path.Combine(d.FullName, "skins", "bluebell", "skin.json")) && Directory.Exists(Path.Combine(d.FullName, "native", "windows"))) return d.FullName;
+        throw new DirectoryNotFoundException("repository root");
+    }
+
+    [Fact]
+    public void TwentyOneActionsSevenStepsAndWhatStandsInForAMissingOne()
+    {
+        Assert.Equal(21, Skin.Acts.Distinct().Count());
+        Assert.Equal(new[] { "idle", "listening", "thinking", "working", "wait", "done" }, Skin.Acts.Take(6));
+        Assert.Equal(new[] { ("carry", "carrying"), ("code", "blackboard"), ("draw", "drawing"), ("error", "sweating"), ("point", "pointing"), ("type", "typing"), ("web", "surfing") },
+            Skin.Steps.OrderBy(p => p.Key).Select(p => (p.Key, p.Value)));
+        Assert.All(Skin.Steps.Values, v => Assert.Contains(v, Skin.Acts));
+        // A step a skin lacks plays working; a gesture, pastime or sleep it lacks plays idle.
+        Assert.All(Skin.Steps.Values, v => Assert.Equal("working", Skin.Fallback(v)));
+        foreach (var a in new[] { "picked_up", "petted", "peek_side", "sleep", "night_lamp", "eating", "bubble", "stretch", "wait" }) Assert.Equal("idle", Skin.Fallback(a));
+        Assert.True(Pet.Busy("working") && Pet.Busy("typing") && Pet.Busy("sweating") && !Pet.Busy("idle") && !Pet.Busy("done"));
+        // 蓝铃 ships all 21, one WebP each, sleep played once.
+        var m = Skin.Manifest(Path.Combine(Repo(), "skins", "bluebell"))!;
+        var states = (JObject)m["states"]!;
+        Assert.Equal(Skin.Acts.OrderBy(a => a), states.Properties().Select(p => p.Name).OrderBy(a => a));
+        Assert.All(Skin.Acts, a => Assert.Equal(a + ".webp", (string?)states[a]!["file"]));
+        Assert.False((bool)states["sleep"]!["loop"]!);
+        Assert.Equal("Deepfall contributors", (string?)m["author"]);
+        Assert.StartsWith("MIT", (string?)m["license"]);
+        Assert.StartsWith("MIT License", File.ReadAllText(Path.Combine(Repo(), "skins", "bluebell", "LICENSE-ARTWORK")));
+    }
+
+    [Fact]
+    public void AnOldSixActionSkinStillLoadsAndGetsNoNewAction()
+    {
+        var dir = Folder();
+        var six = new JObject();
+        foreach (var a in Skin.Acts.Take(6)) { Png(Path.Combine(dir, a + ".png"), 6 * 64, 64); six[a] = new JObject { ["file"] = a + ".png", ["columns"] = 6, ["count"] = 6, ["ms"] = 100 }; }
+        File.WriteAllText(Path.Combine(dir, "skin.json"), new JObject { ["states"] = six }.ToString());
+        var skin = Skin.Load(dir)!;
+        Assert.Equal(6, skin.Clips.Count);
+        Assert.All(Skin.Acts.Skip(6), a => Assert.False(skin.Clips.ContainsKey(a)));
+        Directory.Delete(dir, true);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void ThePetFadesOnlyOverTheWindowWorkedInAtAnyScale(int scale)
+    {
+        // DSH's Windows helper and this app are both per-monitor DPI aware: targetBounds and GetWindowRect are the same
+        // physical pixels, so at 200 % (a 4K screen) a 128-DIP pet is 256 pixels and the rectangles compare as they are.
+        var pet = R(1500 * scale, 300 * scale, 1500 * scale + 128 * scale, 300 * scale + 128 * scale);
+        var over = Pet.Bounds(JObject.Parse($"{{\"x\":{1400 * scale},\"y\":{200 * scale},\"w\":{400 * scale},\"h\":{300 * scale}}}"))!.Value;
+        Assert.Equal(R(1400 * scale, 200 * scale, 1800 * scale, 500 * scale), over);
+        Assert.True(Pet.Overlaps(pet, over));
+        // On an empty part of the desktop, or only touching the window's edge, it stays clear.
+        Assert.False(Pet.Overlaps(pet, R(0, 0, 1000 * scale, 800 * scale)));
+        Assert.False(Pet.Overlaps(pet, R(1628 * scale, 300 * scale, 2000 * scale, 600 * scale)));
+        // A second monitor to the left (negative pixels) works the same.
+        Assert.True(Pet.Overlaps(R(-300, 100, -44, 356), Pet.Bounds(JObject.Parse("{\"x\":-1920,\"y\":0,\"w\":1800,\"h\":1000}"))!.Value));
+        // Anything but four numbers with a size is no rectangle.
+        foreach (var bad in new[] { "{}", "{\"x\":1,\"y\":2,\"w\":0,\"h\":5}", "{\"x\":\"1\",\"y\":2,\"w\":3,\"h\":5}", "[1,2,3,4]" }) Assert.Null(Pet.Bounds(JToken.Parse(bad)));
+        Assert.Null(Pet.Bounds(null));
+        Assert.Equal(R(10, 20, 811, 621), Pet.Bounds(JObject.Parse("{\"x\":10.4,\"y\":20,\"w\":800.6,\"h\":600.6}")));
+    }
+
+    [Fact]
+    public void ARubIsBackAndForthOverTheHeadNotAPassingPointer()
+    {
+        (double, double)[] S(params double[] xs) => xs.Select((x, i) => (i * 0.05, x)).ToArray();
+        Assert.True(Pet.Rubbing(S(10, 30, 12, 32, 14)));
+        Assert.True(Pet.Rubbing(S(50, 40, 52, 41, 53, 40)));
+        // Passing over, too small, or too few turns.
+        Assert.False(Pet.Rubbing(S(0, 20, 40, 60, 80, 100)));
+        Assert.False(Pet.Rubbing(S(10, 14, 10, 14, 10, 14)));
+        Assert.False(Pet.Rubbing(S(10, 40, 10, 40)));
+        // Jitter under a DIP does not count as a turn.
+        Assert.False(Pet.Rubbing(S(10, 40, 40.5, 40, 40.5, 40)));
+    }
+
+    [Fact]
+    public void PeekingRoundASideEdgeIsWholeAndAgainstItTheTopStaysHalf()
+    {
+        var work = R(0, 0, 1920, 1040);
+        var pet = R(4, 400, 132, 528);
+        Assert.Equal((0, 400), Pet.Tuck(pet, work, "left", true, 4, whole: true));
+        Assert.Equal((1920 - 128, 400), Pet.Tuck(pet, work, "right", true, 4, whole: true));
+        Assert.Equal((900, -64), Pet.Tuck(R(900, 4, 1028, 132), work, "top", true, 4, whole: true));
+        // Out again it is margin inside, as before; a skin without the peek hides by half.
+        Assert.Equal((4, 400), Pet.Tuck(pet, work, "left", false, 4, whole: true));
+        Assert.Equal((-64, 400), Pet.Tuck(pet, work, "left", true, 4));
+        Assert.Equal((3840 - 256, 600), Pet.Tuck(R(3000, 600, 3256, 856), R(0, 0, 3840, 2100), "right", true, 8, whole: true));
+    }
+
+    [Fact]
+    public void TheNightLampIsFrom2300To0500()
+    {
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 23 }, Enumerable.Range(0, 24).Where(Pet.Night));
+    }
+
+    [Fact]
+    public void BothMenusOfferTheMacsReadyMadeLine()
+    {
+        Assert.Equal("看看我在忙啥", Pet.Glance);
+        var repo = Repo();
+        Assert.Contains("Item(Pet.Glance, Ui.SymbolRegular.Eye24, panel.Glance)", File.ReadAllText(Path.Combine(repo, "native", "windows", "src", "App.cs")));
+        Assert.Contains("Submit(Pet.GlanceLine, true)", File.ReadAllText(Path.Combine(repo, "native", "windows", "src", "Panel.cs")));
+        var mac = File.ReadAllText(Path.Combine(repo, "native", "main.swift"));
+        Assert.Contains("Act(text: \"" + Pet.GlanceLine + "\"", mac);
+        Assert.Contains("look.name = \"" + Pet.Glance + "\"", mac);
+    }
+
 #if NETFRAMEWORK
     // WPF's own PNG decoder and cropping, as the pet plays a grid; a community atlas cut into strips.
     static string Grid(string path, int w, int h, int columns, int count)
@@ -315,6 +427,203 @@ public class PetTests
         Assert.True(ui.Join(TimeSpan.FromSeconds(30)));
         Assert.Null(error);
         Directory.Delete(dir, true);
+    }
+
+    // ---- #589 on a real pet window (net48, on a UI thread of its own): what plays, when, and that sleep holds still ----
+    static readonly System.Reflection.BindingFlags Own = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+    static T Get<T>(object o, string name) => (T)o.GetType().GetField(name, Own)!.GetValue(o)!;
+    static void Set(object o, string name, object? v) => o.GetType().GetField(name, Own)!.SetValue(o, v);
+    static object? Call(object o, string name, params object[] args) => o.GetType().GetMethod(name, Own, null, args.Select(a => a.GetType()).ToArray(), null)!.Invoke(o, args);
+    static double Now(object o) => (double)o.GetType().GetProperty("Now", Own)!.GetValue(o)!;
+    static void Pump(double seconds)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+        t.Tick += (_, __) => { t.Stop(); frame.Continue = false; };
+        t.Start();
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+    static void OnUi(Action body)
+    {
+        Exception? error = null;
+        var ui = new System.Threading.Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            dispatcher.BeginInvoke(new Action(() => { try { body(); } catch (Exception e) { error = e; } finally { dispatcher.InvokeShutdown(); } }));
+            System.Windows.Threading.Dispatcher.Run();
+        });
+        ui.SetApartmentState(System.Threading.ApartmentState.STA);
+        ui.Start();
+        Assert.True(ui.Join(TimeSpan.FromSeconds(60)));
+        if (error != null) throw new Exception("on the UI thread", error);
+    }
+    // A skin of the given actions, each a 6-frame grid of 32-pixel cells.
+    static string Pack(params string[] acts)
+    {
+        var dir = Folder();
+        var states = new JObject();
+        foreach (var a in acts) { Grid(Path.Combine(dir, a + ".png"), 6 * 32, 32, 6, 6); states[a] = new JObject { ["file"] = a + ".png", ["columns"] = 6, ["count"] = 6, ["ms"] = 60 }; }
+        File.WriteAllText(Path.Combine(dir, "skin.json"), new JObject { ["states"] = states }.ToString());
+        return dir;
+    }
+
+    [Fact]
+    public void OnARealPetStepsAreLimitedGesturesPlayAndSleepHoldsItsLastFrame()
+    {
+        var full = Pack(Skin.Acts);
+        OnUi(() =>
+        {
+            var place = new PetPlace();
+            var pet = new Mascot(full, Skin.Load(full)!, place, () => true, () => false, new System.Windows.Controls.ContextMenu());
+            string Act() => Get<string>(pet, "act");
+            var rest = Pet.Night(DateTime.Now.Hour) ? "night_lamp" : "idle";
+            Assert.Equal(rest, Act());
+            // A task: every click goes through; clear on an empty desktop, 25 % only over the window worked in.
+            pet.Update("working", true, true, null);
+            Assert.Equal(("working", 1.0), (Act(), pet.Opacity));
+            var b = pet.Bounds;
+            pet.Update("working", true, true, R(b.Left - 50, b.Top - 50, b.Right + 50, b.Bottom + 50));
+            Assert.Equal(0.25, pet.Opacity);
+            pet.Update("working", true, true, R(b.Right + 10, b.Top, b.Right + 400, b.Bottom));
+            Assert.Equal(1.0, pet.Opacity);
+            // Steps: the first gives way only after 1.5 s (or a whole round); then each in turn, unknown ones as working.
+            pet.Step("type");
+            Assert.Equal("working", Act());
+            Set(pet, "began", Now(pet) - 2);
+            pet.Step("type");
+            Assert.Equal("typing", Act());
+            pet.Step("web");
+            Assert.Equal("typing", Act());
+            Set(pet, "began", Now(pet) - 2);
+            Call(pet, "Retarget");
+            Assert.Equal("surfing", Act());
+            foreach (var (kind, act) in new[] { ("point", "pointing"), ("code", "blackboard"), ("draw", "drawing"), ("carry", "carrying"), ("error", "sweating"), ("open", "working") })
+            {
+                Set(pet, "began", Now(pet) - 2);
+                pet.Step(kind);
+                Assert.Equal(act, Act());
+            }
+            // Leaving the task is at once; a task of 15 s or more that ends well stretches, a short one cheers.
+            Set(pet, "workFrom", Now(pet) - 20);
+            pet.Update("idle", false, false, null);
+            Assert.Equal((rest, 1.0), (Act(), pet.Opacity));
+            pet.Flash("done");
+            Assert.Equal("stretch", Act());
+            pet.Update("working", true, false, null);
+            pet.Update("idle", false, false, null);
+            pet.Flash("done");
+            Assert.Equal("done", Act());
+            pet.Update("idle", true, false, null);
+            // Picked up, its legs kick; put down, back to rest.
+            Set(pet, "lifted", true);
+            Call(pet, "Retarget");
+            Assert.Equal("picked_up", Act());
+            Set(pet, "lifted", false);
+            Call(pet, "Retarget");
+            Assert.Equal(rest, Act());
+            // A rub on the top half: petted, ended by a click; on the bottom half, nothing.
+            var top = pet.ActualHeight / 4;
+            foreach (var x in new[] { 10.0, 30, 10, 30, 10 }) Call(pet, "Felt", new System.Windows.Point(x, pet.ActualHeight * 0.9));
+            Assert.Null(Get<string?>(pet, "cue"));
+            foreach (var x in new[] { 10.0, 30, 10, 30, 10 }) Call(pet, "Felt", new System.Windows.Point(x, top));
+            Assert.Equal(("petted", "petted"), (Get<string?>(pet, "cue"), Act()));
+            pet.Poke(true);
+            Assert.Equal((null, rest), (Get<string?>(pet, "cue"), Act()));
+            // Hiding at the right edge it peeks round it; at the left, mirrored; at the top, upside down as before.
+            place.Edge = "right";
+            Call(pet, "Tuck", true);
+            Assert.Equal(("peek_side", 1.0), (Act(), Get<System.Windows.Media.ScaleTransform>(pet, "flip").ScaleX));
+            place.Edge = "left";
+            Call(pet, "Tuck", true);
+            Assert.Equal(("peek_side", -1.0), (Act(), Get<System.Windows.Media.ScaleTransform>(pet, "flip").ScaleX));
+            Call(pet, "Tuck", false);
+            Assert.Equal((rest, 1.0), (Act(), Get<System.Windows.Media.ScaleTransform>(pet, "flip").ScaleX));
+            place.Edge = "top";
+            Call(pet, "Tuck", true);
+            Assert.Equal(rest, Act());
+            Call(pet, "Tuck", false);
+            place.Edge = null;
+            // Asleep: sleep plays once and stays on its last frame with no timer; a touch wakes it with a stretch.
+            Set(pet, "asleep", true);
+            Call(pet, "Retarget");
+            Assert.Equal("sleep", Act());
+            for (var i = 0; i < 100 && Get<string?>(pet, "atlasFile")?.EndsWith("sleep.png") != true; i++) Pump(0.05);
+            Call(pet, "Halt");
+            Set(pet, "running", true);
+            Call(pet, "Show", 5);
+            Assert.True(Get<bool>(pet, "napping"));
+            Assert.False(Get<System.Windows.Threading.DispatcherTimer>(pet, "timer").IsEnabled);
+            pet.Poke();
+            Assert.Equal(("stretch", false), (Act(), Get<bool>(pet, "napping")));
+            pet.Dispose();
+        });
+        // An old six-action skin: no step, gesture, peek or sleep of its own, and never a blank pet.
+        var six = Pack("idle", "listening", "thinking", "working", "wait", "done");
+        OnUi(() =>
+        {
+            var place = new PetPlace();
+            var pet = new Mascot(six, Skin.Load(six)!, place, () => true, () => false, new System.Windows.Controls.ContextMenu());
+            string Act() => Get<string>(pet, "act");
+            Assert.Equal("idle", Act());
+            pet.Update("working", true, true, null);
+            Set(pet, "began", Now(pet) - 2);
+            pet.Step("type");
+            Assert.Equal("working", Act());
+            pet.Update("idle", false, false, null);
+            Set(pet, "lifted", true);
+            Call(pet, "Retarget");
+            Assert.Equal("idle", Act());
+            Set(pet, "lifted", false);
+            foreach (var x in new[] { 10.0, 30, 10, 30, 10 }) Call(pet, "Felt", new System.Windows.Point(x, 2.0));
+            Assert.Null(Get<string?>(pet, "cue"));
+            place.Edge = "left";
+            Call(pet, "Tuck", true);
+            Assert.Equal(("idle", 1.0), (Act(), Get<System.Windows.Media.ScaleTransform>(pet, "flip").ScaleX));
+            // A cue the skin lacks still shows idle.
+            Set(pet, "cue", "petted");
+            Call(pet, "Start", "petted");
+            for (var i = 0; i < 100 && Get<string?>(pet, "atlasFile") == null; i++) Pump(0.05);
+            Assert.EndsWith("idle.png", Get<string?>(pet, "atlasFile"));
+            pet.Dispose();
+        });
+        Directory.Delete(full, true);
+        Directory.Delete(six, true);
+    }
+
+    // The installer's own 21 grids (made by packaging/build-windows.ps1 before these tests run in CI), each read on a
+    // worker thread and every frame cut on a UI thread, with its colours and soft edges as the WebP decoded.
+    [Fact]
+    public void TheShippedTwentyOneGridsDecodeAndPlay()
+    {
+        var dir = Path.Combine(Repo(), "dist", "windows", "stage", "skins", "bluebell");
+        if (!Directory.Exists(dir)) { Assert.Null(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")); return; }
+        var skin = Skin.Load(dir)!;
+        Assert.Equal(Skin.Acts.OrderBy(a => a), skin.Clips.Keys.OrderBy(a => a));
+        Assert.Equal(435, skin.Clips.Values.Sum(c => c.Count));
+        var grids = skin.Clips.ToDictionary(p => p.Key, p => System.Threading.Tasks.Task.Run(() => Mascot.Decode(p.Value)).Result);
+        OnUi(() =>
+        {
+            foreach (var (act, clip) in skin.Clips.Select(p => (p.Key, p.Value)))
+            {
+                var soft = 0;
+                long blue = 0, red = 0;
+                for (var i = 0; i < clip.Count; i++)
+                {
+                    var frame = Mascot.Cut(grids[act], clip, i);
+                    Assert.Equal((256, 256), (frame.PixelWidth, frame.PixelHeight));
+                    var px = new byte[256 * 256 * 4];
+                    frame.CopyPixels(px, 256 * 4, 0);
+                    Assert.Equal(0, px[3]);
+                    for (var o = 0; o < px.Length; o += 4)
+                    {
+                        if (px[o + 3] > 0 && px[o + 3] < 255) soft++;
+                        if (px[o + 3] == 255) { blue += px[o]; red += px[o + 2]; }
+                    }
+                }
+                Assert.True(blue > red, act + " is blue, not swapped");
+                Assert.True(soft > 0, act + " keeps soft edges");
+            }
+        });
     }
 
     [Fact]
