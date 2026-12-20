@@ -6,7 +6,7 @@ What changed for people using Deepfall, newest first. The date under each headin
 
 ## What's new in 0.18.0
 
-<sub>[v0.18.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.18.0)</sub>
+<sub>2026-12-20 · [v0.18.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.18.0)</sub>
 
 - **Faster clicks, and documents open in one step.** With animations on, a click now takes about 0.33 s instead of about 0.6 s (over 40% faster), and the animations stay on by default. Opening an app, or a local file in an app, is one step; when the file is already open, the old window is closed and the file read again, so an edited document never shows its old content. Measured: opening a file in WPS went from about 20 s to about 9 s, reopening after an edit from 89 s to 61 s, and setting an alarm from about 20 s to about 15 s on average.
 - **One-tap actions and a local notebook.** A saved line can get a name in Settings and become a one-tap action: type or say the name and it runs. Fill-ins are asked for in a short form under the panel, and the clipboard is shown to you before it is used. The notebook holds up to 12 lines, stays on this Mac, can be viewed and edited in Settings, and goes along once with the first line of each new conversation; anything that looks like a password, code or key is not stored.
