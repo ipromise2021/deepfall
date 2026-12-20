@@ -122,6 +122,12 @@ final class Reel {
     }
 }
 
+// The sides of a screen's free area the pet can hide behind, half out of sight; never the bottom, where the Dock is.
+enum Edge: Int { case left = 1, right, top }
+
+// Left where it is put, even past the top of the screen when it hides there.
+final class PetWindow: NSPanel { override func constrainFrameRect(_ r: NSRect, to s: NSScreen?) -> NSRect { r } }
+
 // A press moves the pet only past 3 points, so a shaky click stays a click; the window follows the pointer until the button is up.
 final class PetView: Surface {
     var click = {}, drag = {}, drop = {}, context: (NSEvent) -> Void = { _ in }
@@ -146,18 +152,22 @@ final class Mascot {
     // The import in progress; clearing it (an update accepted, the app quitting) makes its late result go unused.
     static var importing: UUID?
     let dir: URL
-    let win = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 128, height: 128), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let win = PetWindow(contentRect: NSRect(x: 0, y: 0, width: 128, height: 128), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let view = PetView(), pic = CALayer(), reel = Reel()
     private(set) var skin: Skin?
     var clicked = {}, moved = {}, broken = {}, menu: (NSEvent, NSView) -> Void = { _, _ in }
     private var act = "", base = "idle", cue: String?, clip: Clip?, gen = 0, looped = false
     private var next: (Int, CGImage)?, due = false, timer: Timer?, napAt = 0.0, napping = false, running = false
     private var off = Set<String>(), observers: [(NotificationCenter, NSObjectProtocol)] = [], closed = false
+    // At an edge: the free area it hides in, whether it is tucked in now, and what holds it out (the bar open,
+    // the pointer on it, a drag); out of the way of a full-screen window, it is off the screen and still.
+    private(set) var dock: Edge?, tucked = false, covered = false
+    private var area = CGRect.zero, held = false, hovering = false, dragging = false, tuck: Timer?
 
     init(_ dir: URL) {
         self.dir = dir
         win.level = .floating
-        win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
         (win.backgroundColor, win.isOpaque, win.hasShadow) = (.clear, false, false)
         // In the frames' own space, Core Animation takes each as it is instead of converting it on the main thread;
         // the window server matches the window to the display.
@@ -174,10 +184,14 @@ final class Mascot {
         view.setAccessibilityRole(.button)
         view.setAccessibilityLabel("Deepfall 桌宠，点一下输入指令")
         view.click = { [weak self] in self?.poke(); self?.clicked() }
-        view.drag = { [weak self] in self?.moved() }
+        view.drag = { [weak self] in self?.dragging = true; self?.moved() }
         view.drop = { [weak self] in self?.dropped(); self?.moved() }
         view.context = { [weak self] e in if let self { self.menu(e, self.view) } }
-        view.hover = { [weak self] inside in if inside { self?.poke() } }
+        view.hover = { [weak self] inside in
+            guard let self else { return }
+            if inside { poke() }
+            if inside != hovering { hovering = inside; settle() }
+        }
         // Each stop signal is kept apart from its way back, so a screen waking never cancels a lock still on.
         let ws = NSWorkspace.shared.notificationCenter, dn = DistributedNotificationCenter.default(), nc = NotificationCenter.default
         let signals: [(NotificationCenter, String, String, Bool)] = [
@@ -194,6 +208,13 @@ final class Mascot {
                 self?.refresh()
             }))
         }
+        // Checked when another app comes forward or the space changes, and again once its animation has played.
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            observers.append((ws, ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.cover()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self?.cover() }
+            }))
+        }
         Reel.queue.async { [weak self, dir] in
             let skin = Skin(dir)
             DispatchQueue.main.async { self?.attach(skin) }
@@ -206,14 +227,19 @@ final class Mascot {
         win.setContentSize(skin.size)
         pic.frame = view.bounds
         place()
-        win.orderFrontRegardless()
+        if !covered { win.orderFrontRegardless() }
         start(cue ?? base)
         moved()
     }
-    // Where the bar goes beside it; none until the skin has loaded.
-    var frame: NSRect? { skin == nil ? nil : win.frame }
+    // Where the bar goes beside it, the whole pet even while it hides at an edge; none until the skin has loaded
+    // or while a full-screen window has it off the screen.
+    var frame: NSRect? {
+        guard skin != nil, !covered else { return nil }
+        return NSRect(origin: dock.map { Mascot.docked(win.frame.origin, win.frame.size, $0, area, tucked: false) } ?? win.frame.origin, size: win.frame.size)
+    }
     func close() {
         closed = true
+        tuck?.invalidate()
         halt()
         reel.release()
         for (center, o) in observers { center.removeObserver(o) }
@@ -295,6 +321,7 @@ final class Mascot {
         if i == 0, looped, act == "idle" {
             looped = false
             if now >= napAt { napping = true; running = false; reel.release(); return }
+            cover()
             return wait(.random(in: 12...18), tolerance: 3) { $0.due = true; $0.fetch(1) }
         }
         if last { looped = true }
@@ -319,26 +346,83 @@ final class Mascot {
         if act != base { start(base) }
     }
 
+    // At an edge it comes out while the bar is open, the pointer is on it or it is dragged, and tucks back in
+    // 1.5 seconds after the last of these.
+    func hold(_ on: Bool) { if on != held { held = on; settle() } }
+    private func settle() {
+        tuck?.invalidate()
+        tuck = nil
+        guard dock != nil else { return }
+        if held || hovering || dragging { return slide(false) }
+        tuck = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.tuck = nil; self?.slide(true) }
+    }
+    // Slides in 0.18 s; tucked under the top it hangs upside down, so its head is what shows.
+    private func slide(_ inside: Bool, animate: Bool = true) {
+        let to = dock.map { Mascot.docked(win.frame.origin, win.frame.size, $0, area, tucked: inside) } ?? win.frame.origin
+        tucked = inside && dock != nil
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.18)
+        CATransaction.setDisableActions(!animate)
+        pic.setAffineTransform(tucked && dock == .top ? CGAffineTransform(rotationAngle: .pi) : .identity)
+        CATransaction.commit()
+        guard to != win.frame.origin else { return }
+        guard animate else { return win.setFrameOrigin(to) }
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = 0.18
+            c.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            win.animator().setFrame(NSRect(origin: to, size: win.frame.size), display: false)
+        }
+    }
+    // Off the screen and still while the front app fills the pet's screen; back when it no longer does.
+    func cover() {
+        guard skin != nil, !closed else { return }
+        var on = false
+        let mid = NSPoint(x: area.midX, y: area.midY)
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(), app.bundleIdentifier != "com.apple.finder",
+           let screen = NSScreen.screens.first(where: { $0.frame.contains(mid) }), let top = NSScreen.screens.first?.frame.maxY,
+           let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            let s = screen.frame
+            on = Mascot.fills(list, pid: app.processIdentifier, screen: CGRect(x: s.minX, y: top - s.maxY, width: s.width, height: s.height))
+        }
+        covering(on)
+    }
+    func covering(_ on: Bool) {
+        guard on != covered else { return }
+        covered = on
+        if on { off.insert("full"); tuck?.invalidate(); tuck = nil; win.orderOut(nil) } else { off.remove("full"); win.orderFrontRegardless() }
+        refresh()
+        moved()
+    }
+
     // The screen it was last dropped on, at the same share of that screen's free area; with that screen gone, the
     // main screen's bottom right above the Dock, the old place kept for when it comes back.
     func place() {
         let d = UserDefaults.standard, size = win.frame.size, last = d.string(forKey: "mascot.screen")
         if let screen = NSScreen.screens.first(where: { displayNumber($0).map(String.init) == last }),
-           let at = (d.dictionary(forKey: "mascot.at") as? [String: [Double]])?[last ?? ""], at.count == 2 {
-            win.setFrameOrigin(Mascot.origin(at, size, screen.visibleFrame))
+           let at = (d.dictionary(forKey: "mascot.at") as? [String: [Double]])?[last ?? ""], at.count >= 2 {
+            area = screen.visibleFrame
+            dock = at.count > 2 ? Edge(rawValue: Int(at[2])).flatMap { Mascot.open($0, screen.frame, Mascot.others(screen)) ? $0 : nil } : nil
+            win.setFrameOrigin(Mascot.origin(at, size, area))
         } else if let vf = NSScreen.screens.first?.visibleFrame {
+            (area, dock) = (vf, nil)
             win.setFrameOrigin(NSPoint(x: vf.maxX - size.width - 16, y: vf.minY + 16))
         }
+        slide(dock != nil && !held && !hovering, animate: false)
+        cover()
     }
     // Only a drop by the user is remembered, never a placement by the program.
     private func dropped() {
         let f = win.frame
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: f.midX, y: f.midY)) }) ?? win.screen,
               let id = displayNumber(screen).map(String.init) else { return }
-        let o = Mascot.snap(f, screen.visibleFrame), d = UserDefaults.standard
-        win.setFrameOrigin(o)
+        let vf = screen.visibleFrame, edge = Mascot.edge(f, vf, screen.frame, others: Mascot.others(screen), was: dock)
+        let o = edge.map { Mascot.docked(f.origin, f.size, $0, vf, tucked: false) } ?? Mascot.snap(f, vf), d = UserDefaults.standard
+        (area, dock, dragging, hovering) = (vf, edge, false, false)
+        tuck?.invalidate()
+        if edge == nil { win.setFrameOrigin(o) }
+        slide(edge != nil && !held, animate: edge != nil)
         var at = d.dictionary(forKey: "mascot.at") ?? [:]
-        at[id] = Mascot.share(o, f.size, screen.visibleFrame)
+        at[id] = Mascot.share(o, f.size, vf) + (edge.map { [Double($0.rawValue)] } ?? [])
         d.set(at, forKey: "mascot.at")
         d.set(id, forKey: "mascot.screen")
     }
@@ -360,6 +444,39 @@ final class Mascot {
         }
         return CGPoint(x: axis(f.minX, f.width, vf.minX, vf.maxX), y: axis(f.minY, f.height, vf.minY, vf.maxY))
     }
+    // The edge a drop lands on: within 24 points of the left, right or top of the free area (32 to stay at the one it
+    // is at), the nearest of them; never one another screen continues past, where the hidden half would show.
+    static func edge(_ f: CGRect, _ vf: CGRect, _ sf: CGRect, others: [CGRect], was: Edge?) -> Edge? {
+        let reach: CGFloat = was == nil ? 24 : 32
+        return [(Edge.left, f.minX - vf.minX), (.right, vf.maxX - f.maxX), (.top, vf.maxY - f.maxY)]
+            .filter { $0.1 <= reach && open($0.0, sf, others) }.min { $0.1 < $1.1 }?.0
+    }
+    static func open(_ e: Edge, _ sf: CGRect, _ others: [CGRect]) -> Bool {
+        let beyond = e == .left ? CGRect(x: sf.minX - 1, y: sf.minY, width: 1, height: sf.height)
+            : e == .right ? CGRect(x: sf.maxX, y: sf.minY, width: 1, height: sf.height) : CGRect(x: sf.minX, y: sf.maxY, width: sf.width, height: 1)
+        return !others.contains { $0.intersects(beyond) }
+    }
+    static func others(_ screen: NSScreen) -> [CGRect] { NSScreen.screens.filter { $0 != screen }.map(\.frame) }
+    // At an edge, along it where it was: out, against it inside the free area; tucked, past it until `peek` of it shows.
+    static let peek: CGFloat = 0.52
+    static func docked(_ o: CGPoint, _ size: CGSize, _ e: Edge, _ vf: CGRect, tucked: Bool) -> CGPoint {
+        let x = min(max(o.x, vf.minX + margin), max(vf.minX + margin, vf.maxX - size.width - margin))
+        let y = min(max(o.y, vf.minY + margin), max(vf.minY + margin, vf.maxY - size.height - margin))
+        switch e {
+        case .left: return CGPoint(x: tucked ? vf.minX - size.width * (1 - peek) : vf.minX + margin, y: y)
+        case .right: return CGPoint(x: tucked ? vf.maxX - size.width * peek : vf.maxX - size.width - margin, y: y)
+        case .top: return CGPoint(x: x, y: tucked ? vf.maxY - size.height * peek : vf.maxY - size.height - margin)
+        }
+    }
+    // Any window of the front app covering the whole screen (`screen` in window-list coordinates, top left first):
+    // a full-screen app, a borderless player or a remote desktop. The desktop and Deepfall's own windows never count.
+    static func fills(_ windows: [[String: Any]], pid: pid_t, screen: CGRect) -> Bool {
+        windows.contains { w in
+            (w[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid && w[kCGWindowLayer as String] as? Int == 0
+                && ((w[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }?.insetBy(dx: -1, dy: -1).contains(screen) ?? false)
+        }
+    }
+
     // The bar with what hangs under it (`stack` tall in all), centred on the pet: above it in the lower half of the
     // screen, below it near the top, the other side when only that one has room; whole inside the free area. Its top left.
     static func anchor(width: CGFloat, stack: CGFloat, pet: CGRect, in vf: CGRect, gap: CGFloat = 8) -> CGPoint {

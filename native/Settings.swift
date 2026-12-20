@@ -110,9 +110,11 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     }
     func relaunch() {
         setup.activate { [weak self] ok in
+            self?.setup.keepAccount = false
             guard !ok else { return }
             UserDefaults.standard.removeObject(forKey: "settings.reopen")
             self?.busy = "后台没有重启成功，请重试。"
+            self?.app.say("后台没有重启成功，请重试")
         }
     }
 
