@@ -51,17 +51,57 @@ jobs:
         shell: pwsh
         env: { FEED_URL: '${{ inputs.feed-url }}' }
         run: pwsh packaging/build-windows.ps1 -Out dist/windows -FeedUrl "$env:FEED_URL"
-      - name: Offline plugin install and merged config on Windows
+      - name: Offline plugin upgrade over a replaced install, and merged config on Windows
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $stage = (Resolve-Path dist/windows/stage).Path
-          $env:DSH_HOME = Join-Path $env:RUNNER_TEMP 'df-home'
+          # The panel's own environment (Host.Run): its home, pnpm store and cache inside one data folder.
+          $data = Join-Path $env:RUNNER_TEMP 'df-data'
+          $env:DSH_HOME = "$data\home"; $env:DSH_AGENTS_HOME = "$data\home\agents"; $env:PNPM_HOME = "$data\pnpm"; $env:pnpm_config_cache_dir = "$data\pnpm\cache"
           $env:PATH = "$stage\node;$stage\host\node_modules\.bin;$env:PATH"
+          $node = "$stage\node\node.exe"
           $bin = "$stage\host\node_modules\@deepseek-ai\dsh\lib\bin.js"
           $tgz = (Get-ChildItem "$stage\plugin\dsh-flash-control-*.tgz").FullName
-          & "$stage\node\node.exe" $bin plugin --profile deepfall add $tgz --config.update-notifier=false
-          & "$stage\node\node.exe" $bin --profile deepfall --dump-config > dump-config.txt 2> dump-config.err
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $prof = "$env:DSH_HOME\profiles\deepfall"
+          # The previous release, installed from its own current\plugin, with the user's data beside it.
+          $old = Join-Path $env:RUNNER_TEMP 'df-old'
+          New-Item -ItemType Directory -Force "$old\unpacked", "$old\current\plugin", "$env:DSH_HOME\storage" | Out-Null
+          $tar = "$env:SystemRoot\System32\tar.exe"
+          & $tar -xzf $tgz -C "$old\unpacked"
+          $manifest = "$old\unpacked\package\package.json"
+          (Get-Content $manifest -Raw) -replace '(?m)^  "version": "[^"]+"', '  "version": "0.18.1"' | Set-Content -NoNewline $manifest
+          & $tar -czf "$old\current\plugin\dsh-flash-control-0.18.1.tgz" -C "$old\unpacked" package
+          & $node $bin plugin --profile deepfall add "$old\current\plugin\dsh-flash-control-0.18.1.tgz" --config.update-notifier=false
+          'keep' | Set-Content "$env:DSH_HOME\storage\deepfall_blocklist.json"
+          if (-not (Select-String "$prof\package.json" -Pattern 'dsh-flash-control-0.18.1.tgz' -SimpleMatch)) { throw 'old package not recorded' }
+          # Velopack replaces current: the old package is gone while package.json and the lockfile still name it.
+          Remove-Item -Recurse -Force "$old\current"
+          # Control, on a copy of the profile's files: adding the new package straight over that record.
+          $control = Join-Path $env:RUNNER_TEMP 'df-control'
+          New-Item -ItemType Directory -Force "$control\profiles\deepfall" | Out-Null
+          Get-ChildItem $prof -File | Copy-Item -Destination "$control\profiles\deepfall"
+          $env:DSH_HOME = $control
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $node $bin plugin --profile deepfall add $tgz --config.update-notifier=false *> control.txt
+          "control without clearing: exit $LASTEXITCODE, ENOENT lines $(@(Select-String control.txt -Pattern 'ENOENT' -SimpleMatch).Count)"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:DSH_HOME = "$data\home"
+          # The panel's own clearing (Modules.Prepare in the shipped Deepfall.exe), then DSH's install of this release.
+          $prepare = { param($exe, $dir, $store, $version) [void][Reflection.Assembly]::LoadFrom($exe); [Deepfall.Modules]::Prepare($dir, $store, $version) }
+          $cleared = powershell -NoProfile -Command $prepare -args "$stage\Deepfall.exe", $prof, $env:PNPM_HOME, $version
+          if ("$cleared" -ne 'True') { throw "Prepare: $cleared" }
+          if ((Test-Path "$prof\node_modules") -or (Test-Path "$prof\pnpm-lock.yaml")) { throw 'node_modules or lockfile left' }
+          if (Select-String "$prof\package.json" -Pattern 'dsh-flash-control' -SimpleMatch) { throw 'old dependency left' }
+          & $node $bin plugin --profile deepfall add $tgz --config.update-notifier=false
+          $installed = (Get-Content "$prof\node_modules\dsh-flash-control\package.json" -Raw | ConvertFrom-Json).version
+          if ($installed -ne $version) { throw "installed $installed, expected $version" }
+          if ("$(Get-Content "$env:DSH_HOME\storage\deepfall_blocklist.json")" -ne 'keep') { throw 'user data touched' }
+          $again = powershell -NoProfile -Command $prepare -args "$stage\Deepfall.exe", $prof, $env:PNPM_HOME, $version
+          if ("$again" -ne 'False') { throw "second launch reinstalls: $again" }
+          "upgrade 0.18.1 -> $version over a replaced install: ok"
+          & $node $bin --profile deepfall --dump-config > dump-config.txt 2> dump-config.err
           if ($LASTEXITCODE) { Get-Content dump-config.err; throw "dump-config exit $LASTEXITCODE" }
           $warn = Select-String -Path dump-config.err -Pattern 'warn' -SimpleMatch
           if ($warn) { $warn; throw 'dump-config warnings' }

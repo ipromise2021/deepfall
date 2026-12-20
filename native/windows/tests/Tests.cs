@@ -106,42 +106,79 @@ public class CoreTests
         Assert.EndsWith(Path.Combine("Deepfall", "Data"), Paths.Data);
     }
 
-    // An old node_modules from the shared %LOCALAPPDATA%\pnpm store goes, the user's data beside it stays.
+    // Before the plugin goes in again, the profile's node_modules, lockfile and dependencies on a package that is
+    // gone are cleared; the rest of package.json and the user's data beside it stay.
     [Fact]
-    public void ANodeModulesFromAnotherPnpmStoreIsRebuiltAndNothingElseIsTouched()
+    public void AnUpgradeClearsWhatPnpmRebuildsAndNothingElse()
     {
         var root = Path.Combine(Path.GetTempPath(), "df-pnpm-" + Guid.NewGuid().ToString("N"));
         var data = Path.Combine(root, "Deepfall", "Data");
         var store = Path.Combine(data, "pnpm");
         var profile = Path.Combine(data, "home", "profiles", "deepfall");
         var modules = Path.Combine(profile, "node_modules");
-        var kept = new[] { Path.Combine(profile, "package.json"), Path.Combine(profile, "dsh.config.yml"), Path.Combine(data, "home", "storage", "deepfall_blocklist.json"),
+        var manifest = Path.Combine(profile, "package.json");
+        var lockfile = Path.Combine(profile, "pnpm-lock.yaml");
+        var oldTgz = Path.Combine(root, "DeepfallApp", "current", "plugin", "dsh-flash-control-0.18.1.tgz");
+        var kept = new[] { Path.Combine(profile, "dsh.config.yml"), Path.Combine(profile, "pnpm-workspace.yaml"), Path.Combine(data, "home", "storage", "deepfall_blocklist.json"),
             Path.Combine(data, "home", "logs", "host.log"), Path.Combine(data, "panel.json"), Path.Combine(data, "memo.json") };
-        void Manifest(string? storeDir) =>
-            File.WriteAllText(Path.Combine(modules, ".modules.yaml"), storeDir == null ? "storeDir: [unreadable" : new Newtonsoft.Json.Linq.JObject { ["layoutVersion"] = 5, ["storeDir"] = storeDir, ["virtualStoreDir"] = ".pnpm" }.ToString());
-        void Fresh(string? storeDir)
+        void Installed(string version, string? storeDir, bool gone = true)
         {
             Directory.CreateDirectory(Path.Combine(modules, "dsh-flash-control"));
-            File.WriteAllText(Path.Combine(modules, "dsh-flash-control", "package.json"), "{\"version\":\"0.18.0\"}");
-            Manifest(storeDir);
+            File.WriteAllText(Path.Combine(modules, "dsh-flash-control", "package.json"), "{\"version\":\"" + version + "\"}");
+            File.WriteAllText(Path.Combine(modules, ".modules.yaml"), storeDir == null ? "storeDir: [unreadable" : new Newtonsoft.Json.Linq.JObject { ["layoutVersion"] = 5, ["storeDir"] = storeDir, ["virtualStoreDir"] = ".pnpm" }.ToString());
+            File.WriteAllText(lockfile, "lockfileVersion: '9.0'\n");
+            var dependencies = new Newtonsoft.Json.Linq.JObject { ["dsh-flash-control"] = "file:" + oldTgz, ["left-pad"] = "^1.3.0" };
+            if (gone) dependencies["gone"] = "link:../missing";
+            File.WriteAllText(manifest, new Newtonsoft.Json.Linq.JObject
+            {
+                ["name"] = "dsh-profile-deepfall", ["private"] = true,
+                ["dependencies"] = dependencies,
+                ["optionalDependencies"] = new Newtonsoft.Json.Linq.JObject { ["here"] = "file:" + Path.GetDirectoryName(oldTgz) },
+                ["dsh"] = new Newtonsoft.Json.Linq.JObject { ["profile"] = new Newtonsoft.Json.Linq.JObject { ["bundles"] = new Newtonsoft.Json.Linq.JArray("dsh-base"), ["since"] = "2026-12-20T00:00:00Z" } },
+            }.ToString());
         }
-        foreach (var f in kept) { Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, "keep"); }
+        void Cleared()
+        {
+            Assert.False(Directory.Exists(modules));
+            Assert.False(File.Exists(lockfile));
+            var json = Newtonsoft.Json.Linq.JObject.Load(new Newtonsoft.Json.JsonTextReader(new StringReader(File.ReadAllText(manifest))) { DateParseHandling = Newtonsoft.Json.DateParseHandling.None });
+            Assert.Equal(new[] { "left-pad" }, ((Newtonsoft.Json.Linq.JObject)json["dependencies"]!).Properties().Select(p => p.Name));
+            Assert.Equal("^1.3.0", (string?)json["dependencies"]!["left-pad"]);
+            Assert.NotNull(json["optionalDependencies"]!["here"]);
+            Assert.Equal("dsh-base", (string?)json["dsh"]!["profile"]!["bundles"]![0]);
+            Assert.Equal("2026-12-20T00:00:00Z", (string?)json["dsh"]!["profile"]!["since"]);
+            Assert.All(kept, f => Assert.Equal("keep", File.ReadAllText(f)));
+        }
+        foreach (var f in kept.Append(oldTgz)) { Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, "keep"); }
 
-        Fresh(Path.Combine(root, "pnpm", "store", "v11"));
-        Assert.True(Modules.FromOtherStore(modules, store));
-        Assert.True(Modules.Reset(modules, store));
-        Assert.False(Directory.Exists(modules));
-        Assert.All(kept, f => Assert.Equal("keep", File.ReadAllText(f)));
+        // The same version from this store, its package still there: nothing to do, nothing touched.
+        Installed("0.18.1", Path.Combine(store, "store", "v11"), gone: false);
+        Assert.False(Modules.Prepare(profile, store, "0.18.1"));
+        Assert.True(File.Exists(lockfile));
+        Assert.Equal("0.18.1", Modules.Installed(modules));
 
-        Fresh(Path.Combine(store, "store", "v11"));
-        Assert.False(Modules.Reset(modules, store));
-        Assert.True(File.Exists(Path.Combine(modules, "dsh-flash-control", "package.json")));
+        // The upgrade replaced the folder with the old package: package.json and the lockfile still name it.
+        Installed("0.18.1", Path.Combine(store, "store", "v11"));
+        File.Delete(oldTgz);
+        Assert.True(Modules.Prepare(profile, store, "0.18.2"));
+        Cleared();
+        // Nothing installed is installed next, and clearing again changes nothing.
+        Assert.True(Modules.Prepare(profile, store, "0.18.2"));
+        Cleared();
 
-        Manifest(null);
-        Assert.True(Modules.Reset(modules, store));
-        Assert.False(Directory.Exists(modules));
-        Assert.False(Modules.Reset(modules, store));
-        Assert.All(kept, f => Assert.Equal("keep", File.ReadAllText(f)));
+        // The old package missing at the same version still means a reinstall.
+        Installed("0.18.1", Path.Combine(store, "store", "v11"), gone: false);
+        Assert.True(Modules.Prepare(profile, store, "0.18.1"));
+        Cleared();
+
+        // A node_modules linked from the shared %LOCALAPPDATA%\pnpm store, or with an unreadable record, is rebuilt.
+        foreach (var other in new[] { Path.Combine(root, "pnpm", "store", "v11"), null })
+        {
+            Installed("0.18.2", other);
+            Assert.True(Modules.FromOtherStore(modules, store));
+            Assert.True(Modules.Prepare(profile, store, "0.18.2"));
+            Cleared();
+        }
         Directory.Delete(root, true);
     }
 

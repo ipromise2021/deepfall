@@ -157,18 +157,23 @@ namespace Deepfall
         void Find() { asked = Guid.NewGuid().ToString(); found.Children.Clear(); Say("正在找…"); panel.Send(new { action = "find", text = search.Text, id = asked }); }
         public void Found(JArray items)
         {
-            Apps(found, items, "加入", a => panel.Send(new { action = "block", text = a.ToString() }), null);
+            Apps(found, items, "加入", a => panel.Send(new { action = "block", text = a.ToString() }), null,
+                a => (string?)a["id"] is string id && panel.Blocked.OfType<JObject>().Any(b => (string?)b["id"] == id));
             Say(items.Count == 0 ? "没找到，换个名字试试。" : "找到 " + items.Count + " 个，点「加入」放进禁止名单。");
         }
 
-        // One row per app: its name, its path or id on hover, and one action at the right.
-        static void Apps(Panel list, JArray apps, string verb, Action<JObject> act, string? empty)
+        // One row per app: its name, its path or id on hover, and one action at the right; a found app already on
+        // the list, or just added, shows a greyed 「已加入」.
+        static void Apps(Panel list, JArray apps, string verb, Action<JObject> act, string? empty, Func<JObject, bool>? added = null)
         {
             list.Children.Clear();
             foreach (var a in apps.OfType<JObject>())
             {
                 var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4), ToolTip = (string?)a["id"] };
-                var button = Act(verb, () => act(a));
+                Ui.Button? button = null;
+                void Added() { button!.Content = "已加入"; button.IsEnabled = false; }
+                button = Act(verb, () => { act(a); if (added != null) Added(); });
+                if (added?.Invoke(a) == true) Added();
                 DockPanel.SetDock(button, Dock.Right);
                 row.Children.Add(button);
                 row.Children.Add(new TextBlock { Text = (string?)a["name"], FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });

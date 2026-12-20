@@ -69,20 +69,12 @@ namespace Deepfall
             if (mine == generation) ui.Post(_ => Failed?.Invoke("后台已退出。"), null);
         }
 
-        // DSH's own plugin install, offline from the package this release carries, only when its version changed.
+        // DSH's own plugin install, offline from the package this release carries, only when it has to go in again.
         async Task InstallPlugin()
         {
             var tgz = Directory.GetFiles(Path.Combine(App, "plugin"), "dsh-flash-control-*.tgz").Single();
             var version = Path.GetFileNameWithoutExtension(tgz).Substring("dsh-flash-control-".Length);
-            var modules = Path.Combine(Paths.Home, "profiles", "deepfall", "node_modules");
-            var installed = Path.Combine(modules, "dsh-flash-control");
-            var current = File.Exists(Path.Combine(installed, "package.json"))
-                ? (string?)JObject.Parse(File.ReadAllText(Path.Combine(installed, "package.json")))["version"] : null;
-            if (current == version) return;
-            // Dependencies linked from another pnpm store (installed before Deepfall kept its own) are rebuilt whole.
-            Modules.Reset(modules, Paths.Pnpm);
-            // pnpm takes a same-version copy as current even with files missing: start from a clean folder.
-            if (Directory.Exists(installed)) Directory.Delete(installed, true);
+            if (!Modules.Prepare(Path.Combine(Paths.Home, "profiles", "deepfall"), Paths.Pnpm, version)) return;
             var add = Run(new[] { Dsh, "plugin", "--profile", "deepfall", "add", tgz, "--config.update-notifier=false" }, null);
             await Task.Run(() => add.WaitForExit(300_000));
             if (!add.HasExited || add.ExitCode != 0) { Kill(add); throw new Exception("Deepfall 插件没装上，看一眼日志：" + Paths.Log); }

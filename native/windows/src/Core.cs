@@ -1,6 +1,6 @@
-// Plain logic with no window or device: paths, the panel's preferences and theme choice, the pnpm store
-// check, the recording format, speech segmentation, the pipe's lines and the yield target. The offline
-// tests compile this file alone.
+// Plain logic with no window or device: paths, the panel's preferences and theme choice, clearing the way
+// for the plugin install, the recording format, speech segmentation, the pipe's lines and the yield target.
+// The offline tests compile this file alone.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -50,13 +50,39 @@ namespace Deepfall
             Normalize(choice) == Dark || Normalize(choice) == Follow && appsUseLightTheme is int light && light == 0;
     }
 
-    // pnpm records in node_modules\.modules.yaml (JSON since pnpm 9) the store its packages are linked from, and
-    // refuses to link from another (ERR_PNPM_UNEXPECTED_STORE). Earlier Windows builds used the shared
-    // %LOCALAPPDATA%\pnpm store; such a node_modules, or one whose record cannot be read, is rebuilt from scratch,
-    // the reinstall pnpm itself asks for. Only that folder goes: the profile's settings, block list, notebook,
-    // logs and key live outside it.
+    // The profile's plugin install, which pnpm rebuilds from scratch whenever the plugin has to go in again: a
+    // different or missing version, a node_modules linked from another pnpm store (pnpm records that store in
+    // node_modules\.modules.yaml, JSON since pnpm 9, and refuses to link from another: ERR_PNPM_UNEXPECTED_STORE),
+    // or a dependency on a local package that is gone. An upgrade replaces the folder holding the old .tgz while
+    // package.json and pnpm-lock.yaml still name it, and pnpm resolves those first and fails with ENOENT. So the
+    // node_modules, the lockfile and those dependencies go before the new package is added; the rest of
+    // package.json, and the profile's settings, block list, notebook, logs and key, stay.
     public static class Modules
     {
+        public const string Plugin = "dsh-flash-control";
+        static readonly string[] Sections = { "dependencies", "devDependencies", "optionalDependencies" };
+
+        // True when the plugin has to be installed, with the way already cleared.
+        public static bool Prepare(string profile, string store, string version)
+        {
+            var modules = Path.Combine(profile, "node_modules");
+            if (Installed(modules) == version && !FromOtherStore(modules, store) && Stale(profile, false).Count == 0) return false;
+            if (Directory.Exists(modules)) Directory.Delete(modules, true);
+            var lockfile = Path.Combine(profile, "pnpm-lock.yaml");
+            if (File.Exists(lockfile)) File.Delete(lockfile);
+            var stale = Stale(profile, true);
+            var json = stale.FirstOrDefault()?.Root;
+            foreach (var p in stale) p.Remove();
+            if (json != null) File.WriteAllText(Path.Combine(profile, "package.json"), json.ToString(Formatting.Indented) + "\n");
+            return true;
+        }
+
+        public static string? Installed(string modules)
+        {
+            var manifest = Path.Combine(modules, Plugin, "package.json");
+            try { return File.Exists(manifest) ? (string?)Read(manifest)["version"] : null; } catch (JsonException) { return null; }
+        }
+
         public static bool FromOtherStore(string modules, string store)
         {
             var manifest = Path.Combine(modules, ".modules.yaml");
@@ -64,12 +90,26 @@ namespace Deepfall
             try { var linked = (string?)JObject.Parse(File.ReadAllText(manifest))["storeDir"]; return linked != null && !Paths.Inside(linked, store); }
             catch (Exception e) when (e is JsonException || e is ArgumentException || e is NotSupportedException) { return true; }
         }
-        public static bool Reset(string modules, string store)
+
+        // The package.json dependencies on a local file: or link: package that no longer exists, and with plugin the
+        // plugin's own entry; none when package.json is missing or unreadable.
+        static List<JProperty> Stale(string profile, bool plugin)
         {
-            if (!FromOtherStore(modules, store)) return false;
-            Directory.Delete(modules, true);
-            return true;
+            var manifest = Path.Combine(profile, "package.json");
+            JObject json;
+            try { if (!File.Exists(manifest)) return new List<JProperty>(); json = Read(manifest); } catch (JsonException) { return new List<JProperty>(); }
+            return Sections.Select(s => json[s]).OfType<JObject>().SelectMany(d => d.Properties())
+                .Where(p => plugin && p.Name == Plugin || p.Value.Type == JTokenType.String && Missing(profile, (string)p.Value!)).ToList();
         }
+
+        static bool Missing(string profile, string spec)
+        {
+            if (!spec.StartsWith("file:") && !spec.StartsWith("link:")) return false;
+            try { var target = Path.GetFullPath(Path.Combine(profile, spec.Substring(5))); return !File.Exists(target) && !Directory.Exists(target); }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException) { return true; }
+        }
+
+        static JObject Read(string path) => JObject.Load(new JsonTextReader(new StringReader(File.ReadAllText(path))) { DateParseHandling = DateParseHandling.None });
     }
 
     // The canonical WAV DSH's speech service accepts: a 44-byte header, 16 kHz mono PCM16.
