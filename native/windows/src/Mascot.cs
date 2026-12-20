@@ -283,15 +283,21 @@ namespace Deepfall
         }
 
         // ---- pictures ----
-        // The grid, checked to hold every cell; frozen, so it is read on a worker thread and shown on the UI thread.
+        // The grid, checked to hold every cell, read on a worker thread and shown on the UI thread. A decoder's frame,
+        // even frozen, still asks its decoder (bound to the worker thread) whenever it is frozen into a cut frame, so
+        // only its pixels leave here: copied once, in the premultiplied BGRA the screen draws, into a frozen bitmap of
+        // their own.
         public static BitmapSource Decode(Clip c)
         {
             using var f = File.OpenRead(c.File);
-            var b = new PngBitmapDecoder(f, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+            var b = new PngBitmapDecoder(f, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
             var (x, y, w, h) = c.Cell(c.Count - 1);
             if (b.PixelWidth < x + w || b.PixelHeight < y + h) throw new Refusal("网格比图片大");
-            b.Freeze();
-            return b;
+            var pixels = new byte[b.PixelWidth * b.PixelHeight * 4];
+            new FormatConvertedBitmap(b, PixelFormats.Pbgra32, null, 0).CopyPixels(pixels, b.PixelWidth * 4, 0);
+            var grid = BitmapSource.Create(b.PixelWidth, b.PixelHeight, b.DpiX, b.DpiY, PixelFormats.Pbgra32, null, pixels, b.PixelWidth * 4);
+            grid.Freeze();
+            return grid;
         }
         public static BitmapSource Cut(BitmapSource atlas, Clip c, int i)
         {
