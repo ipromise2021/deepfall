@@ -107,6 +107,7 @@ jobs:
           $warn = Select-String -Path dump-config.err -Pattern 'warn' -SimpleMatch
           if ($warn) { $warn; throw 'dump-config warnings' }
           if (-not (Select-String -Path dump-config.txt -Pattern 'cua-windows' -SimpleMatch)) { throw 'cua-windows row missing' }
+          if (-not (Select-String -Path dump-config.txt -Pattern 'quietForMs: 300' -SimpleMatch)) { throw 'activate quietForMs 300 missing' }
       - name: Privacy scan (sources and package)
         shell: pwsh
         run: |

@@ -4,6 +4,20 @@
 
 What changed for people using Deepfall, newest first. The date under each heading is the release date (UTC), and the link next to it is that release's page with its installers. Versions before 0.14.0 are on the [releases page](https://github.com/kingcharleslzy-ai/deepfall/releases).
 
+## What's new in 0.20.0
+
+<sub>2026-12-20 · [v0.20.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.20.0)</sub>
+
+- **Deepfall for Windows (Windows 10/11, x64).** The same DeepSeek Flash desktop control, floating input bar, tap-once voice and block list, with Bluebell too, and one short menu from the notification-area icon and from a right click on her. It installs for the current user, with no administrator rights and no Node.js or DSH to install first. The installer has no commercial Windows code-signing certificate for now, so the first run may show “Windows protected your PC”: click More info → Run anyway. This first version has no office document conversion engine; you can still work in office apps through their windows.
+- **Bluebell steps aside for full screen.** With a full-screen video, a borderless player or a full-screen remote desktop in front, she leaves the screen and stops moving, and comes back when it ends. The same on the Mac and on Windows.
+- **Peekaboo at the left, right and top edges.** Drop her near one of those edges and she slides in, half showing; hover and she comes out, move away and she slips back. A click, the shortcut or speaking brings her out at once, and the input bar opens beside the whole of her. At the top edge she hangs upside down so her face shows. The bottom edge and edges shared with another screen are left alone.
+- **One piece of frosted glass on the Mac.** The grey box under the input field is gone; text, the caret and the hint sit right on the glass, clearer in light and dark.
+- **A short menu.** The menu bar icon and a right click on Bluebell keep only show or hide the panel, quick actions, teach me this once, stop or continue a task, “upgrade now” when a new version is ready, Bluebell or the capsule, settings, restart the background and quit. Theme, motion, thinking level, block list, notebook, permissions, updates and uninstall are in Settings.
+- **One rule for the front.** An app Deepfall opens for the task comes to the front once so you can see it; an app that was already open keeps working in the background and never takes your window; saying “open” or “switch to” brings it forward. The wait for your keyboard to go quiet before bringing an app forward is 0.3 seconds instead of 1, and it still never cuts in while you type.
+- **Follow-ups go on in the same window.** From the second line on, a line that names no other app carries on in the window the last line used, read for the model as soon as you press Return; a plain “open X” line takes the local shortcut on later lines too. A new conversation, a block list change or that app quitting starts afresh.
+- **Bluebell cheers when a task is done.** When a task that used the desktop ends well, she plays her happy one-off once, cut short by anything new; not after an error or a stop.
+- **Upgrading from 0.19.0, 0.18.0 or 0.17.0 (Mac):** the app finds the new version by itself; click 安装更新 (Install Update) once and your account and settings stay as they are.
+
 ## What's new in 0.19.0
 
 <sub>2026-12-20 · [v0.19.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.19.0)</sub>

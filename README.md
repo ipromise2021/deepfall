@@ -10,6 +10,7 @@
   <img src="https://img.shields.io/badge/macOS-15.4%2B-111111?logo=apple&logoColor=white" alt="macOS 15.4+">
   <img src="https://img.shields.io/badge/Apple%20Silicon-Intel-0A84FF" alt="Apple Silicon | Intel">
   <img src="https://img.shields.io/badge/Apple-Notarized-34C759?logo=apple&logoColor=white" alt="Notarized">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4" alt="Windows 10 | 11 x64">
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT">
 </p>
 
@@ -17,6 +18,8 @@
   <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Deepfall-macOS%20%E6%9C%80%E6%96%B0%E7%89%88%20.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" height="56" alt="下载最新版 Deepfall（.dmg）"></a>
   <br>
   <sub>约 5.5 MB · 打开发布页，点里面的 <code>.dmg</code> 文件</sub>
+  <br>
+  <sub>Windows 10／11（x64）：同一发布页里的 <code>Deepfall-Setup-win-x64.exe</code>，见 <a href="#windows-版">Windows 版</a></sub>
 </p>
 
 <p align="center">
@@ -26,6 +29,7 @@
 - **苹果官方公证，双击直开。** 安装包带 Apple Developer ID 签名并通过苹果公证，下载后双击就能打开，不用终端，也不用管理员权限。
 - **Apple 芯片和 Intel 都支持。** 一个约 5.5 MB 的通用安装包，macOS 15.4 及以上的 Mac 都能装。
 - **专为 DeepSeek Flash 调优的中文桌控。** 中文界面，直接说中文就行；只围着这一个模型打磨：点得准、跑得快，你一接手它就让。
+- **Windows 10／11 也能用。** 从 0.20.0 起同时提供 Windows 版（x64）安装包，同一套桌控、语音和桌宠蓝铃。
 
 <p align="center">
   <img src="assets/hero-demo.gif" width="800" alt="Deepfall 实拍动图：在屏幕顶部的小窗里让它设一个闹钟，它自己打开“时钟”，把时间改成上午 8:30、标签填“产品评审”，保存后在小窗里回报结果">
@@ -47,7 +51,7 @@
 
 做到一半想改主意？直接再说一句“换成青岛，保留这张图”，它会停稳、重新看窗口，按新要求接着做。说“停”“停下”“取消”就是叫停。
 
-**最新 0.19.0**：桌面上住进一只会动的蓝铃（Bluebell），输入条和回复贴着她弹出；新增“跟随系统／浅色／深色”三种外观。[全部更新记录 →](CHANGELOG.md)
+**最新 0.20.0**：首次推出 Windows 版；蓝铃在 Mac 和 Windows 上都会全屏时自动隐身、拖到屏幕左右上边躲猫猫；Mac 输入条变成一体的磨砂玻璃，菜单精简到常用几行；新打开的软件亮相一次、已开着的照常在后台做，连着追问时接着在上一句的窗口里做。[全部更新记录 →](CHANGELOG.md)
 
 <p align="center">
   <img src="assets/v019-bluebell-light.png" width="48%" alt="浅色主题：桌面上坐着蓝发女仆装、带鱼尾的小桌宠蓝铃，她头顶弹出白色磨砂玻璃输入条，里面写着“想让我帮你做什么？”，右边是发送和麦克风按钮">
@@ -76,7 +80,7 @@
 | **打字** | <img src="assets/02-panel-typing.png" width="400" alt="打字态：输入框里写着“算一下 19 乘 23”，右侧是发送按钮和麦克风"> | 回车或点蓝色箭头发送，<kbd>⇧</kbd> + 回车换行，<kbd>Esc</kbd> 退出。 |
 | **悬停收起** | <img src="assets/03-panel-hover-fold.png" width="400" alt="鼠标悬停时小窗左上角出现 × 按钮"> | 鼠标移上去，左上角出现 ×。点它或再按一次快捷键：收起并关麦，**正在做的任务不受影响**。 |
 | **简洁回复气泡** | <img src="assets/05-panel-reply-bubble.png" width="400" alt="小窗下方展开回复气泡：19 乘 23 等于 437。"> | 答案展开在小窗下面，一句话说清。纯操作类任务不弹气泡，只亮 2 秒“已完成”。 |
-| **顶栏菜单** | <img src="assets/01-tray-menu.png" width="260" alt="顶部菜单栏的 Deepfall 菜单：唤醒语音、输入指令、实时查看操作与代码、设置…、检查系统授权、结束对话、退出 Deepfall"> | 唤醒语音、输入指令、实时查看操作与代码、设置…（<kbd>⌘</kbd> + <kbd>,</kbd>）、检查系统授权、结束对话、退出 Deepfall。有回复时还会多出“查看最近回复”“复制最近回复”。 |
+| **顶栏菜单** | 点菜单栏图标或右键蓝铃，是同一份菜单 | 只留常用的几行：唤出小窗／收起小窗（标着快捷键）、快捷动作（存过才出现）、这次只教我、停止当前任务／继续（有任务时才出现）、立即升级到新版（真有新版时才出现）、切换回极简胶囊／开启桌面宠物蓝铃、设置…（<kbd>⌘</kbd> + <kbd>,</kbd>）、重启后台、退出 Deepfall。外观主题、蓝铃动效和导入、思考等级、禁止名单、小本子、权限、检查更新、卸载都在设置里。 |
 
 ## 为什么不只是套壳
 
@@ -99,7 +103,7 @@ Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/de
 
 ## 安装
 
-支持 macOS 15.4 及以上，Apple Silicon 和 Intel 双架构。无需管理员权限，无需先安装 DSH、Homebrew 或 Node.js。
+Mac 版支持 macOS 15.4 及以上，Apple Silicon 和 Intel 双架构。无需管理员权限，无需先安装 DSH、Homebrew 或 Node.js。Windows 版见下面的 [Windows 版](#windows-版)。
 
 ### 方式一（推荐，零终端）：下载 `.dmg`
 
@@ -120,6 +124,16 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/latest/downloa
 ```
 
 安装器会校验发布包，缺 Node.js 时装一份只给 Deepfall 用的独立运行时，装好专用 DSH 宿主（0.3.0-rc.3）和插件，把 `Deepfall.app` 放进 `~/Applications` 并启动。需要能访问 GitHub、npm 和 DeepSeek，缺 Node 时还要访问 nodejs.org。重跑同一条命令就是重装。
+
+### Windows 版
+
+支持 Windows 10 和 Windows 11 的 64 位（x64）电脑，装在当前用户下，不需要管理员权限，也不用另装 Node.js 或 DSH。
+
+1. 打开 [最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)，下载 **`Deepfall-Setup-win-x64.exe`**（约 220 MB，运行所需的一切都在里面）。
+2. 双击安装。安装包是开源构建，暂时没有 Windows 商业代码签名，第一次运行如果出现“Windows 已保护你的电脑”，点 **「更多信息 → 仍要运行」** 即可。
+3. 装好后右下角托盘出现 Deepfall 图标，桌面上是蓝铃。按 <kbd>Alt</kbd> + <kbd>空格</kbd> 或点蓝铃开始说话、打字；托盘图标和右键蓝铃是同一份菜单：显示或收起小窗、继续任务、停止当前任务、切回极简胶囊、设置…、重启后台、退出 Deepfall。
+
+和 Mac 版的不同：首版不带办公文档转换引擎（仍可以直接在 WPS、Office 的界面里操作），命令行用 PowerShell，DeepSeek 密钥存在 Windows 凭据管理器里。
 
 ### 连上 DeepSeek
 
@@ -156,17 +170,16 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 | 你想 | 这样做 |
 | --- | --- |
 | 开口下指令 | 按 <kbd>⌥</kbd> + <kbd>空格</kbd>，直接说。停顿约 1.5 秒自动成句。 |
-| 打字下指令 | 点一下小窗，或在菜单里选“输入指令”，也可以双击“应用程序”里的 Deepfall。 |
+| 打字下指令 | 点一下小窗（蓝铃模式点蓝铃），或在菜单里选“唤出小窗”，也可以双击“应用程序”里的 Deepfall。 |
 | 中途改主意 | 再说一句或再发一条。原任务不取消，它按改动接着做。 |
 | 自己接手一下 | 在它正在操作的应用里按键或点击。它暂停，你停手 3 秒后它重新看窗口再继续；接连被打断时等得更久，几次之后会等你点“继续”。在别的应用里操作不打断它。 |
-| 翻出发过的指令 | 在输入框里按 <kbd>↑</kbd>／<kbd>↓</kbd>，只在本次对话里有效，“结束对话”后清空。 |
-| 收藏常用指令 | 菜单里“收藏最近一条指令”，以后从“常用指令”里点一下就填进输入框。 |
+| 翻出发过的指令 | 在输入框里按 <kbd>↑</kbd>／<kbd>↓</kbd>，只在本次对话里有效，开新对话后清空。 |
+| 常用的话一键发 | 在设置里把常用的话存成快捷动作并起个名字，以后从菜单“快捷动作”里点一下，或打字、说出名字就执行。 |
 | 彻底叫停 | 点小窗上的“停止”，或说“停”“停下”“取消”。<kbd>Esc</kbd> 不是停止键，按了停不下任务。 |
-| 看它正在写的代码 | 点小窗上的小箭头展开代码条，或在菜单里勾选“实时查看操作与代码”。 |
+| 看它正在写的代码 | 点小窗上的小箭头展开代码条；想每次都展开，在设置 › 体验里打开。 |
 | 收起小窗、关掉麦克风 | 再按一次快捷键，或点悬停时左上角的 ×。任务继续。 |
 | 只关麦不收起 | 点小窗右侧的麦克风图标。 |
-| 再看一眼刚才的回答 | 菜单里“查看最近回复”“复制最近回复”。 |
-| 清空上下文重新开始 | 菜单里“结束对话”。 |
+| 清空上下文重新开始 | 菜单里“重启后台”，会先结束当前对话；闲置 10 分钟后的下一句也会自动开新对话。 |
 | 改设置 | 菜单里“设置…”（<kbd>⌘</kbd> + <kbd>,</kbd>）。 |
 | 检查新版本 | `.dmg` 装的默认自己检查，也可以在设置 › 关于与卸载 › “检查更新”手动查，有新版弹窗问你，点“安装更新”即可。命令行或 npm 装的点“检查更新”会打开发布页。 |
 | 完全退出 | 菜单里“退出 Deepfall”。后台一起退出，不会偷偷重启。 |

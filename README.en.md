@@ -10,6 +10,7 @@
   <img src="https://img.shields.io/badge/macOS-15.4%2B-111111?logo=apple&logoColor=white" alt="macOS 15.4+">
   <img src="https://img.shields.io/badge/Apple%20Silicon-Intel-0A84FF" alt="Apple Silicon | Intel">
   <img src="https://img.shields.io/badge/Apple-Notarized-34C759?logo=apple&logoColor=white" alt="Notarized">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4" alt="Windows 10 | 11 x64">
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT">
 </p>
 
@@ -17,6 +18,8 @@
   <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/Download%20Deepfall-latest%20.dmg%20for%20macOS-0A84FF?style=for-the-badge&logo=apple&logoColor=white" height="56" alt="Download the latest Deepfall (.dmg)"></a>
   <br>
   <sub>About 5.5 MB · open the release page and pick the <code>.dmg</code> file</sub>
+  <br>
+  <sub>Windows 10/11 (x64): <code>Deepfall-Setup-win-x64.exe</code> on the same release page; see <a href="#windows">Windows</a></sub>
 </p>
 
 <p align="center">
@@ -26,6 +29,7 @@
 - **Notarized by Apple: double-click and it opens.** The installer is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click. No terminal and no administrator rights.
 - **Apple Silicon and Intel.** One universal installer of about 5.5 MB for any Mac on macOS 15.4 or later.
 - **Tuned for DeepSeek Flash.** Built around this one model: accurate clicks, fast runs, and it lets go the moment you step in. The interface is Chinese first; instructions in English are understood.
+- **Windows 10/11 too.** From 0.20.0 there is a Windows (x64) installer as well, with the same desktop control, voice and Bluebell.
 
 <p align="center">
   <img src="assets/hero-demo.gif" width="800" alt="Deepfall screen recording: asked in the panel at the top of the screen to set an alarm, it opens Clock by itself, sets the time to 8:30 AM, labels it 产品评审 (product review), saves, and reports the result in the panel">
@@ -47,7 +51,7 @@ Say any of these, or paste one into the panel:
 
 Changed your mind midway? Say “Make it Qingdao and keep that photo.” Deepfall stops cleanly, rereads the window and continues with the change. Saying 停, 停下 or 取消 stops the task.
 
-**Latest: 0.19.0.** Bluebell, a living desktop pet, with the input bar and replies opening right beside her, plus a follow-the-system, light or dark look. [Full changelog →](CHANGELOG.en.md)
+**Latest: 0.20.0.** Deepfall comes to Windows. On the Mac and on Windows, Bluebell steps out of the way of anything full screen and peeks out when you park her at the left, right or top edge of the screen. On the Mac the input bar is one piece of frosted glass and the menu is down to the everyday rows. An app Deepfall opens shows itself once while apps already open keep working in the background, and a follow-up carries on in the window the last line used. [Full changelog →](CHANGELOG.en.md)
 
 <p align="center">
   <img src="assets/v019-bluebell-light.png" width="48%" alt="Light theme: Bluebell, a small blue-haired pet in a maid dress with a fish tail, sits on the desktop; above her a frosted white input bar reads 想让我帮你做什么？ (What can I do for you?), with send and microphone buttons">
@@ -76,7 +80,7 @@ There is one slim panel, centred at the top of the screen. It never takes focus 
 | **Typing** | <img src="assets/02-panel-typing.png" width="400" alt="Typing: the field reads 算一下 19 乘 23 (work out 19 times 23), with send and microphone buttons on the right"> | Press Return or the blue arrow to send, <kbd>⇧</kbd> + Return for a new line, <kbd>Esc</kbd> to leave. |
 | **Hide on hover** | <img src="assets/03-panel-hover-fold.png" width="400" alt="On hover, an × appears at the top left of the panel"> | Hover and an × appears at the top left. Click it or press the shortcut again to hide the panel and turn the mic off. **The running task is not affected.** |
 | **Short reply bubble** | <img src="assets/05-panel-reply-bubble.png" width="400" alt="A reply bubble below the panel: 19 乘 23 等于 437 (19 times 23 is 437)"> | The answer opens below the panel in one sentence. Pure actions show no bubble, just 已完成 (Done) for 2 seconds. |
-| **Menu** | <img src="assets/01-tray-menu.png" width="260" alt="Deepfall menu in the menu bar: wake voice, type an instruction, live actions and code, settings, check permissions, end conversation, quit"> | 唤醒语音 (wake voice), 输入指令 (type), 实时查看操作与代码 (live actions and code), 设置… (<kbd>⌘</kbd> + <kbd>,</kbd>), 检查系统授权 (check permissions), 结束对话 (end conversation), 退出 Deepfall (quit). After a reply, 查看最近回复 and 复制最近回复 show and copy it. |
+| **Menu** | The menu bar icon and a right click on Bluebell open the same menu | Only the everyday rows: 唤出小窗／收起小窗 (show or hide the panel, with its shortcut), 快捷动作 (quick actions, once you have saved some), 这次只教我 (teach me this once), 停止当前任务／继续 (stop or continue, while there is a task), 立即升级到 (upgrade now, only when a new version is ready), 切换回极简胶囊／开启桌面宠物蓝铃 (capsule or Bluebell), 设置… (<kbd>⌘</kbd> + <kbd>,</kbd>), 重启后台 (restart the background) and 退出 Deepfall (quit). Theme, Bluebell's motion and imports, thinking level, block list, notebook, permissions, updates and uninstall live in Settings. |
 
 ## More than a wrapper
 
@@ -99,7 +103,7 @@ The panel and the background process talk over a private pair of pipes. **No lis
 
 ## Install
 
-macOS 15.4 or later, on Apple Silicon or Intel. No administrator rights, and no DSH, Homebrew or Node.js needed first.
+The Mac version needs macOS 15.4 or later, on Apple Silicon or Intel. No administrator rights, and no DSH, Homebrew or Node.js needed first. For Windows, see [Windows](#windows) below.
 
 ### Option 1 (recommended, no terminal): download the `.dmg`
 
@@ -120,6 +124,16 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/latest/downloa
 ```
 
 The installer checks the release package, installs a Node.js runtime used only by Deepfall if Node is missing, installs the dedicated DSH host (0.3.0-rc.3) and the plugin, then puts `Deepfall.app` in `~/Applications` and opens it. It needs access to GitHub, npm and DeepSeek, plus nodejs.org when Node is missing. Running the same command again reinstalls.
+
+### Windows
+
+Windows 10 and Windows 11 on 64-bit (x64) PCs. It installs for the current user, with no administrator rights and no Node.js or DSH to install first.
+
+1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download **`Deepfall-Setup-win-x64.exe`** (about 220 MB, with everything it needs inside).
+2. Double-click it. The installer is an open-source build without a commercial Windows code-signing certificate for now, so the first run may show “Windows protected your PC”: click **More info → Run anyway**.
+3. A Deepfall icon appears in the notification area and Bluebell on the desktop. Press <kbd>Alt</kbd> + <kbd>Space</kbd> or click Bluebell to talk or type. The tray icon and a right click on Bluebell open the same menu: show or hide the panel, continue, stop the task, switch to the capsule, settings, restart the background, quit.
+
+How it differs from the Mac: this first version has no office document conversion engine (you can still work in WPS or Office through their windows), the command line is PowerShell, and the DeepSeek key is kept in Windows Credential Manager.
 
 ### Connect DeepSeek
 
@@ -156,17 +170,16 @@ On 0.16.x or earlier there is no built-in updater, so upgrade by hand this once.
 | You want to | Do this |
 | --- | --- |
 | Speak an instruction | Press <kbd>⌥</kbd> + <kbd>Space</kbd> and talk. About 1.5 seconds of silence ends the sentence. |
-| Type an instruction | Click the panel, choose **输入指令** in the menu, or double-click Deepfall in Applications. |
+| Type an instruction | Click the panel (or Bluebell), choose **唤出小窗** (show the panel) in the menu, or double-click Deepfall in Applications. |
 | Change your mind midway | Say or send another line. The task is not cancelled. Deepfall continues with the change. |
 | Step in yourself | Press a key or click in the app it is operating. Deepfall pauses, then rereads the window and continues after 3 idle seconds; after repeated handoffs it waits longer and, a few times in, waits for you to click 继续 (Continue). Using other apps does not interrupt it. |
-| Bring back a sent line | Press <kbd>↑</kbd> or <kbd>↓</kbd> in the input box. This covers the current conversation only and is cleared by 结束对话 (end conversation). |
-| Keep a favourite instruction | Choose 收藏最近一条指令 (save the last instruction) in the menu, then pick it from 常用指令 (favourites) to fill the input box. |
+| Bring back a sent line | Press <kbd>↑</kbd> or <kbd>↓</kbd> in the input box. This covers the current conversation only and is cleared when a new one starts. |
+| Send a favourite in one go | Save it as a named quick action in Settings, then pick it from 快捷动作 (quick actions) in the menu, or type or say its name. |
 | Stop for good | Click **停止** on the panel, or say 停, 停下 or 取消. <kbd>Esc</kbd> is not a stop key and will not end the task. |
-| Watch the code it writes | Click the small arrow on the panel to open the code strip, or tick **实时查看操作与代码** in the menu. |
+| Watch the code it writes | Click the small arrow on the panel to open the code strip; to open it every time, turn it on in Settings › Experience. |
 | Hide the panel and turn the mic off | Press the shortcut again, or click the × that appears at the top left on hover. Work continues. |
 | Turn the mic off but keep the panel | Click the microphone icon on the right of the panel. |
-| See the last answer again | **查看最近回复** and **复制最近回复** in the menu. |
-| Start over with a clean context | **结束对话** in the menu. |
+| Start over with a clean context | **重启后台** (restart the background) in the menu ends the conversation first; the first line after ten idle minutes also starts a new one. |
 | Change settings | **设置…** in the menu (<kbd>⌘</kbd> + <kbd>,</kbd>). |
 | Check for a new version | The `.dmg` app checks on its own; you can also press Settings › About & Uninstall › **检查更新** (Check for updates). A new version asks you, and **安装更新** (Install Update) does the rest. Installs from the terminal or npm open the release page instead. |
 | Quit completely | **退出 Deepfall** in the menu. The background process quits too and is not restarted behind your back. |
