@@ -3,13 +3,15 @@
 // Run from the repository root: node --test native/windows/tests/src.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 import { build } from 'esbuild'
+import { nativeProtocol } from '@deepseek-ai/dsh-cua/native-schema'
 
 const out = mkdtempSync(join(tmpdir(), 'df-src-'))
 const calls = []
@@ -97,6 +99,27 @@ test('Settings find keeps DSH apps named displayName (Windows) or name (Mac), an
   await list.remove(found[0].id)
   assert.equal(list.check({ method: 'getApp', params: { selector: exe } }), undefined)
   assert.deepEqual(list.list(), [])
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+// The helper's own admission: DSH's native wire schema (the generator the helpers are built from) and,
+// where it is installed (macOS only), the Mac helper's shipped copy, checked with a JSON Schema validator.
+test('Every request Deepfall sends straight to the CUA helper passes the real native schema', async () => {
+  const Ajv = createRequire(import.meta.url)('ajv/dist/2020.js').default
+  const shipped = 'node_modules/@deepseek-ai/dsh-cua-macos/native/protocol.schema.json'
+  const schemas = [JSON.parse(nativeProtocol().json), ...existsSync(shipped) ? [JSON.parse(readFileSync(shipped, 'utf8'))] : []]
+  const checks = schemas.map(s => new Ajv({ strict: false, allErrors: true }).compile(s))
+  const sent = []
+  const admit = (method, params) => { for (const ok of checks) assert.ok(ok({ id: String(sent.length), method, params }), method + ' ' + JSON.stringify(ok.errors)) }
+  const { findAppsParams } = await load('blocklist', 'win32')
+  for (const q of ['计算器', '  ', undefined]) admit('findApps', findAppsParams(q))
+  assert.deepEqual(findAppsParams(' 记事本 '), { query: '记事本', maxAppMatches: 50 })
+  assert.equal(checks[0]({ id: '0', method: 'findApps', params: { query: '记事本' } }), false)
+  const { probeFrame } = await load('frame', 'win32')
+  const replies = { listApps: [{ pid: 42, name: 'Notepad' }], getApp: { appHandle: 'h1' },
+    listWindows: [{ windowId: 'w1', isOnScreen: true, bounds: { width: 800, height: 600 } }], screenshot: { data: 'x' } }
+  assert.equal(await probeFrame(async (method, params) => { admit(method, params); sent.push(method); return replies[method] }, () => false), true)
+  assert.deepEqual(sent, ['listApps', 'getApp', 'listWindows', 'screenshot'])
   Object.defineProperty(process, 'platform', { value: real })
 })
 

@@ -106,6 +106,74 @@ public class CoreTests
         Assert.EndsWith(Path.Combine("Deepfall", "Data"), Paths.Data);
     }
 
+    // An old node_modules from the shared %LOCALAPPDATA%\pnpm store goes, the user's data beside it stays.
+    [Fact]
+    public void ANodeModulesFromAnotherPnpmStoreIsRebuiltAndNothingElseIsTouched()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "df-pnpm-" + Guid.NewGuid().ToString("N"));
+        var data = Path.Combine(root, "Deepfall", "Data");
+        var store = Path.Combine(data, "pnpm");
+        var profile = Path.Combine(data, "home", "profiles", "deepfall");
+        var modules = Path.Combine(profile, "node_modules");
+        var kept = new[] { Path.Combine(profile, "package.json"), Path.Combine(profile, "dsh.config.yml"), Path.Combine(data, "home", "storage", "deepfall_blocklist.json"),
+            Path.Combine(data, "home", "logs", "host.log"), Path.Combine(data, "panel.json"), Path.Combine(data, "memo.json") };
+        void Manifest(string? storeDir) =>
+            File.WriteAllText(Path.Combine(modules, ".modules.yaml"), storeDir == null ? "storeDir: [unreadable" : new Newtonsoft.Json.Linq.JObject { ["layoutVersion"] = 5, ["storeDir"] = storeDir, ["virtualStoreDir"] = ".pnpm" }.ToString());
+        void Fresh(string? storeDir)
+        {
+            Directory.CreateDirectory(Path.Combine(modules, "dsh-flash-control"));
+            File.WriteAllText(Path.Combine(modules, "dsh-flash-control", "package.json"), "{\"version\":\"0.18.0\"}");
+            Manifest(storeDir);
+        }
+        foreach (var f in kept) { Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, "keep"); }
+
+        Fresh(Path.Combine(root, "pnpm", "store", "v11"));
+        Assert.True(Modules.FromOtherStore(modules, store));
+        Assert.True(Modules.Reset(modules, store));
+        Assert.False(Directory.Exists(modules));
+        Assert.All(kept, f => Assert.Equal("keep", File.ReadAllText(f)));
+
+        Fresh(Path.Combine(store, "store", "v11"));
+        Assert.False(Modules.Reset(modules, store));
+        Assert.True(File.Exists(Path.Combine(modules, "dsh-flash-control", "package.json")));
+
+        Manifest(null);
+        Assert.True(Modules.Reset(modules, store));
+        Assert.False(Directory.Exists(modules));
+        Assert.False(Modules.Reset(modules, store));
+        Assert.All(kept, f => Assert.Equal("keep", File.ReadAllText(f)));
+        Directory.Delete(root, true);
+    }
+
+    [Fact]
+    public void ThemeFollowsWindowsByDefaultAndTheChoiceIsKept()
+    {
+        Assert.Equal(Theme.Follow, new Prefs().Theme);
+        Assert.Equal("system", Theme.Follow);
+        var folder = Path.Combine(Path.GetTempPath(), "df-prefs-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "panel.json");
+        File.WriteAllText(path, "{\"Hotkey\":\"Ctrl+Space\",\"Onboarded\":true}");
+        var old = Prefs.Load(path);
+        Assert.Equal(Theme.Follow, old.Theme);
+        Assert.Equal("Ctrl+Space", old.Hotkey);
+        old.Theme = Theme.Light;
+        old.Save(path);
+        Assert.Equal(Theme.Light, Prefs.Load(path).Theme);
+        Assert.Equal(Theme.Follow, Prefs.Load(Path.Combine(folder, "missing.json")).Theme);
+        Directory.Delete(folder, true);
+
+        Assert.Equal(Theme.Follow, Theme.Normalize(null));
+        Assert.Equal(Theme.Follow, Theme.Normalize("purple"));
+        Assert.Equal(Theme.Dark, Theme.Normalize("dark"));
+        Assert.True(Theme.IsDark(Theme.Follow, 0));
+        Assert.False(Theme.IsDark(Theme.Follow, 1));
+        Assert.False(Theme.IsDark(Theme.Follow, null));
+        Assert.False(Theme.IsDark("purple", 1));
+        Assert.True(Theme.IsDark(Theme.Dark, 1));
+        Assert.False(Theme.IsDark(Theme.Light, 0));
+    }
+
     [Fact]
     public void TheJobEndsTheHostButLetsDshsHelperBreakAway()
     {

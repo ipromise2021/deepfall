@@ -20,7 +20,7 @@ import { installPanel, ownBuild } from './panel.ts'
 import { openPanelSession } from './session.ts'
 import { installControl, unsent } from './control.ts'
 import { installMemo } from './memo.ts'
-import { installBlocklist, pickApps, refusal } from './blocklist.ts'
+import { findAppsParams, installBlocklist, pickApps, refusal } from './blocklist.ts'
 import { nativeControl, probeFrame } from './frame.ts'
 import { expLog, installExpLog } from './exp-log.ts'
 import { hear } from './voice.ts'
@@ -400,7 +400,10 @@ export function apply(ctx: Context) {
     // Windows: the block list picks from DSH's own app catalog, named exactly as its access check names them.
     if (action === 'find') {
       const control = nativeControl(ctx.get('cuaAccess'))
-      const rows: unknown = control ? await control('findApps', { query: text?.trim() || null }).catch(() => []) : []
+      const rows: unknown = control ? await control('findApps', findAppsParams(text)).catch((e: unknown) => {
+        ctx.logger.warn('Deepfall 禁止名单查找应用失败：%s', e instanceof Error ? e.message : String(e))
+        return []
+      }) : []
       panel.send({ type:'found', id, items: pickApps(rows) })
       return
     }

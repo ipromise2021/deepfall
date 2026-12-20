@@ -1,10 +1,12 @@
-// Plain logic with no window or device: paths, the recording format, speech segmentation, the pipe's
-// lines and the yield target. The offline tests compile this file alone.
+// Plain logic with no window or device: paths, the panel's preferences and theme choice, the pnpm store
+// check, the recording format, speech segmentation, the pipe's lines and the yield target. The offline
+// tests compile this file alone.
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace Deepfall
@@ -24,6 +26,50 @@ namespace Deepfall
         public static string Log => Path.Combine(Home, "logs", "host.log");
         public static bool Inside(string path, string root) =>
             Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar).StartsWith(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // What the panel keeps in panel.json. A file from an older version lacks newer keys: they take these defaults.
+    public sealed class Prefs
+    {
+        public string Hotkey = "Alt+Space";
+        public bool Onboarded;
+        public List<string> History = new List<string>();
+        public string Theme = Deepfall.Theme.Follow;
+        public static Prefs Load(string? path = null) { try { return JsonConvert.DeserializeObject<Prefs>(File.ReadAllText(path ?? Paths.Prefs)) ?? new Prefs(); } catch { return new Prefs(); } }
+        public void Save(string? path = null) { try { File.WriteAllText(path ?? Paths.Prefs, JsonConvert.SerializeObject(this, Formatting.Indented)); } catch (IOException) { } }
+    }
+
+    // The appearance: follow Windows (the default), or always light or always dark. Windows' own switch for apps
+    // is AppsUseLightTheme under HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize: 0 is dark,
+    // 1 or no value is light.
+    public static class Theme
+    {
+        public const string Follow = "system", Light = "light", Dark = "dark";
+        public static string Normalize(string? choice) => choice == Light || choice == Dark ? choice! : Follow;
+        public static bool IsDark(string? choice, object? appsUseLightTheme) =>
+            Normalize(choice) == Dark || Normalize(choice) == Follow && appsUseLightTheme is int light && light == 0;
+    }
+
+    // pnpm records in node_modules\.modules.yaml (JSON since pnpm 9) the store its packages are linked from, and
+    // refuses to link from another (ERR_PNPM_UNEXPECTED_STORE). Earlier Windows builds used the shared
+    // %LOCALAPPDATA%\pnpm store; such a node_modules, or one whose record cannot be read, is rebuilt from scratch,
+    // the reinstall pnpm itself asks for. Only that folder goes: the profile's settings, block list, notebook,
+    // logs and key live outside it.
+    public static class Modules
+    {
+        public static bool FromOtherStore(string modules, string store)
+        {
+            var manifest = Path.Combine(modules, ".modules.yaml");
+            if (!File.Exists(manifest)) return false;
+            try { var linked = (string?)JObject.Parse(File.ReadAllText(manifest))["storeDir"]; return linked != null && !Paths.Inside(linked, store); }
+            catch (Exception e) when (e is JsonException || e is ArgumentException || e is NotSupportedException) { return true; }
+        }
+        public static bool Reset(string modules, string store)
+        {
+            if (!FromOtherStore(modules, store)) return false;
+            Directory.Delete(modules, true);
+            return true;
+        }
     }
 
     // The canonical WAV DSH's speech service accepts: a 44-byte header, 16 kHz mono PCM16.

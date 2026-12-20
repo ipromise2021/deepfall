@@ -74,10 +74,13 @@ namespace Deepfall
         {
             var tgz = Directory.GetFiles(Path.Combine(App, "plugin"), "dsh-flash-control-*.tgz").Single();
             var version = Path.GetFileNameWithoutExtension(tgz).Substring("dsh-flash-control-".Length);
-            var installed = Path.Combine(Paths.Home, "profiles", "deepfall", "node_modules", "dsh-flash-control");
+            var modules = Path.Combine(Paths.Home, "profiles", "deepfall", "node_modules");
+            var installed = Path.Combine(modules, "dsh-flash-control");
             var current = File.Exists(Path.Combine(installed, "package.json"))
                 ? (string?)JObject.Parse(File.ReadAllText(Path.Combine(installed, "package.json")))["version"] : null;
             if (current == version) return;
+            // Dependencies linked from another pnpm store (installed before Deepfall kept its own) are rebuilt whole.
+            Modules.Reset(modules, Paths.Pnpm);
             // pnpm takes a same-version copy as current even with files missing: start from a clean folder.
             if (Directory.Exists(installed)) Directory.Delete(installed, true);
             var add = Run(new[] { Dsh, "plugin", "--profile", "deepfall", "add", tgz, "--config.update-notifier=false" }, null);

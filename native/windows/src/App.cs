@@ -1,7 +1,6 @@
 // Entry: Velopack's install hooks first, one instance per user session, then the floating panel with
 // its tray icon and global shortcut. Settings the panel keeps live in %LOCALAPPDATA%\Deepfall\Data.
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -13,7 +12,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using Hardcodet.Wpf.TaskbarNotification;
 using Microsoft.Win32;
-using Newtonsoft.Json;
 using Velopack;
 using Ui = Wpf.Ui.Controls;
 
@@ -31,19 +29,10 @@ namespace Deepfall
             if (!first) { show.Set(); return; }
             Directory.CreateDirectory(Paths.Data);
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            Look.Apply(app);
+            Look.Apply(app, Theme.IsDark(Prefs.Load().Theme, Look.AppsUseLightTheme()));
             app.Startup += (_, __) => new PanelWindow(show).Boot();
             app.Run();
         }
-    }
-
-    sealed class Prefs
-    {
-        public string Hotkey = "Alt+Space";
-        public bool Onboarded;
-        public List<string> History = new List<string>();
-        public static Prefs Load() { try { return JsonConvert.DeserializeObject<Prefs>(File.ReadAllText(Paths.Prefs)) ?? new Prefs(); } catch { return new Prefs(); } }
-        public void Save() { try { File.WriteAllText(Paths.Prefs, JsonConvert.SerializeObject(this, Formatting.Indented)); } catch (IOException) { } }
     }
 
     // Start at sign-in through the user's own Run key: no service, no scheduled task, no elevation.

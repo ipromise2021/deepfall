@@ -1,6 +1,7 @@
-// The floating panel, a dark capsule like the Mac's: the whale, one to four lines of input with history, then
-// voice, stop, settings and fold. Status and the reply open below it in the same card. The capsule's round ends
-// and soft shadow need a transparent window; it is small, so drawing it costs little.
+// The floating panel, a glass capsule like the Mac's (charcoal in the dark theme, frosted white in the light one):
+// the whale, one to four lines of input with history, then voice, stop, settings and fold. Status and the reply open
+// below it in the same card. The capsule's round ends and soft shadow need a transparent window; it is small, so
+// drawing it costs little. Its colours are the theme's resources (Look), so a theme switch repaints it in place.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,6 +15,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using Newtonsoft.Json.Linq;
@@ -27,16 +29,16 @@ namespace Deepfall
         readonly Prefs prefs = Prefs.Load();
         readonly Host host;
         readonly Hotkey hotkey = new Hotkey();
-        readonly TextBlock status = new TextBlock { Foreground = Look.Dim, FontSize = 13, TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
-        readonly TextBlock hint = new TextBlock { Foreground = Look.Quiet, FontSize = 14.5, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        readonly TextBlock status = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
+        readonly TextBlock hint = new TextBlock { FontSize = 14.5, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         readonly Ellipse dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(1, 6, 10, 0), VerticalAlignment = VerticalAlignment.Top };
         readonly DropShadowEffect glow = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 10, Opacity = 0.9 };
         // The theme's own text box template stays out: a bare caret and text on the capsule.
         readonly TextBox input = new TextBox { Style = new Style(typeof(TextBox)), MinLines = 1, MaxLines = 4, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, FontSize = 14.5,
-            Padding = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Text, CaretBrush = Look.Listen, BorderThickness = new Thickness(0),
+            Padding = new Thickness(0), Background = Brushes.Transparent, BorderThickness = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, SelectionBrush = new SolidColorBrush(Look.Accent) };
         readonly TextBox reply = new TextBox { Style = new Style(typeof(TextBox)), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 14.5, Background = Brushes.Transparent,
-            Foreground = Look.Text, BorderThickness = new Thickness(0), Padding = new Thickness(0), MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            BorderThickness = new Thickness(0), Padding = new Thickness(0), MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0), SelectionBrush = new SolidColorBrush(Look.Accent) };
         readonly StackPanel more = new StackPanel { Margin = new Thickness(4, 0, 10, 14), Visibility = Visibility.Collapsed };
         readonly DockPanel statusRow = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -72,6 +74,10 @@ namespace Deepfall
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false;
             FontFamily = Look.Font;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+            Look.Use(status, TextBlock.ForegroundProperty, Look.Dim);
+            Look.Use(hint, TextBlock.ForegroundProperty, Look.Quiet);
+            Look.Use(Look.Use(input, Control.ForegroundProperty, Look.Text), TextBoxBase.CaretBrushProperty, Look.Listen);
+            Look.Use(reply, Control.ForegroundProperty, Look.Text);
             mic = Look.Round(Ui.SymbolRegular.Mic24, "语音（连续听，停顿自动发送）", ToggleVoice);
             stop = Look.Round(Ui.SymbolRegular.RecordStop24, "停止当前任务", StopTask);
             // One row: whale, name, input (its hint behind it when empty), then the buttons.
@@ -81,16 +87,16 @@ namespace Deepfall
             var bar = new DockPanel { LastChildFill = true, MinHeight = 46 };
             var whale = Look.Whale(17);
             whale.Margin = new Thickness(4, 0, 10, 0);
-            var name = new TextBlock { Text = "Deepfall", Foreground = Look.Text, FontSize = 14.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            var name = Look.Use(new TextBlock { Text = "Deepfall", FontSize = 14.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) }, TextBlock.ForegroundProperty, Look.Text);
             foreach (var e in new UIElement[] { whale, name }) { DockPanel.SetDock(e, Dock.Left); bar.Children.Add(e); }
-            foreach (var b in new[] { Look.Round(Ui.SymbolRegular.ChevronUp24, "收起", Collapse), Look.Round(Ui.SymbolRegular.Settings24, "设置", () => OpenSettings(null)), stop, mic })
+            foreach (var b in new[] { Look.Round(Ui.SymbolRegular.ChevronUp24, "收起", Collapse), Look.Round(Ui.SymbolRegular.Settings24, "设置", FromGear), stop, mic })
             { b.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(b, Dock.Right); bar.Children.Add(b); }
             bar.Children.Add(field);
             // Below the capsule, in the same card: a status line with its coloured dot, then the reply.
             DockPanel.SetDock(dot, Dock.Left);
             statusRow.Children.Add(dot);
             statusRow.Children.Add(status);
-            more.Children.Add(new Border { Height = 1, Background = Look.Line });
+            more.Children.Add(Look.Use(new Border { Height = 1 }, Border.BackgroundProperty, Look.Line));
             more.Children.Add(statusRow);
             more.Children.Add(reply);
             var root = new StackPanel();
@@ -99,13 +105,9 @@ namespace Deepfall
             // The shadow sits on its own layer behind the card, so the text never goes through the effect.
             var radius = new CornerRadius(23);
             var shell = new Grid { Margin = new Thickness(18) };
-            shell.Children.Add(new Border { CornerRadius = radius, Background = Brushes.Black, Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 5, Direction = 270, Opacity = 0.45 } });
-            shell.Children.Add(new Border
-            {
-                Child = root, Padding = new Thickness(12, 0, 7, 0), CornerRadius = radius, BorderThickness = new Thickness(1),
-                Background = new LinearGradientBrush(Color.FromArgb(0xFA, 0x28, 0x2C, 0x36), Color.FromArgb(0xFA, 0x1D, 0x20, 0x27), 90),
-                BorderBrush = new LinearGradientBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), 90),
-            });
+            shell.Children.Add(Look.Use(Look.Use(new Border { CornerRadius = radius }, Border.BackgroundProperty, Look.Base), UIElement.EffectProperty, Look.Shadow));
+            var card = new Border { Child = root, Padding = new Thickness(12, 0, 7, 0), CornerRadius = radius, BorderThickness = new Thickness(1) };
+            shell.Children.Add(Look.Use(Look.Use(card, Border.BackgroundProperty, Look.Card), Border.BorderBrushProperty, Look.Edge));
             shell.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
             Content = shell;
             input.TextChanged += (_, __) => hint.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
@@ -116,6 +118,8 @@ namespace Deepfall
             hotkey.Pressed += OnHotkey;
             // Locking the screen pauses a running task, as on the Mac.
             SystemEvents.SessionSwitch += (_, e) => { if (e.Reason == SessionSwitchReason.SessionLock && Working) host.Send(new { action = "pause" }); };
+            // Following Windows: its light or dark switch for apps arrives as a general preference change.
+            SystemEvents.UserPreferenceChanged += (_, e) => { if (e.Category == UserPreferenceCategory.General) Dispatcher.BeginInvoke(new Action(ApplyTheme)); };
             new DispatcherTimer(TimeSpan.FromMilliseconds(80), DispatcherPriority.Background, (_, __) => WatchInput(), Dispatcher).Start();
             new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Background, (_, __) => { if (Updates.Pending && !Working && !IsVisible) Updates.Apply(host); }, Dispatcher).Start();
         }
@@ -128,9 +132,9 @@ namespace Deepfall
             signal.Start();
             Say("准备中…（第一次启动要装好后台，大约半分钟）");
             host.Start();
+            Toggle(true);
             // The first start: connect the account, then the shortcut.
             if (!prefs.Onboarded) { prefs.Onboarded = true; prefs.Save(); Autostart.Set(true); OpenSettings("account"); }
-            Toggle(true);
             var later = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
             later.Tick += async (_, __) => { later.Interval = TimeSpan.FromHours(6); try { await Updates.Check(); } catch { } };
             later.Start();
@@ -263,7 +267,8 @@ namespace Deepfall
                     break;
                 case "reply": if (text.Length > 0) ShowReply(text, false); else if (m["stopped"]?.Value<bool>() == true) Say("已停下。"); break;
                 case "done": Say("已完成"); break;
-                case "error": ShowReply(text, true); break;
+                // A session that never opened (no key, no account) leaves nothing running, as the Mac panel takes it.
+                case "error": if (detail == "连接 DeepSeek Flash…") phase = "off"; ShowReply(text, true); break;
                 case "unsent": if (input.Text.Length == 0) input.Text = text; Say("这句没发出去，还在输入框里。", true); break;
                 case "voice":
                     if ((string?)m["id"] != pending || voice == null || !IsVisible) return;
@@ -285,11 +290,11 @@ namespace Deepfall
         }
 
         void Say(string text, bool warn = false) { notice = text; warned = warn; Render(); }
-        void ShowReply(string text, bool warn) { reply.Text = text; reply.Foreground = warn ? Look.Warm : Look.Text; reply.Visibility = Visibility.Visible; Render(); }
+        void ShowReply(string text, bool warn) { reply.Text = text; Look.Use(reply, Control.ForegroundProperty, warn ? Look.Warm : Look.Text); reply.Visibility = Visibility.Visible; Render(); }
         void Render()
         {
             stop.Visibility = Working ? Visibility.Visible : Visibility.Collapsed;
-            mic.Foreground = voice != null ? Look.Listen : Look.Dim;
+            Look.Use(mic, Control.ForegroundProperty, voice != null ? Look.Listen : Look.Dim);
             var listening = pending != null ? "识别中" : voice == null ? null : !voice.Ready ? "准备中…" : voice.Gate.Speaking ? "在听你说…" : "正在听";
             var aside = yieldId != null ? (yields >= 4 ? "等你忙完，在托盘点「继续任务」" : "你先忙，停手几秒我接着弄") : null;
             var busy = Working || phase == "paused";
@@ -297,10 +302,11 @@ namespace Deepfall
             status.Text = listening ?? aside ?? notice ?? (busy ? detail : "");
             // The dot speaks the Mac's language: cyan listening, blue breathing at work, amber aside, warm on a problem.
             var warn = listening == null && aside == null && notice != null && warned;
-            status.Foreground = warn ? Look.Warm : Look.Dim;
-            dot.Fill = listening != null ? (pending != null ? Look.Busy : voice!.Ready ? Look.Listen : Look.Quiet) : aside != null ? Look.Aside : warn ? Look.Warm : busy && notice == null ? Look.Busy : Look.Quiet;
-            dot.Effect = dot.Fill == Look.Listen ? glow : null;
-            glow.Color = ((SolidColorBrush)Look.Listen).Color;
+            Look.Use(status, TextBlock.ForegroundProperty, warn ? Look.Warm : Look.Dim);
+            var fill = listening != null ? (pending != null ? Look.Busy : voice!.Ready ? Look.Listen : Look.Quiet) : aside != null ? Look.Aside : warn ? Look.Warm : busy && notice == null ? Look.Busy : Look.Quiet;
+            Look.Use(dot, Shape.FillProperty, fill);
+            dot.Effect = fill == Look.Listen ? glow : null;
+            glow.Color = Look.Of(Look.Listen);
             var mode = listening == "准备中…" ? "ready" : pending != null || (busy && listening == null && aside == null && notice == null && phase == "active") ? "busy" : voice?.Gate.Speaking == true ? "voice" : "";
             if (mode != breath) { breath = mode; Look.Breathe(dot, mode == "ready" ? 1.2 : mode == "busy" ? 0.9 : mode == "voice" ? 0.45 : 0); }
             statusRow.Visibility = status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -347,10 +353,23 @@ namespace Deepfall
         // ---- settings, restart, quit ----
         public void OpenSettings(string? tab)
         {
+            var fresh = settings == null;
             if (settings == null) { settings = new Settings(this); settings.Closed += (_, __) => settings = null; }
             settings.Show(tab);
+            if (fresh && IsVisible) settings.Below(this);
             if (hostUp) host.Send(new { action = "settings" });
         }
+        // The gear: an old hint or answer folds away first, so the panel stays one capsule above the settings window.
+        void FromGear()
+        {
+            if (!Working && voice == null) { notice = null; reply.Visibility = Visibility.Collapsed; Render(); UpdateLayout(); }
+            OpenSettings(null);
+        }
+
+        // ---- the theme: follow Windows (the default), light or dark, switched in place ----
+        public string ThemeChoice => Theme.Normalize(prefs.Theme);
+        public void SetTheme(string choice) { prefs.Theme = Theme.Normalize(choice); prefs.Save(); ApplyTheme(); }
+        void ApplyTheme() { Look.Theme(Theme.IsDark(prefs.Theme, Look.AppsUseLightTheme()), settings); Render(); }
         public void Send(object message) => host.Send(message);
         public bool SetHotkey(string gesture)
         {

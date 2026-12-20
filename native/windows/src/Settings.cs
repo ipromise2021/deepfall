@@ -1,6 +1,6 @@
 // Settings and the first-start guide in one window: shortcut and start at sign-in, the DeepSeek key,
-// the block list picked from DSH's own app catalog, the pointer animations, and about/update/uninstall.
-// Windows 11's own window (Mica, round corners, dark title bar) with a side list of pages and cards, as on the Mac.
+// the block list picked from DSH's own app catalog, the theme and pointer animations, and about/update/uninstall.
+// Windows 11's own window (Mica, round corners, a title bar in the theme) with a side list of pages and cards, as on the Mac.
 using System;
 using System.Diagnostics;
 using System.Linq;
@@ -9,7 +9,9 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Newtonsoft.Json.Linq;
 using Ui = Wpf.Ui.Controls;
@@ -19,7 +21,7 @@ namespace Deepfall
     sealed class Settings : Ui.FluentWindow
     {
         readonly PanelWindow panel;
-        readonly ListBox nav = new ListBox { Margin = new Thickness(12, 4, 8, 12), BorderThickness = new Thickness(0), Background = Brushes.Transparent, ItemContainerStyle = NavItem() };
+        readonly ListBox nav = new ListBox { Margin = new Thickness(12, 4, 8, 12), BorderThickness = new Thickness(0), Background = Brushes.Transparent, ItemContainerStyle = Pill(typeof(ListBoxItem), ListBoxItem.IsSelectedProperty, 8) };
         readonly ContentControl page = new ContentControl();
         readonly Ui.TextBox hotkey = new Ui.TextBox { IsReadOnly = true, Width = 180, ClearButtonEnabled = false, TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand };
         readonly Ui.ToggleSwitch autostart = new Ui.ToggleSwitch(), animations = new Ui.ToggleSwitch();
@@ -30,12 +32,15 @@ namespace Deepfall
         readonly StackPanel blocked = new StackPanel(), found = new StackPanel();
         readonly Ui.TextBox search = new Ui.TextBox { PlaceholderText = "输入应用名，如 计算器、记事本", Icon = Look.Icon(Ui.SymbolRegular.Search24), Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
         readonly Ui.InfoBar note = new Ui.InfoBar { IsOpen = false, IsClosable = true, Severity = Ui.InfoBarSeverity.Informational, Margin = new Thickness(28, 0, 28, 16) };
+        // The theme as three segments in one track: follow Windows, light, dark.
+        readonly (string choice, RadioButton button)[] themes = new[] { (Theme.Follow, "跟随系统"), (Theme.Light, "浅色"), (Theme.Dark, "深色") }
+            .Select(t => (t.Item1, new RadioButton { Content = t.Item2, GroupName = "theme", Style = Pill(typeof(RadioButton), ToggleButton.IsCheckedProperty, 6), MinWidth = 76 })).ToArray();
         string? asked;
 
         public Settings(PanelWindow panel)
         {
             this.panel = panel;
-            Title = "Deepfall 设置"; Width = 880; Height = 620; MinWidth = 720; MinHeight = 480;
+            Title = "Deepfall 设置"; Width = 840; Height = 520; MinWidth = 720; MinHeight = 480;
             WindowStartupLocation = WindowStartupLocation.CenterScreen; ResizeMode = ResizeMode.CanMinimize;
             ExtendsContentIntoTitleBar = true; WindowBackdropType = Ui.WindowBackdropType.Mica; WindowCornerPreference = Ui.WindowCornerPreference.Round;
             FontFamily = Look.Font;
@@ -53,6 +58,10 @@ namespace Deepfall
             autostart.Click += (_, __) => Autostart.Set(autostart.IsChecked == true);
             animations.Click += (_, __) => panel.Send(new { action = animations.IsChecked == true ? "animations-on" : "animations-off" });
             search.KeyDown += (_, e) => { if (e.Key == Key.Enter) Find(); };
+            foreach (var (choice, button) in themes) button.Checked += (_, __) => { if (choice != panel.ThemeChoice) panel.SetTheme(choice); };
+            var track = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(3), BorderThickness = new Thickness(1), Child = Row(themes.Select(t => (UIElement)t.button).ToArray()) };
+            track.SetResourceReference(Border.BackgroundProperty, "ControlFillColorDefaultBrush");
+            track.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
 
             Page("general", "常规", Ui.SymbolRegular.Settings24,
                 Card(Ui.SymbolRegular.Keyboard24, "唤醒快捷键", "点一下右边的框，再按新组合，要带 Ctrl 或 Alt", hotkey),
@@ -74,6 +83,7 @@ namespace Deepfall
                 Subtitle("名单里的应用 Deepfall 一律不碰"), new Ui.Card { Content = blocked, Padding = new Thickness(16, 8, 16, 8) },
                 Subtitle("添加应用"), Note("从电脑上的应用里挑，名字与 Windows 显示的一致。"), searchRow, found);
             Page("experience", "体验", Ui.SymbolRegular.Sparkle24,
+                Card(Ui.SymbolRegular.DarkTheme24, "外观主题", "跟随系统时随 Windows 自动切换", track),
                 Card(Ui.SymbolRegular.CursorClick24, "操作时显示窗口边框和光标动画", "操作软件时窗口边缘亮起边框、光标飞到要点的地方；关掉后只静态标出位置", animations),
                 Card(Ui.SymbolRegular.Mic24, "语音", "点麦克风或按唤醒快捷键开始连续听，停顿约 1.5 秒自动发送；没有麦克风时直接打字", null));
             var about = new Ui.Card { Margin = new Thickness(0, 0, 0, 4), Content = Row(Look.Whale(28), Stack(
@@ -124,10 +134,24 @@ namespace Deepfall
             hotkey.Text = panel.HotkeyText;
             autostart.IsChecked = Autostart.On;
             animations.IsChecked = panel.Animations;
+            foreach (var (choice, button) in themes) button.IsChecked = choice == panel.ThemeChoice;
             var stored = Native.ReadSecret(Native.KeyTarget) != null;
             var provider = (string?)panel.State["provider"];
             account.Text = stored ? "已连接：专用 API Key（存在 Windows 凭据管理器）" : provider != null ? "已连接：" + provider : "还没连接 DeepSeek。";
             Apps(blocked, panel.Blocked, "移出", a => panel.Send(new { action = "unblock", text = a.ToString() }), "名单是空的：除了 Deepfall 自己，所有应用都可以操作。");
+        }
+
+        // Opened from the panel: below it when they would overlap, so the title bar stays in reach, and never off the screen.
+        public void Below(Window above)
+        {
+            var me = new WindowInteropHelper(this).Handle;
+            if (!Native.GetWindowRect(new WindowInteropHelper(above).Handle, out var p) || !Native.GetWindowRect(me, out var s)) return;
+            // The panel's card sits 18 px (at 100 %) inside its transparent window; the gap below it is half that.
+            var edge = (int)(18 * VisualTreeHelper.GetDpi(above).DpiScaleY);
+            var top = p.Bottom - edge / 2;
+            if (s.Top >= top || s.Right <= p.Left + edge || s.Left >= p.Right - edge) return;
+            var area = Native.WorkAreaUnderPointer();
+            Native.SetWindowPos(me, IntPtr.Zero, s.Left, Math.Max(area.Top, Math.Min(top, area.Bottom - (s.Bottom - s.Top))), 0, 0, 0x0001 | 0x0004 | 0x0010);
         }
 
         void Find() { asked = Guid.NewGuid().ToString(); found.Children.Clear(); Say("正在找…"); panel.Send(new { action = "find", text = search.Text, id = asked }); }
@@ -186,28 +210,34 @@ namespace Deepfall
             foreach (var i in items) p.Children.Add(i);
             var icon = Look.Icon(symbol, 18);
             icon.Margin = new Thickness(0, 0, 12, 0);
-            nav.Items.Add(new ListBoxItem { Tag = p, Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 1, 0, 1),
+            nav.Items.Add(new ListBoxItem { Tag = p, Margin = new Thickness(0, 1, 0, 1),
                 Content = Row(icon, new TextBlock { Text = header, FontSize = 14, VerticalAlignment = VerticalAlignment.Center }) });
         }
-        // The side list as on the Mac: a rounded Deepfall-blue row with white text for the page shown, a faint fill on hover.
-        static Style NavItem()
+        // The side list's rows and the theme's segments as on the Mac: Deepfall blue with white text when chosen, the theme's
+        // faint fill on hover, the theme's text colour otherwise.
+        static Style Pill(Type type, DependencyProperty chosenWhen, double radius)
         {
             var fill = new FrameworkElementFactory(typeof(Border), "fill");
-            fill.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            fill.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
             fill.SetValue(Border.BackgroundProperty, Brushes.Transparent);
             fill.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-            fill.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
-            var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = fill };
+            var content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
+            fill.AppendChild(content);
+            var template = new ControlTemplate(type) { VisualTree = fill };
             var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, Look.Frozen("#14FFFFFF"), "fill"));
-            var chosen = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("SubtleFillColorSecondaryBrush"), "fill"));
+            var chosen = new Trigger { Property = chosenWhen, Value = true };
             chosen.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Look.Deep), "fill"));
             chosen.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.White));
             template.Triggers.Add(hover);
             template.Triggers.Add(chosen);
-            var style = new Style(typeof(ListBoxItem));
-            foreach (var (p, v) in new (DependencyProperty, object?)[] { (Control.TemplateProperty, template), (Control.ForegroundProperty, Look.Text),
-                (FrameworkElement.FocusVisualStyleProperty, null), (FrameworkElement.CursorProperty, Cursors.Hand) })
+            var style = new Style(type);
+            var segment = type == typeof(RadioButton);
+            foreach (var (p, v) in new (DependencyProperty, object?)[] { (Control.TemplateProperty, template), (Control.ForegroundProperty, new DynamicResourceExtension("TextFillColorPrimaryBrush")),
+                (FrameworkElement.FocusVisualStyleProperty, null), (FrameworkElement.CursorProperty, Cursors.Hand),
+                (Control.HorizontalContentAlignmentProperty, segment ? HorizontalAlignment.Center : HorizontalAlignment.Left),
+                (Control.PaddingProperty, segment ? new Thickness(14, 5, 14, 5) : new Thickness(12, 9, 12, 9)) })
                 style.Setters.Add(new Setter(p, v));
             return style;
         }
