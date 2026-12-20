@@ -32,22 +32,29 @@ export function knownId(apps: readonly Known[], name: string): string | undefine
   return found.length === 1 ? found[0] : undefined
 }
 
+// A question or condition, and a denial or a choice: never a reason for a local step. Quoted text is data, not syntax.
+const quotes = /「([^「」]+)」|“([^“”]+)”|"([^"]+)"/gu
+const asking = /[?？吗]|能否|能不能|可否|可以|是否|怎么|如何|如果|假如|deepfall/iu
+const declining = /[不别勿禁或]|还是|无需|避免|只看|假设|举例/u
+// The same checks over a whole line, for the opening read that may start the one app a line names (#586).
+export const tentative = (text: string) => { const t = text.replace(quotes, '\0'); return asking.test(t) || declining.test(t) }
+
 // appId resolves the app an open request names; unresolved, the request goes to the planner untouched.
 export function instant(text: string, localizedId: (name: string) => string | undefined, appId = localizedId): Instant | undefined {
   if (/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/u.test(text)) return
   const [header, ...body] = text.replace(/\r?\n$/u, '').split(/\r\n?|\n/u)
   const quoted: string[] = []
   const command = header.trim().replace(/^(?:请|帮我)\s*/u, '').replace(/。$/u, '')
-    .replace(/「([^「」]+)」|“([^“”]+)”|"([^"]+)"/gu, (_, a, b, c) => { quoted.push(a ?? b ?? c); return '\0' })
+    .replace(quotes, (_, a, b, c) => { quoted.push(a ?? b ?? c); return '\0' })
   if (body.length) return
   const shortcut = desktop(command, quoted, appId)
   if (shortcut) return shortcut
   // Only an explicit target and an imperative in the first clause justify
   // observing a window. Quoted material still cannot supply either one.
   const target = command.match(/^(?:在|把|将)\s*([\p{L}\d][\p{L}\d.&+-]{0,39}?(?: [a-zA-Z\d&+.-]{1,24}){0,3})\s*(?:里|中|的|\s)\s*([^，,。；;]+)/u)
-  if (!target || /[?？吗]|能否|能不能|可否|可以|是否|怎么|如何|如果|假如|deepfall/iu.test(command)) return
+  if (!target || asking.test(command)) return
   const [, app, action] = target
-  if (/[或与]|以及|当前|这个|那个|应用程序|窗口/u.test(app) || /[不别勿禁或]|还是|无需|避免|只看|假设|举例/u.test(action)) return
+  if (/[或与]|以及|当前|这个|那个|应用程序|窗口/u.test(app) || declining.test(action)) return
   if (!/切换|切到|点按|点击|选中|选择|输入|写入|显示|调到|调至|拖到|改成|改为|设置为|打开|查找|搜索/u.test(action)) return
   const id = localizedId(app)
   if (/deepfall/iu.test(id ?? '')) return

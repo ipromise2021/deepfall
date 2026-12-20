@@ -17,8 +17,8 @@ import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
-import { appNames, discover, helpers, program, type Front } from './desktop.ts'
-import { instant, knownId, type Instant } from './instant.ts'
+import { appNames, discover, helpers, named, program, type Front } from './desktop.ts'
+import { instant, knownId, tentative, type Instant } from './instant.ts'
 import { refusal, type Blocklist, type Known } from './blocklist.ts'
 import { expLog, expOn } from './exp-log.ts'
 import { closedTail, pick, snapshot, teachGate, unmark, type Mark, type Teach } from './teach.ts'
@@ -94,6 +94,9 @@ type Control = {
   focus: Map<string, { windowId?: string, focusedWindowId?: string, menus?: string[] }>
   selectors: Map<string, string>
   windows: Map<string, string[]>
+  // Window rectangles as last listed or read, by app handle and window id; aim: the window the last operation addressed.
+  bounds?: Map<string, Bounds>
+  aim?: string
   helpers?: boolean
   memoSent?: boolean
   // Set for a teaching session (受理时锁定), which only looks.
@@ -125,6 +128,8 @@ const shell = win ? 'pwsh' : 'bash'
 // default: one stuck command must not consume the whole task.
 const bashLimit = 15000
 const bashTimeout = `命令 ${bashLimit / 1000} 秒未结束，已终止。确需更久请显式传 timeoutMs。`
+// Screenshots a task may hold unread before the oldest all but four are dropped at once (see offload).
+export const offloadCount = (live: number, all: boolean) => all ? live : live >= 64 ? live - 4 : 0
 // Scripting another app raises the system automation prompt nobody can answer.
 const scripting = win ? winScripting : /\bosascript\b|tell\s+application/iu
 const scriptingRefusal = '禁止用 osascript 驱动应用，会触发系统自动化弹窗卡住；操作应用请用 cua_run_code，处理文件请用文件工具或直接命令。'
@@ -189,7 +194,11 @@ export const maybeSilent = (text: string) => receipt.startsWith(bare(text))
 const unconfirmed = '最后一步我没确认上，你瞄一眼窗口。'
 const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hostFrame, '')
 // The panel's live drawer: a one-line heartbeat and the code or steps behind it, never a model call.
-export type Trace = { beat?: string, kind?: 'code' | 'step', text?: string, reset?: true }
+// actionKind and targetBounds (#586) are for the pet: what kind of step this is, and the screen rectangle
+// of the window being worked in, so it fades only over that window. Panels that do not know them ignore them.
+export type ActionKind = 'type' | 'point' | 'code' | 'draw' | 'web' | 'carry' | 'error'
+export type Bounds = { x: number, y: number, w: number, h: number }
+export type Trace = { beat?: string, kind?: 'code' | 'step', text?: string, reset?: true, actionKind?: ActionKind, targetBounds?: Bounds }
 // Streamed tool arguments are JSON: a small scanner emits only the text of the
 // top-level "code" or "command" string, decoding escapes as they arrive, and
 // stops at that string's closing quote, so no later key ever reaches the drawer.
@@ -234,8 +243,17 @@ const beats: Record<string, string> = { click: '正在点击…', drag: '正在�
   typeText: '正在输入文字…', setValue: '正在输入文字…', paste: '正在粘贴…', pressKey: '正在按键…', sendKeyEvent: '正在按键…',
   scroll: '正在滚动…', screenshot: '正在看屏幕…', getState: '正在读窗口…', activate: '正在切换应用…', show: '正在打开应用…',
   launchApp: '正在打开应用…', bash: '正在执行命令…', pwsh: '正在执行命令…', read: '正在读文件…', web_search: '正在搜索…', web_fetch: '正在打开网页…' }
-const programBeat = (code: string) => /\bdfOpen\(/.test(code) ? '正在打开应用…' : /\bdfDialog\(/.test(code) ? '正在填文件面板…' : /\bdfMenu\(/.test(code) ? '正在点菜单…' :
-  /\bdfPasteFile\(/.test(code) ? '正在粘贴文件…' : '正在执行操作代码…'
+// The same steps by kind (#586): keys, pointer, code and commands, looking, the web, files. Opening or switching apps has none.
+export const acts: Record<string, ActionKind> = { click: 'point', drag: 'point', invoke: 'point', performAction: 'point', scroll: 'point',
+  typeText: 'type', setValue: 'type', paste: 'type', pressKey: 'type', sendKeyEvent: 'type', screenshot: 'draw', getState: 'draw', read_image: 'draw',
+  bash: 'code', pwsh: 'code', document_render: 'code', document_convert: 'code', document_recalculate: 'code', web_search: 'web', web_fetch: 'web', read: 'carry' }
+export const programBeat = (code: string): [string, ActionKind?] => /\bdfOpen\(/.test(code) ? ['正在打开应用…'] : /\bdfDialog\(/.test(code) ? ['正在填文件面板…', 'carry'] :
+  /\bdfMenu\(/.test(code) ? ['正在点菜单…', 'point'] : /\bdfPasteFile\(/.test(code) ? ['正在粘贴文件…', 'carry'] : ['正在执行操作代码…', 'code']
+// A heartbeat's fields for the pet: the step's kind, and the rectangle of the window last addressed while it is known.
+const pet = (s: Control, actionKind?: ActionKind): Pick<Trace, 'actionKind' | 'targetBounds'> => {
+  const targetBounds = s.aim ? s.bounds?.get(s.aim) : undefined
+  return { ...actionKind && { actionKind }, ...targetBounds && { targetBounds } }
+}
 const macPick = String.raw`
   // getApp starts an app that is not running, so an app the program just quit
   // would come straight back. Select only a running process, by its pid.
@@ -504,6 +522,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       delete s.outcome
       delete s.reply
       delete s.teach?.snap
+      delete s.aim
       // DSH preserves message identity through the inbox. Never quote the
       // redirect wrapper, injected instructions, tools or earlier messages.
       s.needsRead = fresh.id === s.continuation
@@ -527,14 +546,19 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         const { frontmost, order } = desk(), known = [...catalog(), ...[frontmost, ...order].flatMap(a => a ? [{ ...a, aliases: [] }] : [])]
         s.step.local = thinking || s.teach ? undefined : instant(s.userText, name => apps.get(name), name => apps.get(name) ?? knownId(known, name))
         const text = s.userText.trim(), last = s.teach ? undefined : s.target
-        // "在某应用里……", a long request and a follow-up to the last line's app all take the one opening read.
-        if (s.step.local?.observeOnly || !thinking && step === 1 && !s.step.local && (!!s.teach || !!last || text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
+        // One installed app the line names, however short the line (#586): it takes the opening read, which may start it
+        // when it is not running, unless the line asks, denies or weighs a choice, or the app is on the block list.
+        const ids = [...new Set(named(text, apps).map(([, id]) => id))]
+        const sole = ids.length === 1 && !thinking && !s.teach && !s.step.local?.summary ? catalog().find(k => k.id === ids[0]) ?? { id: ids[0], name: ids[0] } : undefined
+        const start = !!sole && !tentative(text) && !blocklist.blocked(sole)
+        // "在某应用里……", a long request, a line naming one app and a follow-up to the last line's app all take the one opening read.
+        if (s.step.local?.observeOnly || !thinking && step === 1 && !s.step.local && (!!s.teach || !!last || !!sole || text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
           // The user's front window first; a blocked app is skipped, not read.
           const { frontmost, order } = desk()
           const allowed = [frontmost, ...order].filter((a): a is Front => !!a && !blocklist.blocked(a))
           const front = allowed[0]
           s.step.local = { name: program, observeOnly: true, args: {
-            code: discover(text, apps, front, allowed.filter(a => a.pid !== front?.pid).slice(0, 4), !!s.teach, last),
+            code: discover(text, apps, front, allowed.filter(a => a.pid !== front?.pid).slice(0, 4), !!s.teach, last, start),
             description: '查看眼前窗口并查找指令提及的运行中应用' } }
         }
       }
@@ -568,6 +592,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (decision.kind !== 'reject' && progress && progress.since >= (still || web ? 0 : stalled ? 6 : 16) &&
         s.step?.signal === signal && !signal.aborted && !fresh && !s.step.local && !s.failure && !s.outcome && !s.reply && !s.teach) {
       expLog('notice', { turn, pointing, repeats: progress.repeats, reads: progress.reads, rounds: progress.since, stalled: !!stalled })
+      // Stuck or going round: the pet shows it, with no line in the drawer.
+      if (stalled) trace(agent, pet(s, 'error'))
       progress.since = progress.reads = progress.repeats = progress.recent.length = progress.web = 0
       if (still) progress.warned = true
       delete progress.anchor
@@ -585,10 +611,11 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     return decision
   }, { prepend: true })
 
-  // Keep the newest four screenshots. Only a long task reaching 24 unread ones
-  // drops the oldest 20 at once, so an ordinary 10-25 step task keeps its
-  // cached prefix intact and a long one breaks it once per batch; a new task
-  // drops all earlier ones. Same durable event as dsh-compaction-image-offload.
+  // Keep the newest four screenshots. Only a long task reaching 64 unread ones
+  // drops the oldest 60 at once (#579: DeepSeek takes 600 images a request, and a
+  // cached old image costs 1/50 of the prefix a drop recomputes), so an ordinary
+  // task keeps its cached prefix intact and a long one breaks it once per batch; a
+  // new task drops all earlier ones. Same durable event as dsh-compaction-image-offload.
   async function offload(agent: Agent, all: boolean) {
     const session = agent.session
     const events = new Map((await session.readEvents()).map(e => [e.seq, e]))
@@ -600,7 +627,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       for (const block of session.deriveEventMessage(event)?.content ?? [])
         if (block.type === 'image') { if (!block.offloaded) live.push([seq, index]); index++ }
     }
-    const count = all ? live.length : live.length >= 24 ? live.length - 4 : 0
+    const count = offloadCount(live.length, all)
     if (!count) return
     const targets = new Map<SessionSeq, number[]>()
     for (const [seq, index] of live.slice(0, count)) targets.set(seq, [...targets.get(seq) ?? [], index])
@@ -723,7 +750,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
               flush(true)
               callId = chunk.id
               scan = argText()
-              trace(s.agent, { beat: chunk.name === shell ? '正在写命令…' : '正在写操作代码…', kind: 'step', text: '▶ ' + (chunk.name ?? '操作') })
+              trace(s.agent, { beat: chunk.name === shell ? '正在写命令…' : '正在写操作代码…', kind: 'step', text: '▶ ' + (chunk.name ?? '操作'), ...pet(s, 'code') })
             }
             text += scan(chunk.argumentsDelta)
             flush()
@@ -760,10 +787,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     if (s && exec.agent === s.agent) {
       const args = exec.arguments as { method?: string, code?: unknown, description?: unknown, command?: unknown, path?: unknown } | undefined
-      const beat = exec.name === program ? programBeat(String(args?.code ?? '')) : beats[exec.name === 'cua' ? String(args?.method) : exec.name]
+      const step = exec.name === 'cua' ? String(args?.method) : exec.name
+      const [beat, actionKind] = exec.name === program ? programBeat(String(args?.code ?? '')) : [beats[step], acts[step]]
       const what = exec.name === 'cua' ? '  · ' + args?.method : exec.name === program ? '▷ ' + String(args?.description ?? '执行操作代码')
         : '▷ ' + exec.name + ' ' + String(args?.command ?? args?.path ?? '').slice(0, 160)
-      trace(s.agent, { beat: beat ?? (exec.name === 'cua' ? '正在操作…' : '正在处理…'), kind: 'step', text: scrubHost(what) })
+      const op = exec.name === 'cua' ? (exec.arguments as { params?: { appHandle?: unknown, windowId?: unknown } }).params : undefined
+      if (typeof op?.appHandle === 'string' && typeof op.windowId === 'string') s.aim = op.appHandle + '\n' + op.windowId
+      trace(s.agent, { beat: beat ?? (exec.name === 'cua' ? '正在操作…' : '正在处理…'), kind: 'step', text: scrubHost(what), ...pet(s, actionKind) })
     }
     return next()
   })
@@ -1076,7 +1106,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   ctx.on('tools/result', (exec, result) => {
     const s = current
     if (!s || exec.agent !== s.agent || !s.step || s.step.tools !== exec.toolStep) return
-    if (result.isError) trace(s.agent, { kind: 'step', text: scrubHost('  ✗ ' + result.error.message.split('\n', 1)[0].slice(0, 160)) })
+    if (result.isError) trace(s.agent, { kind: 'step', text: scrubHost('  ✗ ' + result.error.message.split('\n', 1)[0].slice(0, 160)), ...pet(s, 'error') })
     else if (!exec.parent) trace(s.agent, { kind: 'step', text: '  ✓ 完成' })
     const tally = s.tally ??= { inputs: 0, errors: 0 }
     if (!exec.parent) {
@@ -1140,6 +1170,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if ((op.method === 'getState' || op.method === 'screenshot') &&
           run.scrolls?.target === digest(op.params.appHandle, op.params.windowId)) delete run.scrolls
     }
+    // Every window rectangle a listing or a read reports, for the pet's targetBounds (#586).
+    const rows = op.method === 'listWindows' ? value : op.method === 'getState' && value && typeof value === 'object' && 'windows' in value ? value.windows : undefined
+    if (Array.isArray(rows) && 'appHandle' in op.params) for (const w of rows as { windowId?: unknown, bounds?: { x: number, y: number, width: number, height: number } }[])
+      if (typeof w?.windowId === 'string' && w.bounds) (s.bounds ??= new Map()).set(op.params.appHandle + '\n' + w.windowId, { x: w.bounds.x, y: w.bounds.y, w: w.bounds.width, h: w.bounds.height })
     // The app's windows as last listed before this program's input: the baseline a new window is found against.
     if (op.method === 'listWindows' && Array.isArray(value) && !run?.input)
       s.windows.set(op.params.appHandle, (value as { windowId: string, isOnScreen: boolean, onCurrentSpace: boolean | null }[])

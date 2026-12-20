@@ -1269,6 +1269,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         get {
             let saved = UserDefaults.standard
             if saved.object(forKey: "actions") == nil { saved.set((saved.stringArray(forKey: "favorites") ?? []).map { Act(text: $0).dict }, forKey: "actions") }
+            // One ready-made action (#586), offered once, on the first run or the first upgrade that has it, while there is room:
+            // deleted or renamed, it stays that way. It is an ordinary line, so it costs nothing until it is tapped.
+            if !saved.bool(forKey: "actions.look"), var raw = saved.array(forKey: "actions") {
+                saved.set(true, forKey: "actions.look")
+                var look = Act(text: "看看我最前面的窗口在忙什么，给我一两句实用建议，或者问我要不要顺手帮忙。", run: true)
+                look.name = "看看我在忙啥"
+                if raw.count < 12, !raw.contains(where: { Act($0).map { Quick.norm($0.name) == Quick.norm(look.name) } ?? false }) { raw.append(look.dict); saved.set(raw, forKey: "actions") }
+            }
             return saved.array(forKey: "actions")
         }
         set { UserDefaults.standard.set(newValue, forKey: "actions"); settings.changed() }

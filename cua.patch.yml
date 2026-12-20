@@ -39,4 +39,5 @@
           name: '@deepseek-ai/dsh-cua-animations'
           inject: [cuaEnabled]
           config:
-            timeoutMs: 250
+            # #504/#579: 150 ms per pointer flight (was 250); clicks land about 0.09 s sooner, no animation stopped early.
+            timeoutMs: 150

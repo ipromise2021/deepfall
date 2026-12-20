@@ -278,20 +278,20 @@ test('#574 warm follow-up: a line naming no app reads the last line\'s app, neve
 })
 
 // The control loop driven through its own DSH hooks with a fake context: which local step each line takes.
-async function session(platform) {
+async function session(platform, { blocked = () => undefined, effort = 'off', teach = false } = {}) {
   const { installControl } = await load('control', platform)
   const on = {}
   const fctx = { on: (n, f) => { (on[n] ??= []).push(f) }, get: n => n === 'cuaPrograms' ? {} : undefined, tools: { get: () => ({}), guard() {} },
     effect() {}, emit() {}, logger: { warn() {}, info() {} } }
-  const sel = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
+  const sel = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: effort }
   const agent = { status: 'idle', inbox: { nextTurn: [], nextStep: [] }, model: { current: () => sel }, session: { id: 's1' }, followup() {}, cancel() {} }
   const names = new Map([['照片', 'com.apple.Photos'], ['备忘录', 'com.apple.Notes']])
   const known = [{ id: 'com.apple.Photos', name: '照片', aliases: [] }, { id: 'com.apple.Notes', name: '备忘录', aliases: [] }]
-  const bl = { blocked: () => undefined, record() {}, check: () => undefined, selector: () => undefined }
-  const sent = []
+  const bl = { blocked, record() {}, check: () => undefined, selector: () => undefined }
+  const sent = [], traces = []
   const ctl = installControl(fctx, () => names, () => known, () => ({ frontmost: { name: '照片', id: 'com.apple.Photos', pid: 77 }, order: [] }),
-    async () => undefined, bl, (_, view, reply, kind) => sent.push({ phase: view.phase, reply, kind }), { write: async () => '', restore() {} }, () => {})
-  await ctl.command(agent, 'start')
+    async () => undefined, bl, (_, view, reply, kind) => sent.push({ phase: view.phase, reply, kind }), { write: async () => '', restore() {} }, (_, t) => traces.push(t))
+  await ctl.command(agent, 'start', teach ? 'teach' : undefined)
   const messages = []
   let n = 0, step
   const line = async text => {
@@ -318,7 +318,10 @@ async function session(platform) {
     for (const f of on['session/event']) f(agent.session, { type: 'turn/end', data: { reason: { kind } } })
     for (const f of on['agent/status']) f({ agent, status: 'idle' })
   }
-  return { line, ops, end, ctl, agent, on, sent }
+  // One top-level tool call or a program's cua operation as DSH starts it (the heartbeat), and a top-level result.
+  const exec = (name, args) => on['tools/execute'][0]({ agent, toolStep: step.toolStep, name, arguments: args }, () => {})
+  const result = (name, res) => { for (const f of on['tools/result']) f({ agent, toolStep: step.toolStep, name }, res) }
+  return { line, ops, end, ctl, agent, on, sent, traces, exec, result }
 }
 const opened = [['getApp', { selector: 'com.apple.Photos' }, { appHandle: 'h1', bundleId: 'com.apple.Photos', name: '照片', running: true }], ['activate', { appHandle: 'h1' }, { dispatched: true }]]
 
@@ -374,6 +377,121 @@ test('#574 owner setting: 300 ms of keyboard quiet before activate, for the Mac 
     assert.match(block, /\n {12}inputGap:\n {14}activate:\n {16}quietForMs: 300(?:\n|$)/, id)
     assert.doesNotMatch(block, /maxWaitMs|show:|useSystemInput:/, id)
   }
+})
+
+// #586: the opening read starts the one app a line names when it is not running, reads it, and hands Flash dfApp and dfWin.
+const startArg = /,false,(?:null|"[^"]*"),true\) : undefined/
+test('#586 one step: a short line naming one stopped app opens it once, reads its window and keeps it warm', async () => {
+  const { discover } = await load('desktop', 'darwin')
+  const names = new Map([['照片', 'com.apple.Photos'], ['计算器', 'com.apple.calculator']])
+  const front = { name: '访达', id: 'com.apple.finder', pid: 1 }
+  const r = await helperRun('darwin', discover('计算器算 3 加 5', names, front, [], false, undefined, true) + 'inspect(dfApp?.appHandle, dfWin === undefined)')
+  console.log(r.log, r.out)
+  assert.deepEqual(r.log.filter(l => /^(getApp|activate|show)/.test(l)), ['getApp:com.apple.calculator', 'activate:com.apple.calculator', 'getApp:120'])
+  assert.match(r.out, /dfApp = 应用「calculator」的对象，dfWin = 窗口 w1 的对象/)
+  assert.match(r.out, /现场已就绪/)
+  assert.doesNotMatch(r.out, /已打开「/)
+  assert.match(r.out, /h-com\.apple\.calculator false$/)
+  // Already running: read as before, no second start or activation.
+  const warm = await helperRun('darwin', discover('计算器算 3 加 5', names, front, [], false, undefined, true), { running: ['com.apple.calculator'] })
+  assert.deepEqual(warm.log.filter(l => /^(getApp|activate)/.test(l)), ['getApp:120'])
+  // Without the host's start, or naming two apps, a stopped app is still left to Flash.
+  for (const code of [discover('计算器算 3 加 5', names, front, []), discover('计算器和照片', names, front, [], false, undefined, true)]) {
+    const left = await helperRun('darwin', code)
+    assert.ok(!left.log.some(l => /^(getApp|activate)/.test(l)), left.log.join(' '))
+  }
+  // Windows lists no pids: never started there (and its host takes no opening read at all, below).
+  const winRun = await helperRun('win32', (await load('desktop', 'win32')).discover('计算器算 3 加 5', names, front, [], false, undefined, true))
+  assert.ok(!winRun.log.some(l => /^(getApp|activate)/.test(l)), winRun.log.join(' '))
+  // The host: a short line naming one app takes the opening read with start; the app's activation is the warm target.
+  const mac = await session('darwin')
+  const first = await mac.line('备忘录记一下买牛奶')
+  assert.equal(first.detail, '正在读取目标窗口。')
+  assert.match(first.code, /dfDiscover\("备忘录记一下买牛奶",\[\["备忘录","com\.apple\.Notes"\]\],/)
+  assert.match(first.code, startArg)
+  mac.ops(['getApp', { selector: 'com.apple.Notes' }, { appHandle: 'h2', bundleId: 'com.apple.Notes', name: '备忘录', running: true }], ['activate', { appHandle: 'h2' }, { dispatched: true }])
+  mac.end()
+  assert.equal(mac.ctl.status(mac.agent).target, 'com.apple.Notes')
+  const winHost = await session('win32')
+  assert.equal((await winHost.line('备忘录记一下买牛奶')).detail, 'Flash 正在处理当前指令。')
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+test('#586 never started: a question, a denial, a choice, a blocked app, thinking on or teaching', async () => {
+  const mac = await session('darwin')
+  for (const text of ['备忘录里有几条？', '备忘录先别动', '备忘录或者提醒事项', '在备忘录里不要输入']) {
+    // Still the read-only opening read of a running Notes; only the start is withheld.
+    const r = await mac.line(text)
+    assert.equal(r.detail, '正在读取目标窗口。', text)
+    assert.doesNotMatch(r.code, startArg, text)
+    mac.end()
+  }
+  // Two apps named: no sole app, so a short line still goes to Flash.
+  assert.equal((await mac.line('照片和备忘录')).detail, 'Flash 正在处理当前指令。')
+  mac.end()
+  const blocked = await session('darwin', { blocked: app => app.id === 'com.apple.Notes' ? { name: '备忘录', id: 'com.apple.Notes' } : undefined })
+  const b = await blocked.line('备忘录记一下买牛奶')
+  assert.match(b.code, /dfDiscover\(/)
+  assert.doesNotMatch(b.code, startArg)
+  const thinking = await session('darwin', { effort: 'high' })
+  assert.equal((await thinking.line('备忘录记一下买牛奶')).detail, 'Flash 正在处理当前指令。')
+  const teach = await session('darwin', { teach: true })
+  const t = await teach.line('备忘录记一下买牛奶')
+  assert.match(t.code, /,true\) : undefined/)
+  assert.doesNotMatch(t.code, startArg)
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+test('#586 heartbeats carry the step kind (7 values) and the worked window\'s rectangle, on Mac and Windows', async () => {
+  for (const platform of ['darwin', 'win32']) {
+    const { acts, programBeat } = await load('control', platform)
+    const kinds = new Set([...Object.values(acts), ...['dfDialog(a)', 'dfMenu(a)', 'x = 1'].map(c => programBeat(c)[1]), 'error'])
+    assert.deepEqual([...kinds].sort(), ['carry', 'code', 'draw', 'error', 'point', 'type', 'web'])
+    assert.equal(programBeat('await dfOpen("x")')[1], undefined)
+    const c = await session(platform)
+    await c.line('今天星期几')
+    c.exec('bash', { command: 'date' })
+    assert.deepEqual([c.traces.at(-1).actionKind, c.traces.at(-1).targetBounds], ['code', undefined], platform)
+    c.ops(['listWindows', { appHandle: 'h1' }, [{ windowId: 'w1', title: 't', bounds: { x: 10, y: 20, width: 800, height: 600 }, isOnScreen: true, onCurrentSpace: true }]])
+    const want = { click: 'point', scroll: 'point', typeText: 'type', pressKey: 'type', paste: 'type', screenshot: 'draw', getState: 'draw' }
+    for (const [method, kind] of Object.entries(want)) {
+      c.exec('cua', { method, params: { appHandle: 'h1', windowId: 'w1' } })
+      assert.deepEqual([c.traces.at(-1).actionKind, c.traces.at(-1).targetBounds], [kind, { x: 10, y: 20, w: 800, h: 600 }], platform + ' ' + method)
+    }
+    // A read reports the window moved: the next heartbeat follows it.
+    c.ops(['getState', { appHandle: 'h1', windowId: 'w1' }, { tree: '', windowId: 'w1', windows: [{ windowId: 'w1', title: 't', bounds: { x: 0, y: 30, width: 640, height: 480 }, isOnScreen: true, onCurrentSpace: true }] }])
+    for (const [name, kind] of [['web_search', 'web'], ['web_fetch', 'web'], ['read', 'carry'], ['read_image', 'draw']]) {
+      c.exec(name, {})
+      assert.deepEqual([c.traces.at(-1).actionKind, c.traces.at(-1).targetBounds], [kind, { x: 0, y: 30, w: 640, h: 480 }], platform + ' ' + name)
+    }
+    c.exec('cua_run_code', { code: 'await dfDialog(dfApp, "/tmp/a.txt")' })
+    assert.equal(c.traces.at(-1).actionKind, 'carry')
+    c.exec('cua_run_code', { code: 'await dfOpen("Notes")' })
+    assert.equal(c.traces.at(-1).actionKind, undefined)
+    c.result('bash', { isError: true, error: { message: 'boom' }, content: [] })
+    assert.equal(c.traces.at(-1).actionKind, 'error')
+    c.end()
+    // The next line starts with no window: no rectangle until one is addressed again.
+    await c.line('再看一下')
+    c.exec('bash', { command: 'date' })
+    assert.equal(c.traces.at(-1).targetBounds, undefined)
+  }
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+test('#586 a long task keeps up to 63 unread screenshots and drops all but four at 64', async () => {
+  const { offloadCount } = await load('control', 'darwin')
+  assert.deepEqual([offloadCount(4, false), offloadCount(24, false), offloadCount(63, false), offloadCount(64, false), offloadCount(90, false)], [0, 0, 0, 60, 86])
+  assert.equal(offloadCount(7, true), 7)
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+test('#586 pointer flights take 150 ms, the 300 ms keyboard quiet stays', () => {
+  const patch = readFileSync('cua.patch.yml', 'utf8').replace(/\r\n/g, '\n')
+  const block = patch.slice(patch.indexOf('id: cua-animations'))
+  assert.match(block, /\n {10}config:\n(?: {12}#.*\n)? {12}timeoutMs: 150(?:\n|$)/)
+  assert.equal(patch.match(/timeoutMs: \d+/g).join(), 'timeoutMs: 150')
+  assert.equal(patch.match(/quietForMs: 300/g).length, 2)
 })
 
 test.after(() => rmSync(out, { recursive: true, force: true }))
