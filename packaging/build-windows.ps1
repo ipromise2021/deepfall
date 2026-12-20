@@ -49,8 +49,14 @@ $source = Get-Content skins/bluebell/skin.json -Raw | ConvertFrom-Json
 $states = [ordered]@{}
 foreach ($state in $source.states.PSObject.Properties) {
   $webp = Join-Path skins/bluebell $state.Value.file
-  # Each frame's own time in milliseconds (ImageMagick keeps WebP's at 1/1000 s); below 20 means another unit, so stop.
-  $ms = @((-join (magick identify -format '%T,' $webp)).TrimEnd(',').Split(',') | ForEach-Object { [int]$_ })
+  # Each frame's own time in milliseconds, straight from its ANMF chunk (24 bits at offset 12 of the chunk's data): ImageMagick
+  # reports it in a unit that differs between builds.
+  $bytes = [IO.File]::ReadAllBytes((Resolve-Path $webp)); $ms = @(); $at = 12
+  while ($at + 8 -le $bytes.Length) {
+    $size = [BitConverter]::ToInt32($bytes, $at + 4)
+    if ([Text.Encoding]::ASCII.GetString($bytes, $at, 4) -eq 'ANMF') { $ms += $bytes[$at + 20] + 256 * $bytes[$at + 21] + 65536 * $bytes[$at + 22] }
+    $at += 8 + $size + $size % 2
+  }
   if ($ms.Count -lt 1 -or $ms.Count -gt 240 -or ($ms | Where-Object { $_ -lt 20 })) { throw "$($state.Name)：帧时长读不对" }
   magick montage -background none $webp -coalesce -tile 6x -geometry +0+0 "PNG32:$(Join-Path $skin "$($state.Name).png")"
   $states[$state.Name] = [ordered]@{ file = "$($state.Name).png"; columns = 6; count = $ms.Count; ms = $ms }

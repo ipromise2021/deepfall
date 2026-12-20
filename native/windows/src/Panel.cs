@@ -272,7 +272,7 @@ namespace Deepfall
             else if (type == "status") submitted = m["next"]?.Value<bool>() == true || submitted && (string?)m["phase"] != "active";
             // Beside the pet, a task starting, any answer, a problem or a done receipt opens the panel without taking the keyboard.
             if (pet != null && (type == "reply" || type == "error") && text.Length > 0) Pop();
-            if (type == "error") pet?.Flash("wait");
+            if (type == "error" && text.Length > 0) pet?.Flash("wait");
             if (type == "done" && pet != null) { pet.Flash("done"); Pop(); finished.Stop(); finished.Start(); }
             switch (type)
             {
