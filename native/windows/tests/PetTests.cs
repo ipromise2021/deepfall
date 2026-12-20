@@ -280,6 +280,43 @@ public class PetTests
         Directory.Delete(dir, true);
     }
 
+    // As the pet does it: the grid read on a worker thread, then cut, frozen and shown on a UI thread of its own.
+    [Fact]
+    public async System.Threading.Tasks.Task AGridReadOnAWorkerThreadPlaysOnAnotherUiThread()
+    {
+        var dir = Folder();
+        Grid(Path.Combine(dir, "idle.png"), 6 * 32, 2 * 32, 6, 8);
+        var clip = Skin.Read(dir, "idle.png", new JObject { ["columns"] = 6, ["count"] = 8, ["ms"] = 100 });
+        var atlas = await System.Threading.Tasks.Task.Run(() => Mascot.Decode(clip));
+        Exception? error = null;
+        var ui = new System.Threading.Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    var pic = new System.Windows.Controls.Image();
+                    for (var i = 0; i < clip.Count; i++)
+                    {
+                        pic.Source = Mascot.Cut(atlas, clip, i);
+                        var px = new byte[4];
+                        ((System.Windows.Media.Imaging.BitmapSource)pic.Source).CopyPixels(new System.Windows.Int32Rect(5, 5, 1, 1), px, 4, 0);
+                        Assert.Equal((byte)i, px[0]);
+                    }
+                }
+                catch (Exception e) { error = e; }
+                finally { dispatcher.InvokeShutdown(); }
+            }));
+            System.Windows.Threading.Dispatcher.Run();
+        });
+        ui.SetApartmentState(System.Threading.ApartmentState.STA);
+        ui.Start();
+        Assert.True(ui.Join(TimeSpan.FromSeconds(30)));
+        Assert.Null(error);
+        Directory.Delete(dir, true);
+    }
+
     [Fact]
     public void ACommunityAtlasIsCutIntoOneStripPerAction()
     {
