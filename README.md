@@ -19,7 +19,7 @@
   <br>
   <sub>约 8.9 MB · 打开发布页，点里面的 <code>.dmg</code> 文件</sub>
   <br>
-  <sub>Windows 10／11（x64）：同一发布页里的 <code>Deepfall-Setup-win-x64.exe</code>，见 <a href="#windows-版">Windows 版</a></sub>
+  <sub>Windows 10／11（x64）：同一发布页里的 <code>Deepfall-Setup-win-x64.exe</code>，见 <a href="#windows-版">Windows 版</a>；首次运行若提示“Windows 已保护你的电脑”，点「更多信息 → 仍要运行」</sub>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@
 
 做到一半想改主意？直接再说一句“换成青岛，保留这张图”，它会停稳、重新看窗口，按新要求接着做。说“停”“停下”“取消”就是叫停。
 
-**最新 0.20.0**：首次推出 Windows 版；Mac 和 Windows 上都是 21 态活态蓝铃：干活按步骤敲键盘、用鼠标、写黑板、画画、戴墨镜冲浪、搬文件夹、流汗翻书，拖起来乱蹬、撸头撒花、贴边扒着偷看、3 分钟盖被子睡着不耗电、深夜点小台灯，只在挡住正在操作的窗口时才变淡，鼠标始终点得穿；遇到全屏自动隐身；Mac 输入条变成一体的磨砂玻璃，菜单精简到常用几行；新打开的软件亮相一次、已开着的照常在后台做，连着追问时接着在上一句的窗口里做；点名的软件一步就位，办公提纲一条命令出稿，新增「看看我在忙啥」。[全部更新记录 →](CHANGELOG.md)
+**最新 0.20.0**：首次推出 Windows 版；Mac 和 Windows 上都是 21 态活态蓝铃：干活按步骤敲键盘、用鼠标、写黑板、画画、戴墨镜冲浪、搬文件夹、流汗翻书，拖起来乱蹬、撸头撒花、贴边扒着偷看、3 分钟盖被子睡着不耗电、深夜点小台灯，只在挡住正在操作的窗口时才变淡，鼠标始终点得穿；遇到全屏自动隐身；Mac 输入条变成一体的磨砂玻璃，菜单精简到常用几行；新打开的软件亮相一次、已开着的照常在后台做，连着追问时接着在上一句的窗口里做；点名软件的短指令由本机一步打开并读好窗口，目标软件亮相到前台平均快约 2 秒；新增「看看我在忙啥」。[全部更新记录 →](CHANGELOG.md)
 
 <p align="center">
   <img src="assets/v019-bluebell-light.png" width="48%" alt="浅色主题：桌面上坐着蓝发女仆装、带鱼尾的小桌宠蓝铃，她头顶弹出白色磨砂玻璃输入条，里面写着“想让我帮你做什么？”，右边是发送和麦克风按钮">
@@ -129,7 +129,7 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/latest/downloa
 
 支持 Windows 10 和 Windows 11 的 64 位（x64）电脑，装在当前用户下，不需要管理员权限，也不用另装 Node.js 或 DSH。
 
-1. 打开 [最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)，下载 **`Deepfall-Setup-win-x64.exe`**（约 220 MB，运行所需的一切都在里面）。
+1. 打开 [最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)，下载 **`Deepfall-Setup-win-x64.exe`**（约 243 MB，运行所需的一切都在里面）。
 2. 双击安装。安装包是开源构建，暂时没有 Windows 商业代码签名，第一次运行如果出现“Windows 已保护你的电脑”，点 **「更多信息 → 仍要运行」** 即可。
 3. 装好后右下角托盘出现 Deepfall 图标，桌面上是蓝铃。按 <kbd>Alt</kbd> + <kbd>空格</kbd> 或点蓝铃开始说话、打字；托盘图标和右键蓝铃是同一份菜单：显示或收起小窗、看看我在忙啥、继续任务、停止当前任务、切回极简胶囊、设置…、重启后台、退出 Deepfall。
 
@@ -158,7 +158,7 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 <details>
 <summary><strong>手动安装、从源码构建、换路径</strong></summary>
 
-- **手动下载发布包**　从[最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-版本号.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-版本号.tgz`（“版本号”换成你下载到的那个，例如 `0.19.0`）。脚本会先按 `SHA256SUMS` 校验安装包。
+- **手动下载发布包**　从[最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-版本号.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-版本号.tgz`（“版本号”换成你下载到的那个，例如 `0.20.0`）。脚本会先按 `SHA256SUMS` 校验安装包。
 - **指定版本**　`DEEPFALL_VERSION=x.y.z sh install.sh` 安装某一个发布版本；不指定时安装最新发布版本。
 - **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，会生成 `dsh-flash-control-版本号.tgz`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-版本号.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
 - **换路径**　`DEEPFALL_HOME`、`DEEPFALL_HOST`、`DAILY_DSH_HOME`、`DEEPFALL_NODE_DIR` 可分别覆盖数据目录、宿主目录、日常 DSH 目录和 node 所在目录。

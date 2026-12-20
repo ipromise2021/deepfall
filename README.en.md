@@ -19,7 +19,7 @@
   <br>
   <sub>About 8.9 MB · open the release page and pick the <code>.dmg</code> file</sub>
   <br>
-  <sub>Windows 10/11 (x64): <code>Deepfall-Setup-win-x64.exe</code> on the same release page; see <a href="#windows">Windows</a></sub>
+  <sub>Windows 10/11 (x64): <code>Deepfall-Setup-win-x64.exe</code> on the same release page; see <a href="#windows">Windows</a>. If the first run shows “Windows protected your PC”, click More info → Run anyway</sub>
 </p>
 
 <p align="center">
@@ -51,7 +51,7 @@ Say any of these, or paste one into the panel:
 
 Changed your mind midway? Say “Make it Qingdao and keep that photo.” Deepfall stops cleanly, rereads the window and continues with the change. Saying 停, 停下 or 取消 stops the task.
 
-**Latest: 0.20.0.** Deepfall comes to Windows. On the Mac and on Windows, Bluebell has 21 moves: she types, works the mouse, chalks on a blackboard, paints, surfs in sunglasses, carries folders and sweats over a book step by step, kicks when picked up, scatters flowers when you rub her head, peeks round the edge she hides at, sleeps after 3 quiet minutes using no power and lights a lamp late at night. She fades only over the window being worked in, every click goes through her, and she steps out of the way of anything full screen. On the Mac the input bar is one piece of frosted glass and the menu is down to the everyday rows. An app Deepfall opens shows itself once while apps already open keep working in the background, and a follow-up carries on in the window the last line used. A named app opens in one step, an office outline becomes a whole file in one command, and “What am I up to?” is one click away. [Full changelog →](CHANGELOG.en.md)
+**Latest: 0.20.0.** Deepfall comes to Windows. On the Mac and on Windows, Bluebell has 21 moves: she types, works the mouse, chalks on a blackboard, paints, surfs in sunglasses, carries folders and sweats over a book step by step, kicks when picked up, scatters flowers when you rub her head, peeks round the edge she hides at, sleeps after 3 quiet minutes using no power and lights a lamp late at night. She fades only over the window being worked in, every click goes through her, and she steps out of the way of anything full screen. On the Mac the input bar is one piece of frosted glass and the menu is down to the everyday rows. An app Deepfall opens shows itself once while apps already open keep working in the background, and a follow-up carries on in the window the last line used. A short line naming one app has it opened and its window read on the computer in one step, so it comes to the front about 2 seconds sooner, and “What am I up to?” is one click away. [Full changelog →](CHANGELOG.en.md)
 
 <p align="center">
   <img src="assets/v019-bluebell-light.png" width="48%" alt="Light theme: Bluebell, a small blue-haired pet in a maid dress with a fish tail, sits on the desktop; above her a frosted white input bar reads 想让我帮你做什么？ (What can I do for you?), with send and microphone buttons">
@@ -129,7 +129,7 @@ The installer checks the release package, installs a Node.js runtime used only b
 
 Windows 10 and Windows 11 on 64-bit (x64) PCs. It installs for the current user, with no administrator rights and no Node.js or DSH to install first.
 
-1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download **`Deepfall-Setup-win-x64.exe`** (about 220 MB, with everything it needs inside).
+1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download **`Deepfall-Setup-win-x64.exe`** (about 243 MB, with everything it needs inside).
 2. Double-click it. The installer is an open-source build without a commercial Windows code-signing certificate for now, so the first run may show “Windows protected your PC”: click **More info → Run anyway**.
 3. A Deepfall icon appears in the notification area and Bluebell on the desktop. Press <kbd>Alt</kbd> + <kbd>Space</kbd> or click Bluebell to talk or type. The tray icon and a right click on Bluebell open the same menu: show or hide the panel, what am I up to (看看我在忙啥), continue, stop the task, switch to the capsule, settings, restart the background, quit.
 
@@ -158,7 +158,7 @@ On 0.16.x or earlier there is no built-in updater, so upgrade by hand this once.
 <details>
 <summary><strong>Manual install, building from source and other paths</strong></summary>
 
-- **Manual download**　From the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-<version>.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-<version>.tgz` (put the version you downloaded in place of `<version>`, for example `0.19.0`). The script checks the package against `SHA256SUMS` first.
+- **Manual download**　From the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-<version>.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-<version>.tgz` (put the version you downloaded in place of `<version>`, for example `0.20.0`). The script checks the package against `SHA256SUMS` first.
 - **A specific version**　`DEEPFALL_VERSION=x.y.z sh install.sh` installs one release. Without it, the latest release is installed.
 - **Build from source**　You need an Xcode toolchain with a macOS 15.4 or newer SDK. In the source directory run `npm ci && npm run build && npm pack`, which writes `dsh-flash-control-<version>.tgz`, then `sh packaging/install.sh --tgz dsh-flash-control-<version>.tgz`. To build your own `.dmg`, run `sh packaging/build-dmg.sh`.
 - **Other paths**　`DEEPFALL_HOME`, `DEEPFALL_HOST`, `DAILY_DSH_HOME` and `DEEPFALL_NODE_DIR` override the data directory, the host directory, the everyday DSH directory and the directory that holds node.
