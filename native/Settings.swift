@@ -43,6 +43,9 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     @Published var actNote = ""
     @Published var memoText: String?
     @Published var memoNote = ""
+    // Imported skins (folder name, name, author, license) and the last import's outcome.
+    @Published var skins = [[String]]()
+    @Published var skinNote = ""
     var unsaved: Bool { !draft.name.isEmpty || !draft.text.isEmpty || memoText.map { Quick.lines($0) != app.memo } == true }
     func saveDraft() {
         actNote = Quick.problem(name: draft.name, text: draft.text, others: app.actions.filter { $0.id != draft.id }) ?? app.saveAct(draft) ?? ""
@@ -78,6 +81,7 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     func refresh() {
         login = FileManager.default.fileExists(atPath: Settings.plist) && !Setup.loginDisabled
         helper = Setup.run("/usr/bin/pgrep", ["-qx", "dsh-cua-native"]) == 0
+        skins = Mascot.shelved()
         setup.refresh()
     }
     // Off leaves the running host alone and only skips the next login; on
@@ -235,7 +239,7 @@ struct SettingsView: View {
             Button("卸载", role: .destructive) { model.uninstall() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将停止后台、移除登录项，删除 Deepfall 的数据文件夹和专用钥匙串条目，并把 Deepfall 移到废纸篓；你的快捷动作和小本子也会一起删掉。日常 DSH 的登录和数据不受影响。此操作不能撤销。")
+            Text("将停止后台、移除登录项，删除 Deepfall 的数据文件夹和专用钥匙串条目，并把 Deepfall 移到废纸篓；你的快捷动作、小本子和导入的皮肤也会一起删掉。日常 DSH 的登录和数据不受影响。此操作不能撤销。")
         }
     }
 
@@ -419,6 +423,23 @@ struct SettingsView: View {
     }
 
     @ViewBuilder var experience: some View {
+        Section {
+            Picker("桌面形象", selection: Binding(get: { model.app.look }, set: { model.app.setLook($0) })) {
+                Text("蓝铃（默认）").tag("bluebell")
+                Text("极简胶囊").tag("capsule")
+                ForEach(model.skins, id: \.self) { Text($0[1]).tag("skin:" + $0[0]) }
+            }
+            toggle("动起来", "关掉只留静止的一帧；锁屏、低电量、减少动态效果和被挡住时也会自动停下", Binding(get: { model.app.motion }, set: { model.app.motion = $0 }))
+            if let m = model.app.lookDir(model.app.look).flatMap(Skin.manifest) {
+                caption("来源：\(m["author"] as? String ?? "未提供")　许可：\(m["license"] as? String ?? "未提供")")
+            }
+            HStack {
+                caption(model.skinNote)
+                Spacer()
+                if model.app.look.hasPrefix("skin:") { Button("删除这个皮肤") { model.app.dropSkin() } }
+                Button("导入皮肤文件夹…") { model.app.importSkin() }
+            }
+        } header: { Text("外观") } footer: { caption("蓝铃住在桌面上，点它打字，右键是菜单；输入条和回复贴着它弹出。可导入含 skin.json、社区 pet.json 或一张 PNG 的文件夹，只读图片，不运行任何东西。") }
         Section {
             toggle("操作时显示蓝框和指针动画", "操作软件时窗口边缘亮起蓝框、指针飞到要点的地方，一眼看清它在点哪；关掉后只静态标出位置，会略快一点", Binding(get: { model.app.animations ?? true },
                 set: { model.app.emit($0 ? "animations-on" : "animations-off") })).disabled(model.app.animations == nil)

@@ -126,12 +126,17 @@ final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
 final class SlipWindow {
     let win = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private weak var shown: Slip?
+    private var fresh = false
+    // Also asked before placing, so the bar beside the pet can leave room for the card.
+    func height(_ card: Slip, width: CGFloat) -> CGFloat {
+        if shown !== card { win.contentView = NSHostingView(rootView: SlipView(card: card, width: width)); shown = card; fresh = true }
+        return win.contentView?.fittingSize.height ?? 0
+    }
     func show(_ card: Slip?, under top: NSPoint, width: CGFloat, parent: NSWindow) {
         guard let card else { parent.removeChildWindow(win); win.orderOut(nil); shown = nil; return }
-        let fresh = shown !== card
-        if fresh { win.contentView = NSHostingView(rootView: SlipView(card: card, width: width)); shown = card }
-        let size = win.contentView?.fittingSize ?? .zero
-        win.setFrame(NSRect(x: top.x, y: top.y - 6 - size.height, width: width, height: size.height), display: true)
+        let h = height(card, width: width), fresh = self.fresh
+        self.fresh = false
+        win.setFrame(NSRect(x: top.x, y: top.y - 6 - h, width: width, height: h), display: true)
         if win.parent == nil { parent.addChildWindow(win, ordered: .above) }
             if fresh && card.form { win.makeKeyAndOrderFront(nil) } else if !win.isVisible { win.orderFrontRegardless() }
     }
