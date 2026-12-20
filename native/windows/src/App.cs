@@ -8,12 +8,14 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using Hardcodet.Wpf.TaskbarNotification;
 using Microsoft.Win32;
 using Newtonsoft.Json;
 using Velopack;
-using Forms = System.Windows.Forms;
+using Ui = Wpf.Ui.Controls;
 
 namespace Deepfall
 {
@@ -29,6 +31,7 @@ namespace Deepfall
             if (!first) { show.Set(); return; }
             Directory.CreateDirectory(Paths.Data);
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Look.Apply(app);
             app.Startup += (_, __) => new PanelWindow(show).Boot();
             app.Run();
         }
@@ -105,22 +108,31 @@ namespace Deepfall
         }
     }
 
+    // The tray icon with a WPF menu in the same Fluent style as the rest; tasks' items are grey when no task can use them.
     sealed class Tray : IDisposable
     {
-        readonly Forms.NotifyIcon icon = new Forms.NotifyIcon { Text = "Deepfall", Visible = true };
+        readonly TaskbarIcon icon;
         public Tray(PanelWindow panel)
         {
-            try { icon.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetEntryAssembly()!.Location); } catch { icon.Icon = System.Drawing.SystemIcons.Application; }
-            var menu = new Forms.ContextMenuStrip();
-            menu.Items.Add("显示或收起小窗", null, (_, __) => panel.Toggle(false));
-            menu.Items.Add("继续任务", null, (_, __) => panel.Continue());
-            menu.Items.Add("停止当前任务", null, (_, __) => panel.StopTask());
-            menu.Items.Add("设置…", null, (_, __) => panel.OpenSettings(null));
-            menu.Items.Add("重启后台", null, (_, __) => panel.RestartHost());
-            menu.Items.Add("退出 Deepfall", null, (_, __) => panel.Quit());
-            icon.ContextMenuStrip = menu;
-            icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) panel.Toggle(false); };
+            MenuItem Item(string text, Ui.SymbolRegular symbol, Action click)
+            {
+                var item = new MenuItem { Header = text, Icon = Look.Icon(symbol) };
+                item.Click += (_, __) => click();
+                return item;
+            }
+            var resume = Item("继续任务", Ui.SymbolRegular.Play24, panel.Continue);
+            var stop = Item("停止当前任务", Ui.SymbolRegular.RecordStop24, panel.StopTask);
+            var menu = new ContextMenu { FontFamily = Look.Font, MinWidth = 200 };
+            foreach (var i in new object[] { Item("显示或收起小窗", Ui.SymbolRegular.Window24, () => panel.Toggle(false)), new Separator(), resume, stop, new Separator(),
+                Item("设置…", Ui.SymbolRegular.Settings24, () => panel.OpenSettings(null)), Item("重启后台", Ui.SymbolRegular.ArrowClockwise24, panel.RestartHost), new Separator(),
+                Item("退出 Deepfall", Ui.SymbolRegular.Power24, panel.Quit) })
+                menu.Items.Add(i);
+            menu.Opened += (_, __) => { resume.IsEnabled = panel.CanContinue; stop.IsEnabled = panel.CanStop; };
+            System.Drawing.Icon? image;
+            try { image = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetEntryAssembly()!.Location); } catch { image = System.Drawing.SystemIcons.Application; }
+            icon = new TaskbarIcon { Icon = image, ToolTipText = "Deepfall", ContextMenu = menu, MenuActivation = PopupActivationMode.RightClick, NoLeftClickDelay = true };
+            icon.TrayLeftMouseUp += (_, __) => panel.Toggle(false);
         }
-        public void Dispose() { icon.Visible = false; icon.Dispose(); }
+        public void Dispose() => icon.Dispose();
     }
 }

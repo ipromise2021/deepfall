@@ -102,6 +102,7 @@ public class CoreTests
         Assert.False(Paths.Inside(Paths.Data, Paths.InstallRoot));
         Assert.True(Paths.Inside(Paths.Voice, Paths.Data));
         Assert.True(Paths.Inside(Paths.Home, Paths.Data));
+        Assert.True(Paths.Inside(Paths.Pnpm, Paths.Data));
         Assert.EndsWith(Path.Combine("Deepfall", "Data"), Paths.Data);
     }
 

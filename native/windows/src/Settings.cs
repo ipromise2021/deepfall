@@ -1,5 +1,6 @@
 // Settings and the first-start guide in one window: shortcut and start at sign-in, the DeepSeek key,
 // the block list picked from DSH's own app catalog, the pointer animations, and about/update/uninstall.
+// Windows 11's own window (Mica, round corners, dark title bar) with a side list of pages and cards, as on the Mac.
 using System;
 using System.Diagnostics;
 using System.Linq;
@@ -9,28 +10,36 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Newtonsoft.Json.Linq;
+using Ui = Wpf.Ui.Controls;
 
 namespace Deepfall
 {
-    sealed class Settings : Window
+    sealed class Settings : Ui.FluentWindow
     {
         readonly PanelWindow panel;
-        readonly TabControl tabs = new TabControl { Margin = new Thickness(8) };
-        readonly TextBox hotkey = new TextBox { IsReadOnly = true, Width = 200, HorizontalAlignment = HorizontalAlignment.Left };
-        readonly CheckBox autostart = new CheckBox { Content = "登录 Windows 时自动启动 Deepfall" };
-        readonly TextBlock account = Line(""), welcome = Line("欢迎使用 Deepfall。先连上 DeepSeek：填好 API Key 点「验证并保存」，之后按唤醒快捷键呼出小窗，说话或打字都行。");
-        readonly PasswordBox key = new PasswordBox { Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
-        readonly ListBox blocked = new ListBox { Height = 120 }, found = new ListBox { Height = 140 };
-        readonly TextBox search = new TextBox { Width = 220 };
-        readonly CheckBox animations = new CheckBox { Content = "电脑操作时显示窗口边框和光标动画" };
-        readonly TextBlock note = Line("");
+        readonly ListBox nav = new ListBox { Margin = new Thickness(12, 4, 8, 12), BorderThickness = new Thickness(0), Background = Brushes.Transparent, ItemContainerStyle = NavItem() };
+        readonly ContentControl page = new ContentControl();
+        readonly Ui.TextBox hotkey = new Ui.TextBox { IsReadOnly = true, Width = 180, ClearButtonEnabled = false, TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand };
+        readonly Ui.ToggleSwitch autostart = new Ui.ToggleSwitch(), animations = new Ui.ToggleSwitch();
+        readonly TextBlock account = Note("");
+        readonly Ui.InfoBar welcome = new Ui.InfoBar { Title = "欢迎使用 Deepfall", Message = "先连上 DeepSeek：填好 API Key 点「验证并保存」，之后按唤醒快捷键呼出小窗，说话或打字都行。",
+            IsOpen = true, IsClosable = false, Severity = Ui.InfoBarSeverity.Informational, Margin = new Thickness(0, 0, 0, 12) };
+        readonly Ui.PasswordBox key = new Ui.PasswordBox { PlaceholderText = "sk-…", Margin = new Thickness(0, 12, 0, 12) };
+        readonly StackPanel blocked = new StackPanel(), found = new StackPanel();
+        readonly Ui.TextBox search = new Ui.TextBox { PlaceholderText = "输入应用名，如 计算器、记事本", Icon = Look.Icon(Ui.SymbolRegular.Search24), Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
+        readonly Ui.InfoBar note = new Ui.InfoBar { IsOpen = false, IsClosable = true, Severity = Ui.InfoBarSeverity.Informational, Margin = new Thickness(28, 0, 28, 16) };
         string? asked;
 
         public Settings(PanelWindow panel)
         {
             this.panel = panel;
-            Title = "Deepfall 设置"; Width = 520; Height = 480; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Title = "Deepfall 设置"; Width = 880; Height = 620; MinWidth = 720; MinHeight = 480;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen; ResizeMode = ResizeMode.CanMinimize;
+            ExtendsContentIntoTitleBar = true; WindowBackdropType = Ui.WindowBackdropType.Mica; WindowCornerPreference = Ui.WindowCornerPreference.Round;
+            FontFamily = Look.Font;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
             hotkey.PreviewKeyDown += (_, e) =>
             {
                 var k = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -43,34 +52,70 @@ namespace Deepfall
             };
             autostart.Click += (_, __) => Autostart.Set(autostart.IsChecked == true);
             animations.Click += (_, __) => panel.Send(new { action = animations.IsChecked == true ? "animations-on" : "animations-off" });
-            tabs.Items.Add(Tab("general", "常规", Line("唤醒快捷键（点一下再按新组合，默认 Alt+Space）："), hotkey, autostart));
-            tabs.Items.Add(Tab("account", "DeepSeek 账号", welcome, account, Line("API Key（只存进 Windows 凭据管理器，不写文件）："), key,
-                Row(Act("验证并保存", async () => await SaveKey()), Act("删除密钥", () => { Native.DeleteSecret(Native.KeyTarget); Say("密钥已删除。"); panel.RestartHost(); }),
-                    Act("去 DeepSeek 开放平台拿 Key", () => Open("https://platform.deepseek.com/api_keys")))));
-            tabs.Items.Add(Tab("blocklist", "禁止名单", Line("名单里的应用 Deepfall 一律不碰："), blocked,
-                Row(Act("移出名单", () => { if (blocked.SelectedItem is ListBoxItem { Tag: JObject a }) panel.Send(new { action = "unblock", text = a.ToString() }); })),
-                Line("从电脑上的应用里挑（名字与 Windows 显示的一致）："), Row(search, Act("查找", Find)), found,
-                Row(Act("加入禁止名单", () => { if (found.SelectedItem is ListBoxItem { Tag: JObject a }) panel.Send(new { action = "block", text = a.ToString() }); }))));
-            tabs.Items.Add(Tab("experience", "体验", animations, Line("语音：点麦克风或按唤醒快捷键开始连续听，停顿约 1.5 秒自动发送；没有麦克风时直接打字。")));
-            tabs.Items.Add(Tab("about", "关于", Line("Deepfall " + Updates.Version + " for Windows"),
-                Row(Act("检查更新", async () => { Say("正在检查…"); try { Say(await Updates.Check()); } catch (Exception e) { Say("没检查成：" + e.Message); } }),
-                    Act("打开数据文件夹", () => Open(Paths.Data)), Act("卸载…", () => Open("ms-settings:appsfeatures"))),
-                Line("卸载只删程序，你的设置、禁止名单和小本子留在数据文件夹里；要彻底清除，卸载后删掉这个文件夹。")));
-            var root = new DockPanel();
-            DockPanel.SetDock(note, Dock.Bottom);
-            note.Margin = new Thickness(16, 0, 16, 12);
-            root.Children.Add(note);
-            root.Children.Add(tabs);
-            Content = root;
             search.KeyDown += (_, e) => { if (e.Key == Key.Enter) Find(); };
+
+            Page("general", "常规", Ui.SymbolRegular.Settings24,
+                Card(Ui.SymbolRegular.Keyboard24, "唤醒快捷键", "点一下右边的框，再按新组合，要带 Ctrl 或 Alt", hotkey),
+                Card(Ui.SymbolRegular.Power24, "登录 Windows 时自动启动", "开机后 Deepfall 在托盘待命，按快捷键就能叫出小窗", autostart));
+            var keyCard = new Ui.Card { Margin = new Thickness(0, 0, 0, 4), Content = Stack(
+                Header("API Key", "只存进 Windows 凭据管理器，不写文件"), key,
+                Row(Act("验证并保存", async () => await SaveKey(), true),
+                    Act("删除密钥", () => { Native.DeleteSecret(Native.KeyTarget); Say("密钥已删除。"); panel.RestartHost(); }),
+                    new Ui.HyperlinkButton { Content = "去 DeepSeek 开放平台拿 Key", NavigateUri = "https://platform.deepseek.com/api_keys" })) };
+            Page("account", "DeepSeek 账号", Ui.SymbolRegular.PersonCircle24, welcome, Card(Ui.SymbolRegular.PlugConnected24, "连接状态", null, account), keyCard);
+            var find = Act("查找", Find, true);
+            find.Height = 36;
+            find.Margin = new Thickness(8, 0, 0, 0);
+            var searchRow = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
+            DockPanel.SetDock(find, Dock.Right);
+            searchRow.Children.Add(find);
+            searchRow.Children.Add(search);
+            Page("blocklist", "禁止名单", Ui.SymbolRegular.HandLeft24,
+                Subtitle("名单里的应用 Deepfall 一律不碰"), new Ui.Card { Content = blocked, Padding = new Thickness(16, 8, 16, 8) },
+                Subtitle("添加应用"), Note("从电脑上的应用里挑，名字与 Windows 显示的一致。"), searchRow, found);
+            Page("experience", "体验", Ui.SymbolRegular.Sparkle24,
+                Card(Ui.SymbolRegular.CursorClick24, "操作时显示窗口边框和光标动画", "操作软件时窗口边缘亮起边框、光标飞到要点的地方；关掉后只静态标出位置", animations),
+                Card(Ui.SymbolRegular.Mic24, "语音", "点麦克风或按唤醒快捷键开始连续听，停顿约 1.5 秒自动发送；没有麦克风时直接打字", null));
+            var about = new Ui.Card { Margin = new Thickness(0, 0, 0, 4), Content = Row(Look.Whale(28), Stack(
+                new TextBlock { Text = "Deepfall " + Updates.Version + " for Windows", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(14, 0, 0, 2) },
+                new TextBlock { Text = "用 DeepSeek Flash 操作你眼前的电脑", Opacity = 0.7, Margin = new Thickness(14, 0, 0, 0) })) };
+            Page("about", "关于", Ui.SymbolRegular.Info24, about,
+                Card(Ui.SymbolRegular.ArrowSync24, "检查更新", null, Act("检查更新", async () => { Say("正在检查…"); try { Say(await Updates.Check()); } catch (Exception e) { Say("没检查成：" + e.Message); } })),
+                Card(Ui.SymbolRegular.Folder24, "数据文件夹", "设置、禁止名单和小本子都在这里", Act("打开", () => Open(Paths.Data))),
+                Card(Ui.SymbolRegular.Delete24, "卸载", "卸载只删程序，你的设置、禁止名单和小本子留在数据文件夹里；要彻底清除，卸载后删掉这个文件夹", Act("卸载…", () => Open("ms-settings:appsfeatures"))));
+
+            nav.SelectionChanged += (_, __) => { if (nav.SelectedItem is ListBoxItem { Tag: UIElement p }) { page.Content = p; Say(""); } };
+            var side = new DockPanel();
+            var brand = Row(Look.Whale(18), new TextBlock { Text = "Deepfall", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            brand.Margin = new Thickness(26, 6, 0, 14);
+            DockPanel.SetDock(brand, Dock.Top);
+            side.Children.Add(brand);
+            side.Children.Add(nav);
+            var right = new DockPanel();
+            DockPanel.SetDock(note, Dock.Bottom);
+            right.Children.Add(note);
+            right.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(28, 0, 28, 20) });
+            var body = new Grid();
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(232) });
+            body.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(right, 1);
+            body.Children.Add(side);
+            body.Children.Add(right);
+            var title = new Ui.TitleBar { Title = "Deepfall 设置", ShowMaximize = false, CanMaximize = false };
+            var root = new DockPanel();
+            DockPanel.SetDock(title, Dock.Top);
+            root.Children.Add(title);
+            root.Children.Add(body);
+            Content = root;
         }
 
         public void Show(string? tab)
         {
             welcome.Visibility = tab == "account" && Native.ReadSecret(Native.KeyTarget) == null ? Visibility.Visible : Visibility.Collapsed;
-            if (tab != null) tabs.SelectedItem = tabs.Items.Cast<TabItem>().First(t => (string)t.Tag == tab);
+            if (tab != null || nav.SelectedItem == null) nav.SelectedItem = nav.Items.Cast<ListBoxItem>().First(t => (string)((FrameworkElement)t.Tag).Tag == (tab ?? "general"));
             Refresh();
             Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
         }
 
@@ -82,16 +127,30 @@ namespace Deepfall
             var stored = Native.ReadSecret(Native.KeyTarget) != null;
             var provider = (string?)panel.State["provider"];
             account.Text = stored ? "已连接：专用 API Key（存在 Windows 凭据管理器）" : provider != null ? "已连接：" + provider : "还没连接 DeepSeek。";
-            blocked.Items.Clear();
-            foreach (var a in panel.Blocked.OfType<JObject>()) blocked.Items.Add(new ListBoxItem { Content = (string?)a["name"], Tag = a });
+            Apps(blocked, panel.Blocked, "移出", a => panel.Send(new { action = "unblock", text = a.ToString() }), "名单是空的：除了 Deepfall 自己，所有应用都可以操作。");
         }
 
-        void Find() { asked = Guid.NewGuid().ToString(); found.Items.Clear(); Say("正在找…"); panel.Send(new { action = "find", text = search.Text, id = asked }); }
+        void Find() { asked = Guid.NewGuid().ToString(); found.Children.Clear(); Say("正在找…"); panel.Send(new { action = "find", text = search.Text, id = asked }); }
         public void Found(JArray items)
         {
-            found.Items.Clear();
-            foreach (var a in items.OfType<JObject>()) found.Items.Add(new ListBoxItem { Content = (string?)a["name"], ToolTip = (string?)a["id"], Tag = a });
-            Say(items.Count == 0 ? "没找到，换个名字试试。" : "找到 " + items.Count + " 个，选中后点「加入禁止名单」。");
+            Apps(found, items, "加入", a => panel.Send(new { action = "block", text = a.ToString() }), null);
+            Say(items.Count == 0 ? "没找到，换个名字试试。" : "找到 " + items.Count + " 个，点「加入」放进禁止名单。");
+        }
+
+        // One row per app: its name, its path or id on hover, and one action at the right.
+        static void Apps(Panel list, JArray apps, string verb, Action<JObject> act, string? empty)
+        {
+            list.Children.Clear();
+            foreach (var a in apps.OfType<JObject>())
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4), ToolTip = (string?)a["id"] };
+                var button = Act(verb, () => act(a));
+                DockPanel.SetDock(button, Dock.Right);
+                row.Children.Add(button);
+                row.Children.Add(new TextBlock { Text = (string?)a["name"], FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                list.Children.Add(list is StackPanel { Parent: Ui.Card } ? row : new Ui.Card { Content = row, Padding = new Thickness(16, 6, 12, 6), Margin = new Thickness(0, 0, 0, 4) });
+            }
+            if (apps.Count == 0 && empty != null) list.Children.Add(Note(empty));
         }
 
         // A free model-list call checks the key before it is stored, as the Mac does.
@@ -109,24 +168,73 @@ namespace Deepfall
             if (code == HttpStatusCode.Unauthorized || code == HttpStatusCode.Forbidden) { Say("这个 API Key 无效，核对后再试。"); return; }
             if (code != HttpStatusCode.OK) { Say("DeepSeek 暂时没回应（" + (int)code + "），过一会儿再试。"); return; }
             Native.SaveSecret(Native.KeyTarget, value);
-            key.Clear();
+            key.Password = "";
             Say("验证通过，已保存，后台正在用新密钥重启。");
             welcome.Visibility = Visibility.Collapsed;
             panel.RestartHost();
             Refresh();
         }
 
-        void Say(string text) => note.Text = text;
+        void Say(string text) { note.Message = text; note.IsOpen = text.Length > 0; }
         static void Open(string target) { try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch { } }
-        static TextBlock Line(string text) => new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6) };
-        static Button Act(string text, Action click) { var b = new Button { Content = text, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 4, 8, 4) }; b.Click += (_, __) => click(); return b; }
-        static Button Act(string text, Func<Task> click) { var b = new Button { Content = text, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 4, 8, 4) }; b.Click += async (_, __) => await click(); return b; }
-        static StackPanel Row(params UIElement[] items) { var p = new StackPanel { Orientation = Orientation.Horizontal }; foreach (var i in items) p.Children.Add(i); return p; }
-        static TabItem Tab(string tag, string header, params UIElement[] items)
+
+        // ---- the pieces: pages in the side list, cards, rows and buttons ----
+        void Page(string tag, string header, Ui.SymbolRegular symbol, params UIElement[] items)
         {
-            var p = new StackPanel { Margin = new Thickness(12) };
+            var p = Stack(new TextBlock { Text = header, FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 18) });
+            p.Tag = tag;
             foreach (var i in items) p.Children.Add(i);
-            return new TabItem { Header = header, Tag = tag, Content = new ScrollViewer { Content = p, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+            var icon = Look.Icon(symbol, 18);
+            icon.Margin = new Thickness(0, 0, 12, 0);
+            nav.Items.Add(new ListBoxItem { Tag = p, Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 1, 0, 1),
+                Content = Row(icon, new TextBlock { Text = header, FontSize = 14, VerticalAlignment = VerticalAlignment.Center }) });
+        }
+        // The side list as on the Mac: a rounded Deepfall-blue row with white text for the page shown, a faint fill on hover.
+        static Style NavItem()
+        {
+            var fill = new FrameworkElementFactory(typeof(Border), "fill");
+            fill.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            fill.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            fill.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            fill.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+            var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = fill };
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, Look.Frozen("#14FFFFFF"), "fill"));
+            var chosen = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
+            chosen.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Look.Deep), "fill"));
+            chosen.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.White));
+            template.Triggers.Add(hover);
+            template.Triggers.Add(chosen);
+            var style = new Style(typeof(ListBoxItem));
+            foreach (var (p, v) in new (DependencyProperty, object?)[] { (Control.TemplateProperty, template), (Control.ForegroundProperty, Look.Text),
+                (FrameworkElement.FocusVisualStyleProperty, null), (FrameworkElement.CursorProperty, Cursors.Hand) })
+                style.Setters.Add(new Setter(p, v));
+            return style;
+        }
+        static Ui.CardControl Card(Ui.SymbolRegular symbol, string header, string? detail, UIElement? right) =>
+            new Ui.CardControl { Icon = Look.Icon(symbol, 20), Header = Header(header, detail), Content = right, Margin = new Thickness(0, 0, 0, 4), Padding = new Thickness(16, 14, 16, 14) };
+        static StackPanel Header(string header, string? detail)
+        {
+            var p = Stack(new TextBlock { Text = header, FontSize = 14, TextWrapping = TextWrapping.Wrap });
+            if (detail != null) p.Children.Add(new TextBlock { Text = detail, FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 12, 0) });
+            return p;
+        }
+        static TextBlock Subtitle(string text) => new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 8) };
+        static TextBlock Note(string text) => new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Opacity = 0.75, Margin = new Thickness(0, 2, 0, 6) };
+        static StackPanel Stack(params UIElement[] items) { var p = new StackPanel(); foreach (var i in items) p.Children.Add(i); return p; }
+        static StackPanel Row(params UIElement[] items)
+        {
+            var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var i in items) { if (i is FrameworkElement f) f.VerticalAlignment = VerticalAlignment.Center; p.Children.Add(i); }
+            return p;
+        }
+        static Ui.Button Act(string text, Action click, bool primary = false) => Act(text, () => { click(); return Task.CompletedTask; }, primary);
+        static Ui.Button Act(string text, Func<Task> click, bool primary = false)
+        {
+            var b = new Ui.Button { Content = text, Appearance = primary ? Ui.ControlAppearance.Primary : Ui.ControlAppearance.Secondary, Padding = new Thickness(16, 6, 16, 6),
+                MinWidth = 72, Margin = new Thickness(0, 0, 8, 0) };
+            b.Click += async (_, __) => await click();
+            return b;
         }
     }
 }

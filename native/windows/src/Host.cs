@@ -96,6 +96,10 @@ namespace Deepfall
             env["DSH_HOME"] = Paths.Home;
             env["DSH_AGENTS_HOME"] = Path.Combine(Paths.Home, "agents");
             env["DEEPFALL_DATA"] = Paths.Data;
+            // pnpm 11 keeps its store at $PNPM_HOME/store and its metadata cache where pnpm_config_cache_dir says:
+            // both inside the data folder, not the shared %LOCALAPPDATA%\pnpm and pnpm-cache.
+            env["PNPM_HOME"] = Paths.Pnpm;
+            env["pnpm_config_cache_dir"] = Path.Combine(Paths.Pnpm, "cache");
             env["PATH"] = Path.Combine(App, "node") + ";" + Path.Combine(App, "host", "node_modules", ".bin") + ";" + env["PATH"];
             env.Remove("DEEPSEEK_API_KEY");
             // The key goes from Credential Manager into this one child's environment, never an argument or a file.

@@ -19,6 +19,7 @@ namespace Deepfall
         public static string InstallRoot => Path.Combine(Local, PackId);
         public static string Home => Path.Combine(Data, "home");
         public static string Voice => Path.Combine(Data, "tmp-voice");
+        public static string Pnpm => Path.Combine(Data, "pnpm");
         public static string Prefs => Path.Combine(Data, "panel.json");
         public static string Log => Path.Combine(Home, "logs", "host.log");
         public static bool Inside(string path, string root) =>

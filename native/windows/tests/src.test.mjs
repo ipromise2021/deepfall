@@ -81,6 +81,25 @@ test('The block list matches a picked Windows app by its id and name, also in Po
   Object.defineProperty(process, 'platform', { value: real })
 })
 
+test('Settings find keeps DSH apps named displayName (Windows) or name (Mac), and the pick can be added and removed', async () => {
+  const { installBlocklist, pickApps } = await load('blocklist', 'win32')
+  const exe = 'C:\\Windows\\System32\\calc.exe'
+  const found = pickApps([{ id: exe, displayName: '计算器', identity: null, isRunning: false }, { id: 'com.apple.calculator', name: 'Calculator' },
+    { id: 'x' }, { displayName: 'no id' }, null, 'calc'])
+  assert.deepEqual(found, [{ id: exe, name: '计算器' }, { id: 'com.apple.calculator', name: 'Calculator' }])
+  assert.deepEqual(pickApps(undefined), [])
+  assert.equal(pickApps(Array.from({ length: 80 }, (_, i) => ({ id: `a${i}`, displayName: `A${i}` }))).length, 50)
+  const list = installBlocklist(ctx(), () => [], () => {})
+  await list.ready
+  await list.add(found[0].name, found[0].id)
+  assert.ok(list.check({ method: 'getApp', params: { selector: exe } }))
+  assert.ok(list.blocked({ name: '计算器' }))
+  await list.remove(found[0].id)
+  assert.equal(list.check({ method: 'getApp', params: { selector: exe } }), undefined)
+  assert.deepEqual(list.list(), [])
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
 test('Voice on Windows reads only the agreed folder and never runs getconf', async () => {
   const data = mkdtempSync(join(tmpdir(), 'df-data-'))
   process.env.DEEPFALL_DATA = data

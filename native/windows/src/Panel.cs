@@ -1,5 +1,6 @@
-// The floating panel: one to four lines of input with history, voice, stop, status and the reply. Plain
-// dark window with Windows 11's own rounded corners; no layered (AllowsTransparency) software rendering.
+// The floating panel, a dark capsule like the Mac's: the whale, one to four lines of input with history, then
+// voice, stop, settings and fold. Status and the reply open below it in the same card. The capsule's round ends
+// and soft shadow need a transparent window; it is small, so drawing it costs little.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -13,24 +14,35 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
 using Newtonsoft.Json.Linq;
-using Forms = System.Windows.Forms;
+using Ui = Wpf.Ui.Controls;
 
 namespace Deepfall
 {
     sealed class PanelWindow : Window
     {
-        static readonly Brush Back = Brush("#1F2023"), Field = Brush("#2B2D31"), Text = Brushes.White, Dim = Brush("#A0A4AB"), Warn = Brush("#FFB86B");
         readonly EventWaitHandle showSignal;
         readonly Prefs prefs = Prefs.Load();
         readonly Host host;
         readonly Hotkey hotkey = new Hotkey();
-        readonly TextBlock status = new TextBlock { Foreground = Dim, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        readonly TextBox input = new TextBox { MinLines = 1, MaxLines = 4, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, FontSize = 15, Padding = new Thickness(8, 6, 8, 6),
-            Background = Field, Foreground = Text, CaretBrush = Text, BorderThickness = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        readonly TextBox reply = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 14, Background = Back, Foreground = Text, BorderThickness = new Thickness(0),
-            MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
-        readonly Button mic, stop;
+        readonly TextBlock status = new TextBlock { Foreground = Look.Dim, FontSize = 13, TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
+        readonly TextBlock hint = new TextBlock { Foreground = Look.Quiet, FontSize = 14.5, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        readonly Ellipse dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(1, 6, 10, 0), VerticalAlignment = VerticalAlignment.Top };
+        readonly DropShadowEffect glow = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 10, Opacity = 0.9 };
+        // The theme's own text box template stays out: a bare caret and text on the capsule.
+        readonly TextBox input = new TextBox { Style = new Style(typeof(TextBox)), MinLines = 1, MaxLines = 4, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, FontSize = 14.5,
+            Padding = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Text, CaretBrush = Look.Listen, BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, SelectionBrush = new SolidColorBrush(Look.Accent) };
+        readonly TextBox reply = new TextBox { Style = new Style(typeof(TextBox)), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 14.5, Background = Brushes.Transparent,
+            Foreground = Look.Text, BorderThickness = new Thickness(0), Padding = new Thickness(0), MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0), SelectionBrush = new SolidColorBrush(Look.Accent) };
+        readonly StackPanel more = new StackPanel { Margin = new Thickness(4, 0, 10, 14), Visibility = Visibility.Collapsed };
+        readonly DockPanel statusRow = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        readonly Ui.Button mic, stop;
+        string breath = "";
+        bool warned;
         Tray? tray;
         Settings? settings;
         Voice? voice;
@@ -56,22 +68,48 @@ namespace Deepfall
             this.showSignal = showSignal;
             host = new Host(SynchronizationContext.Current!);
             Title = "Deepfall";
-            Width = 560; SizeToContent = SizeToContent.Height;
-            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false; Background = Back;
-            mic = Glyph("\uE720", "语音（连续听，停顿自动发送）", (_, __) => ToggleVoice());
-            stop = Glyph("\uE71A", "停止当前任务", (_, __) => StopTask());
-            var bar = new DockPanel { LastChildFill = true };
-            foreach (var b in new[] { Glyph("\uE711", "收起", (_, __) => Collapse()), Glyph("\uE713", "设置", (_, __) => OpenSettings(null)), stop, mic })
-            { DockPanel.SetDock(b, Dock.Right); bar.Children.Add(b); }
-            bar.Children.Add(status);
-            bar.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
-            var root = new StackPanel { Margin = new Thickness(12) };
+            Width = 520 + 2 * 18; SizeToContent = SizeToContent.Height;
+            WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false;
+            FontFamily = Look.Font;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+            mic = Look.Round(Ui.SymbolRegular.Mic24, "语音（连续听，停顿自动发送）", ToggleVoice);
+            stop = Look.Round(Ui.SymbolRegular.RecordStop24, "停止当前任务", StopTask);
+            // One row: whale, name, input (its hint behind it when empty), then the buttons.
+            var field = new Grid { Margin = new Thickness(0, 11, 6, 11) };
+            field.Children.Add(hint);
+            field.Children.Add(input);
+            var bar = new DockPanel { LastChildFill = true, MinHeight = 46 };
+            var whale = Look.Whale(17);
+            whale.Margin = new Thickness(4, 0, 10, 0);
+            var name = new TextBlock { Text = "Deepfall", Foreground = Look.Text, FontSize = 14.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            foreach (var e in new UIElement[] { whale, name }) { DockPanel.SetDock(e, Dock.Left); bar.Children.Add(e); }
+            foreach (var b in new[] { Look.Round(Ui.SymbolRegular.ChevronUp24, "收起", Collapse), Look.Round(Ui.SymbolRegular.Settings24, "设置", () => OpenSettings(null)), stop, mic })
+            { b.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(b, Dock.Right); bar.Children.Add(b); }
+            bar.Children.Add(field);
+            // Below the capsule, in the same card: a status line with its coloured dot, then the reply.
+            DockPanel.SetDock(dot, Dock.Left);
+            statusRow.Children.Add(dot);
+            statusRow.Children.Add(status);
+            more.Children.Add(new Border { Height = 1, Background = Look.Line });
+            more.Children.Add(statusRow);
+            more.Children.Add(reply);
+            var root = new StackPanel();
             root.Children.Add(bar);
-            root.Children.Add(new Border { Child = input, CornerRadius = new CornerRadius(6), Background = Field, Margin = new Thickness(0, 8, 0, 0) });
-            root.Children.Add(reply);
-            Content = root;
+            root.Children.Add(more);
+            // The shadow sits on its own layer behind the card, so the text never goes through the effect.
+            var radius = new CornerRadius(23);
+            var shell = new Grid { Margin = new Thickness(18) };
+            shell.Children.Add(new Border { CornerRadius = radius, Background = Brushes.Black, Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 5, Direction = 270, Opacity = 0.45 } });
+            shell.Children.Add(new Border
+            {
+                Child = root, Padding = new Thickness(12, 0, 7, 0), CornerRadius = radius, BorderThickness = new Thickness(1),
+                Background = new LinearGradientBrush(Color.FromArgb(0xFA, 0x28, 0x2C, 0x36), Color.FromArgb(0xFA, 0x1D, 0x20, 0x27), 90),
+                BorderBrush = new LinearGradientBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), 90),
+            });
+            shell.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+            Content = shell;
+            input.TextChanged += (_, __) => hint.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
             input.PreviewKeyDown += OnKey;
-            SourceInitialized += (_, __) => Native.RoundDark(new WindowInteropHelper(this).Handle);
             Closing += (_, e) => { e.Cancel = true; Collapse(); };
             host.Message += OnMessage;
             host.Failed += text => { hostUp = false; phase = "off"; Say(text + " 可在托盘菜单里点「重启后台」。", true); };
@@ -98,15 +136,6 @@ namespace Deepfall
             later.Start();
         }
 
-        static Brush Brush(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
-        static Button Glyph(string glyph, string tip, RoutedEventHandler click)
-        {
-            var b = new Button { Content = glyph, ToolTip = tip, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, Width = 30, Height = 28,
-                Foreground = Dim, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin = new Thickness(4, 0, 0, 0), Focusable = false };
-            b.Click += click;
-            return b;
-        }
-
         // ---- showing and hiding ----
         public void Toggle(bool show)
         {
@@ -116,11 +145,11 @@ namespace Deepfall
             if (!IsVisible)
             {
                 // Top centre of the screen under the pointer, in that monitor's own pixels.
-                var area = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
+                var area = Native.WorkAreaUnderPointer();
                 Show();
                 var hwnd = new WindowInteropHelper(this).Handle;
                 Native.GetWindowRect(hwnd, out var r);
-                Native.SetWindowPos(hwnd, IntPtr.Zero, area.Left + (area.Width - (r.Right - r.Left)) / 2, area.Top + area.Height / 12, 0, 0, 0x0001 | 0x0004 | 0x0010);
+                Native.SetWindowPos(hwnd, IntPtr.Zero, area.Left + (area.Right - area.Left - (r.Right - r.Left)) / 2, area.Top + (area.Bottom - area.Top) / 12, 0, 0, 0x0001 | 0x0004 | 0x0010);
             }
             Activate();
             input.Focus();
@@ -185,6 +214,7 @@ namespace Deepfall
                 TranscribeNext();
             };
             v.Lost += () => { if (voice == v) { CancelVoice(); Say("耳机或麦克风断开了，我先关麦，接好再按一次快捷键。"); } };
+            v.Silent += () => { if (voice == v) { CancelVoice(); Say("麦克风没有声音，我先关麦了：看看耳机开没开，或在系统声音设置里换个默认麦克风。", true); } };
             v.Changed += Render;
             v.Gate.SpeakingChanged += _ => Render();
             try { v.Start(); }
@@ -254,17 +284,30 @@ namespace Deepfall
             }
         }
 
-        void Say(string text, bool warn = false) { notice = text; status.Foreground = warn ? Warn : Dim; Render(); }
-        void ShowReply(string text, bool warn) { reply.Text = text; reply.Foreground = warn ? Warn : Text; reply.Visibility = Visibility.Visible; Render(); }
+        void Say(string text, bool warn = false) { notice = text; warned = warn; Render(); }
+        void ShowReply(string text, bool warn) { reply.Text = text; reply.Foreground = warn ? Look.Warm : Look.Text; reply.Visibility = Visibility.Visible; Render(); }
         void Render()
         {
             stop.Visibility = Working ? Visibility.Visible : Visibility.Collapsed;
-            mic.Foreground = voice != null ? Text : Dim;
+            mic.Foreground = voice != null ? Look.Listen : Look.Dim;
             var listening = pending != null ? "识别中" : voice == null ? null : !voice.Ready ? "准备中…" : voice.Gate.Speaking ? "在听你说…" : "正在听";
             var aside = yieldId != null ? (yields >= 4 ? "等你忙完，在托盘点「继续任务」" : "你先忙，停手几秒我接着弄") : null;
-            status.Text = listening ?? aside ?? notice ?? (Working || phase == "paused" ? detail : "点击打字，或按 " + prefs.Hotkey + " 说话");
-            if (notice == null) status.Foreground = Dim;
+            var busy = Working || phase == "paused";
+            hint.Text = "点击打字，或按 " + prefs.Hotkey + " 说话";
+            status.Text = listening ?? aside ?? notice ?? (busy ? detail : "");
+            // The dot speaks the Mac's language: cyan listening, blue breathing at work, amber aside, warm on a problem.
+            var warn = listening == null && aside == null && notice != null && warned;
+            status.Foreground = warn ? Look.Warm : Look.Dim;
+            dot.Fill = listening != null ? (pending != null ? Look.Busy : voice!.Ready ? Look.Listen : Look.Quiet) : aside != null ? Look.Aside : warn ? Look.Warm : busy && notice == null ? Look.Busy : Look.Quiet;
+            dot.Effect = dot.Fill == Look.Listen ? glow : null;
+            glow.Color = ((SolidColorBrush)Look.Listen).Color;
+            var mode = listening == "准备中…" ? "ready" : pending != null || (busy && listening == null && aside == null && notice == null && phase == "active") ? "busy" : voice?.Gate.Speaking == true ? "voice" : "";
+            if (mode != breath) { breath = mode; Look.Breathe(dot, mode == "ready" ? 1.2 : mode == "busy" ? 0.9 : mode == "voice" ? 0.45 : 0); }
+            statusRow.Visibility = status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            more.Visibility = statusRow.Visibility == Visibility.Visible || reply.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         }
+        public bool CanContinue => yieldId != null;
+        public bool CanStop => Working || phase == "paused";
 
         // ---- yielding to the user's own keyboard and mouse ----
         // GetLastInputInfo says some input came; it counts only in the step's target app in front.

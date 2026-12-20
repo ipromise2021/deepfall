@@ -1,6 +1,7 @@
 // Continuous listening, as on the Mac: the default microphone through WASAPI, resampled to 16 kHz mono
 // PCM16, cut into utterances by Segmenter. A device change (a Bluetooth headset switching to its call
-// profile, a plugged or unplugged mic) rebuilds the capture after it settles; no audio for 3 s rebuilds once.
+// profile, a plugged or unplugged mic) rebuilds the capture after it settles; no audio for 3 s rebuilds once,
+// and 3 more silent seconds after that (a receiver whose headset is off sends only zeros) end listening with a hint.
 using System;
 using System.Threading;
 using NAudio.CoreAudioApi;
@@ -24,6 +25,7 @@ namespace Deepfall
         public bool Ready { get; private set; }
         public event Action? Changed;
         public event Action? Lost;
+        public event Action? Silent;
 
         public Voice(SynchronizationContext ui) { this.ui = ui; }
         public static bool HasMicrophone() { using var d = new MMDeviceEnumerator(); return d.HasDefaultAudioEndpoint(DataFlow.Capture, Role.Communications); }
@@ -54,16 +56,20 @@ namespace Deepfall
                     var pcm = new short[n];
                     var real = false;
                     for (var i = 0; i < n; i++) { pcm[i] = (short)Math.Max(-32768, Math.Min(32767, floats[i] * 32767)); real |= pcm[i] != 0; }
-                    ui.Post(_ => { if (capture != c) return; if (!Ready && real) { Ready = true; Changed?.Invoke(); } Gate.Feed(pcm); }, null);
+                    ui.Post(_ => { if (capture != c) return; if (!Ready && real) { Ready = true; rebuilt = false; Changed?.Invoke(); } Gate.Feed(pcm); }, null);
                 }
             };
             c.RecordingStopped += (_, e) => { if (capture == c && active) ui.Post(__ => Rebuild(e.Exception == null ? 200 : 500), null); };
             capture = c;
             Ready = false;
             c.StartRecording();
-            // No audio within 3 s: rebuild once; again only after audio came through.
+            // No audio within 3 s: rebuild once; still none 3 s after that: tell the panel. Audio coming through resets both.
             watch?.Dispose();
-            watch = new Timer(_ => ui.Post(__ => { if (active && capture == c && !Ready && !rebuilt) { rebuilt = true; Rebuild(0); } }, null), null, 3000, Timeout.Infinite);
+            watch = new Timer(_ => ui.Post(__ =>
+            {
+                if (!active || capture != c || Ready) return;
+                if (!rebuilt) { rebuilt = true; Rebuild(0); } else { Stop(); Silent?.Invoke(); }
+            }, null), null, 3000, Timeout.Infinite);
             Changed?.Invoke();
         }
 

@@ -20,7 +20,7 @@ import { installPanel, ownBuild } from './panel.ts'
 import { openPanelSession } from './session.ts'
 import { installControl, unsent } from './control.ts'
 import { installMemo } from './memo.ts'
-import { installBlocklist, refusal } from './blocklist.ts'
+import { installBlocklist, pickApps, refusal } from './blocklist.ts'
 import { nativeControl, probeFrame } from './frame.ts'
 import { expLog, installExpLog } from './exp-log.ts'
 import { hear } from './voice.ts'
@@ -401,8 +401,7 @@ export function apply(ctx: Context) {
     if (action === 'find') {
       const control = nativeControl(ctx.get('cuaAccess'))
       const rows: unknown = control ? await control('findApps', { query: text?.trim() || null }).catch(() => []) : []
-      const items = Array.isArray(rows) ? (rows as { id?: unknown, name?: unknown }[]).filter(r => typeof r?.id === 'string' && typeof r.name === 'string').slice(0, 50) : []
-      panel.send({ type:'found', id, items: items.map(r => ({ id: r.id, name: r.name })) })
+      panel.send({ type:'found', id, items: pickApps(rows) })
       return
     }
     // The settings window: which account the host runs with and whether the

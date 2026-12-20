@@ -48,9 +48,19 @@ namespace Deepfall
         [DllImport("user32")] public static extern bool AllowSetForegroundWindow(int pid);
         public const int AsfwAny = -1;
 
-        [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-        // Windows 11's own rounded corners and dark frame; older systems ignore both.
-        public static void RoundDark(IntPtr hwnd) { int round = 2, dark = 1; DwmSetWindowAttribute(hwnd, 33, ref round, 4); DwmSetWindowAttribute(hwnd, 20, ref dark, 4); }
+        // The work area of the monitor under the pointer, in its own pixels (the app is per-monitor DPI aware).
+        [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size; public Rect Monitor, Work; public int Flags; }
+        [DllImport("user32")] static extern bool GetCursorPos(out Point point);
+        [DllImport("user32")] static extern IntPtr MonitorFromPoint(Point point, int flags);
+        [DllImport("user32")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+        public static Rect WorkAreaUnderPointer()
+        {
+            GetCursorPos(out var p);
+            var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+            GetMonitorInfo(MonitorFromPoint(p, 2), ref info);
+            return info.Work;
+        }
 
         // Credential Manager: a generic credential of this user, encrypted by Windows (DPAPI); never a plain file.
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

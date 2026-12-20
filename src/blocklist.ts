@@ -19,6 +19,11 @@ type App = { name?: string, id?: string }
 const winShell = /\bStart-Process\b|\bsaps\b|\bInvoke-Item\b|\bii\b|-ComObject\b|\btaskkill\b|\bStop-Process\b|\bexplorer\b/iu
 const self: Blocked = { name: 'Deepfall', id: 'app.deepfall.panel' }
 const fold = (s: string) => s.normalize('NFKC').trim().toLowerCase()
+// DSH names a found or listed app `displayName` (CuaAppInfo); a plain `name` is taken too. Up to 50 picks.
+export const pickApps = (rows: unknown) => (Array.isArray(rows) ? rows as { id?: unknown, displayName?: unknown, name?: unknown }[] : [])
+  .map(r => ({ id: r?.id, name: r?.displayName ?? r?.name }))
+  .filter((r): r is { id: string, name: string } => typeof r.id === 'string' && typeof r.name === 'string' && r.name.trim() !== '')
+  .slice(0, 50)
 export const refusal = (name: string) => '「' + name + '」在你的禁止名单里，我就不动它啦。'
 
 // Same storage as DSH's own application permissions (dsh-cua permission-store):
