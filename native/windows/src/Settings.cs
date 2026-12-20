@@ -163,6 +163,7 @@ namespace Deepfall
                 : "来源：" + ((string?)m["author"] ?? "未提供") + "　许可：" + ((string?)m["license"] ?? "未提供");
             drop.Visibility = panel.Appearance.StartsWith("skin:") ? Visibility.Visible : Visibility.Collapsed;
             Apps(blocked, panel.Blocked, "移出", a => panel.Send(new { action = "unblock", text = a.ToString() }), "名单是空的：除了 Deepfall 自己，所有应用都可以操作。");
+            Rows();
         }
 
         // Opened from the panel: below it when they would overlap, so the title bar stays in reach, and never off the screen.
@@ -178,12 +179,19 @@ namespace Deepfall
             Native.SetWindowPos(me, IntPtr.Zero, s.Left, Math.Max(area.Top, Math.Min(top, area.Bottom - (s.Bottom - s.Top))), 0, 0, 0x0001 | 0x0004 | 0x0010);
         }
 
-        void Find() { asked = Guid.NewGuid().ToString(); found.Children.Clear(); Say("正在找…"); panel.Send(new { action = "find", text = search.Text, id = asked }); }
+        void Find() { asked = Guid.NewGuid().ToString(); shown = null; found.Children.Clear(); Say("正在找…"); panel.Send(new { action = "find", text = search.Text, id = asked }); }
         public void Found(JArray items)
         {
-            Apps(found, items, "加入", a => panel.Send(new { action = "block", text = a.ToString() }), null,
-                a => (string?)a["id"] is string id && panel.Blocked.OfType<JObject>().Any(b => (string?)b["id"] == id), a => Say("已把「" + (string?)a["name"] + "」加入禁止名单。"));
-            Say(items.Count == 0 ? "没找到，换个名字试试。" : "找到 " + items.Count + " 个，点「加入」放进禁止名单。");
+            shown = items;
+            Rows();
+            Say(items.Count == 0 ? "没找到，换个名字试试。" : items.OfType<JObject>().All(OnList) ? "找到 " + items.Count + " 个，都已在禁止名单里。" : "找到 " + items.Count + " 个，点「加入」放进禁止名单。");
+        }
+        // The last search's rows, drawn again whenever the list changes: an app taken off it can be added again.
+        JArray? shown;
+        bool OnList(JObject a) => (string?)a["id"] is string id && panel.Blocked.OfType<JObject>().Any(b => (string?)b["id"] == id);
+        void Rows()
+        {
+            if (shown != null) Apps(found, shown, "加入", a => panel.Send(new { action = "block", text = a.ToString() }), null, OnList, a => Say("已把「" + (string?)a["name"] + "」加入禁止名单。"));
         }
 
         // One row per app: its name, its path or id on hover, and one action at the right; a found app already on

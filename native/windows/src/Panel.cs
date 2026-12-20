@@ -274,6 +274,8 @@ namespace Deepfall
             if (pet != null && (type == "reply" || type == "error") && text.Length > 0) Pop();
             if (type == "error" && text.Length > 0) pet?.Flash("wait");
             if (type == "done" && pet != null) { pet.Flash("done"); Pop(); finished.Stop(); finished.Start(); }
+            // A task that ran and ended well cheers with its answer too, as on the Mac.
+            if (type == "reply" && m["cheer"]?.Value<bool>() == true) pet?.Flash("done");
             switch (type)
             {
                 case "status":

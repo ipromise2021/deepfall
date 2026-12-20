@@ -137,7 +137,7 @@ export function apply(ctx: Context) {
     if (view.phase === 'blocked' || (view.phase === 'paused' && !view.detail.startsWith('已暂停'))) panel.send({type:'error',text:view.detail})
     // The model's bare receipt for a plain operation: the bar says so, no bubble.
     if (kind === 'done') panel.send({ type:'done' })
-    else if (reply) panel.send({ type:kind ?? 'reply', text:reply.replace(/^本机操作 · /, '') })
+    else if (reply) panel.send({ type:kind === 'cheer' ? 'reply' : kind ?? 'reply', text:reply.replace(/^本机操作 · /, ''), ...kind === 'cheer' && { cheer:true } })
     if (mark) panel.send({ type:'mark', ...mark, n:asked })
   }, { write: (as, path) => panel.clip(as, path), restore: () => panel.clipRestore() },
   (agent, trace) => { if (session?.agent === agent) panel.send({ type:'trace', ...trace }) }, () => memo.text())

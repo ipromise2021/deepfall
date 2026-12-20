@@ -12,6 +12,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -24,7 +25,9 @@ namespace Deepfall
         readonly Skin skin;
         readonly PetPlace place;
         readonly Func<bool> motion, held;
-        readonly Image pic = new Image { Stretch = Stretch.Uniform };
+        readonly Image pic = new Image { Stretch = Stretch.Uniform, RenderTransformOrigin = new Point(0.5, 0.5) };
+        // Hidden at the top edge it hangs upside down, so its face and eyes peek out, as on the Mac.
+        readonly RotateTransform turn = new RotateTransform();
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render), glide = new DispatcherTimer(DispatcherPriority.Render),
             watch = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(0.5) };
         static readonly int self = Process.GetCurrentProcess().Id;
@@ -53,6 +56,17 @@ namespace Deepfall
             RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.HighQuality);
             AutomationProperties.SetName(this, "Deepfall 桌宠，点一下输入指令");
             Content = pic;
+            pic.RenderTransform = turn;
+            // The tray icon's way: the pet takes the foreground for its menu, so Esc or a click anywhere else closes it.
+            // A left click still never activates it; when the menu goes with the pet still in front, the window the
+            // user had gets the foreground back.
+            var before = IntPtr.Zero;
+            ContextMenuOpening += (_, __) => { before = Native.GetForegroundWindow(); if (hwnd != IntPtr.Zero) Native.SetForegroundWindow(hwnd); };
+            menu.Closed += (_, __) => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (before != IntPtr.Zero && before != hwnd && Native.GetForegroundWindow() == hwnd) Native.SetForegroundWindow(before);
+                before = IntPtr.Zero;
+            }));
             timer.Tick += (_, __) => { timer.Stop(); var next = then; then = null; next?.Invoke(); };
             SourceInitialized += (_, __) => { hwnd = new WindowInteropHelper(this).Handle; Native.ExStyle(hwnd, Native.ExNoActivate | Native.ExToolWindow, 0); };
             // A press moves the pet only past 3 DIP, so a shaky click stays a click; the window follows the pointer until the button is up.
@@ -231,10 +245,15 @@ namespace Deepfall
         void Peek(bool hide)
         {
             if (place.Edge == null || tucked == hide || hwnd == IntPtr.Zero) return;
-            tucked = hide;
+            Tuck(hide);
             var (x, y) = Pet.Tuck(Target, Screen().work, place.Edge, hide, Px(4));
             (from, to, glideAt) = ((Bounds.Left, Bounds.Top), (x, y), Now);
             glide.Start();
+        }
+        void Tuck(bool on)
+        {
+            tucked = on;
+            turn.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(on && place.Edge == "top" ? 180 : 0, TimeSpan.FromSeconds(0.18)));
         }
         // Where it is going: the panel opens beside that, not beside a pet still sliding.
         public Native.Rect Target
@@ -257,7 +276,7 @@ namespace Deepfall
             var screens = Native.Monitors();
             var last = screens.FirstOrDefault(s => place.Screen != null && s.device == place.Screen);
             glide.Stop();
-            tucked = false;
+            Tuck(false);
             if (last.device != null && place.At.TryGetValue(last.device, out var at) && at?.Length == 2)
             {
                 var (x, y) = Pet.Origin(at, w, h, last.work, Px(4));
@@ -277,7 +296,8 @@ namespace Deepfall
             var (x, y) = Pet.Snap(r, s.work, Px(4), Px(24));
             Move(x, y);
             place.At[s.device] = Pet.Share(x, y, r.Right - r.Left, r.Bottom - r.Top, s.work, Px(4));
-            (place.Screen, place.Edge, tucked) = (s.device, Pet.Edge(r, s.work, Px(24)), false);
+            (place.Screen, place.Edge) = (s.device, Pet.Edge(r, s.work, Px(24)));
+            Tuck(false);
             Dropped?.Invoke();
             Peek(true);
         }

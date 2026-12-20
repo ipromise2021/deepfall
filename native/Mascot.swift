@@ -162,7 +162,7 @@ final class Mascot {
     // At an edge: the free area it hides in, whether it is tucked in now, and what holds it out (the bar open,
     // the pointer on it, a drag); out of the way of a full-screen window, it is off the screen and still.
     private(set) var dock: Edge?, tucked = false, covered = false
-    private var area = CGRect.zero, held = false, hovering = false, dragging = false, tuck: Timer?
+    private var area = CGRect.zero, held = false, hovering = false, dragging = false, tuck: Timer?, watch: Timer?
 
     init(_ dir: URL) {
         self.dir = dir
@@ -240,6 +240,7 @@ final class Mascot {
     func close() {
         closed = true
         tuck?.invalidate()
+        watch?.invalidate()
         halt()
         reel.release()
         for (center, o) in observers { center.removeObserver(o) }
@@ -387,6 +388,15 @@ final class Mascot {
         covering(on)
     }
     func covering(_ on: Bool) {
+        // A borderless full-screen window on this Space can leave with no app or Space change to tell: looked at again
+        // every 2 s, only while one hides the pet. A system full-screen Space (where the pet's window would not be) has
+        // its own Space change, so there and in plain idle no timer runs.
+        let borderless = on && win.isOnActiveSpace
+        if borderless != (watch != nil) {
+            watch?.invalidate()
+            watch = borderless ? Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.cover() } : nil
+            watch?.tolerance = 0.5
+        }
         guard on != covered else { return }
         covered = on
         if on { off.insert("full"); tuck?.invalidate(); tuck = nil; win.orderOut(nil) } else { off.remove("full"); win.orderFrontRegardless() }

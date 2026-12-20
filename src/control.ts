@@ -292,7 +292,7 @@ function isInput(op: CuaOperation) {
 
 export function installControl(ctx: Context, names: () => ReadonlyMap<string, string>, catalog: () => readonly Known[],
   desk: () => { frontmost?: Front, order: Front[] },
-  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error' | 'notice', mark?: Mark) => void,
+  scanImage: (path: string, signal: AbortSignal, timeoutMs: number) => Promise<string | undefined>, blocklist: Blocklist, notify: (agent: Agent, status: Status, reply?: string, kind?: 'done' | 'error' | 'notice' | 'cheer', mark?: Mark) => void,
   clip: { write: (as: string, path: string) => Promise<string | undefined>, restore: () => void },
   trace: (agent: Agent, trace: Trace) => void, memo: () => string = () => '') {
   let current: Control | undefined
@@ -313,11 +313,13 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const reply = phase === 'ready' ? s.failure ?? s.reply ?? s.outcome : undefined
     // A bare receipt never covers a last step that failed or was not confirmed.
     const done = !s.failure && !!reply && silent(reply), held = done && !!s.tally?.unconfirmed
+    // A task that used the desktop and ended well, its last input confirmed, earns the pet's one-off cheer with its reply too.
+    const cheer = phase === 'ready' && !done && !s.failure && !!reply && !s.teach && !!s.tally && !s.tally.unconfirmed
     if (done) expLog('receipt', { inputs: s.tally?.inputs ?? 0, errors: s.tally?.errors ?? 0, held })
     // A teaching answer's frame follows its reply once, only when the turn ended well.
     const mark = phase === 'ready' && !s.failure ? s.teach?.mark : undefined
     if (phase !== 'active') delete s.teach?.mark
-    notify(s.agent, s.view, held ? unconfirmed : reply, held || (reply && s.failure) ? 'error' : done ? 'done' : undefined, mark)
+    notify(s.agent, s.view, held ? unconfirmed : reply, held || (reply && s.failure) ? 'error' : done ? 'done' : cheer ? 'cheer' : undefined, mark)
   }
 
   function forget(s: Control) {

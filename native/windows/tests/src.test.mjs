@@ -288,8 +288,9 @@ async function session(platform) {
   const names = new Map([['照片', 'com.apple.Photos'], ['备忘录', 'com.apple.Notes']])
   const known = [{ id: 'com.apple.Photos', name: '照片', aliases: [] }, { id: 'com.apple.Notes', name: '备忘录', aliases: [] }]
   const bl = { blocked: () => undefined, record() {}, check: () => undefined, selector: () => undefined }
+  const sent = []
   const ctl = installControl(fctx, () => names, () => known, () => ({ frontmost: { name: '照片', id: 'com.apple.Photos', pid: 77 }, order: [] }),
-    async () => undefined, bl, () => {}, { write: async () => '', restore() {} }, () => {})
+    async () => undefined, bl, (_, view, reply, kind) => sent.push({ phase: view.phase, reply, kind }), { write: async () => '', restore() {} }, () => {})
   await ctl.command(agent, 'start')
   const messages = []
   let n = 0, step
@@ -312,11 +313,12 @@ async function session(platform) {
     for (const [method, params, value] of list) for (const f of on['tools/result'])
       f({ agent, toolStep: step.toolStep, name: 'cua', parent: { token }, arguments: { method, params } }, { isError: false, value })
   }
-  const end = () => {
-    for (const f of on['session/event']) f(agent.session, { type: 'turn/end', data: { reason: { kind: 'stop' } } })
+  const end = (reply, kind = 'stop') => {
+    if (reply) for (const f of on['session/event']) f(agent.session, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: reply }] } } })
+    for (const f of on['session/event']) f(agent.session, { type: 'turn/end', data: { reason: { kind } } })
     for (const f of on['agent/status']) f({ agent, status: 'idle' })
   }
-  return { line, ops, end, ctl, agent, on }
+  return { line, ops, end, ctl, agent, on, sent }
 }
 const opened = [['getApp', { selector: 'com.apple.Photos' }, { appHandle: 'h1', bundleId: 'com.apple.Photos', name: '照片', running: true }], ['activate', { appHandle: 'h1' }, { dispatched: true }]]
 
@@ -346,6 +348,22 @@ test('#574 later lines: the open shortcut and the warm read of the last app, Mac
   assert.equal((await win.line('打开照片')).detail, 'Flash 正在处理当前指令。')
   win.ops(...opened); win.end()
   assert.equal(win.ctl.status(win.agent).target, 'com.apple.Photos')
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+test('#577 the pet cheers once a task that used the desktop ends well, not for a failure or a plain chat', async () => {
+  for (const platform of ['darwin', 'win32']) {
+    const c = await session(platform)
+    await c.line('打开计算器算 23 乘以 47')
+    c.ops(...opened); c.end('23 乘以 47 等于 1081，已经在计算器里算好了。')
+    assert.equal(c.sent.at(-1).kind, 'cheer', platform)
+    await c.line('今天星期几')
+    c.end('今天星期日。')
+    assert.equal(c.sent.at(-1).kind, undefined, platform)
+    await c.line('打开计算器算 5 加 6')
+    c.ops(...opened); c.end('', 'error')
+    assert.equal(c.sent.at(-1).kind, 'error', platform)
+  }
   Object.defineProperty(process, 'platform', { value: real })
 })
 

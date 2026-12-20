@@ -1463,6 +1463,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             error = type == "error"
             // A failure, a stop that needs checking or a refusal opens a collapsed bar; a plain reply does not.
             if error && !text.isEmpty { hidden = false; mascot?.flash("wait") }
+            // A task that ran and ended well cheers with its answer, as a bare done receipt does.
+            if !error && !text.isEmpty && data["cheer"] as? Bool == true { mascot?.flash("done") }
             // Beside the pet any answer is the pet speaking: it opens a collapsed bar too.
             if mascot != nil && !text.isEmpty { hidden = false }
             if error && detail == "连接 DeepSeek Flash…" { phase = "off" }
