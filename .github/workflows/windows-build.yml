@@ -93,7 +93,8 @@ jobs:
           $cleared = powershell -NoProfile -Command $prepare -args "$stage\Deepfall.exe", $prof, $env:PNPM_HOME, $version
           if ("$cleared" -ne 'True') { throw "Prepare: $cleared" }
           if ((Test-Path "$prof\node_modules") -or (Test-Path "$prof\pnpm-lock.yaml")) { throw 'node_modules or lockfile left' }
-          if (Select-String "$prof\package.json" -Pattern 'dsh-flash-control' -SimpleMatch) { throw 'old dependency left' }
+          # DSH's own bundle selection (dsh.profile.bundles) keeps naming the plugin; only the dependency goes.
+          if ((Get-Content "$prof\package.json" -Raw | ConvertFrom-Json).dependencies.'dsh-flash-control') { throw 'old dependency left' }
           & $node $bin plugin --profile deepfall add $tgz --config.update-notifier=false
           $installed = (Get-Content "$prof\node_modules\dsh-flash-control\package.json" -Raw | ConvertFrom-Json).version
           if ($installed -ne $version) { throw "installed $installed, expected $version" }

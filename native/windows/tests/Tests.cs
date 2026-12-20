@@ -134,7 +134,7 @@ public class CoreTests
                 ["name"] = "dsh-profile-deepfall", ["private"] = true,
                 ["dependencies"] = dependencies,
                 ["optionalDependencies"] = new Newtonsoft.Json.Linq.JObject { ["here"] = "file:" + Path.GetDirectoryName(oldTgz) },
-                ["dsh"] = new Newtonsoft.Json.Linq.JObject { ["profile"] = new Newtonsoft.Json.Linq.JObject { ["bundles"] = new Newtonsoft.Json.Linq.JArray("dsh-base"), ["since"] = "2026-12-20T00:00:00Z" } },
+                ["dsh"] = new Newtonsoft.Json.Linq.JObject { ["profile"] = new Newtonsoft.Json.Linq.JObject { ["bundles"] = new Newtonsoft.Json.Linq.JArray("dsh-base", "dsh-flash-control"), ["since"] = "2026-12-20T00:00:00Z" } },
             }.ToString());
         }
         void Cleared()
@@ -145,7 +145,7 @@ public class CoreTests
             Assert.Equal(new[] { "left-pad" }, ((Newtonsoft.Json.Linq.JObject)json["dependencies"]!).Properties().Select(p => p.Name));
             Assert.Equal("^1.3.0", (string?)json["dependencies"]!["left-pad"]);
             Assert.NotNull(json["optionalDependencies"]!["here"]);
-            Assert.Equal("dsh-base", (string?)json["dsh"]!["profile"]!["bundles"]![0]);
+            Assert.Equal(new[] { "dsh-base", "dsh-flash-control" }, json["dsh"]!["profile"]!["bundles"]!.Select(b => (string?)b));
             Assert.Equal("2026-12-20T00:00:00Z", (string?)json["dsh"]!["profile"]!["since"]);
             Assert.All(kept, f => Assert.Equal("keep", File.ReadAllText(f)));
         }
