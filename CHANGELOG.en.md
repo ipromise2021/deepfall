@@ -1,0 +1,121 @@
+# Deepfall changelog
+
+[简体中文](CHANGELOG.md)　·　[Back to the README](README.en.md)　·　[Download the latest](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)
+
+What changed for people using Deepfall, newest first. The date under each heading is the release date (UTC), and the link next to it is that release's page with its installers. Versions before 0.14.0 are on the [releases page](https://github.com/kingcharleslzy-ai/deepfall/releases).
+
+## What's new in 0.18.0
+
+<sub>[v0.18.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.18.0)</sub>
+
+- **Faster clicks, and documents open in one step.** With animations on, a click now takes about 0.33 s instead of about 0.6 s (over 40% faster), and the animations stay on by default. Opening an app, or a local file in an app, is one step; when the file is already open, the old window is closed and the file read again, so an edited document never shows its old content. Measured: opening a file in WPS went from about 20 s to about 9 s, reopening after an edit from 89 s to 61 s, and setting an alarm from about 20 s to about 15 s on average.
+- **One-tap actions and a local notebook.** A saved line can get a name in Settings and become a one-tap action: type or say the name and it runs. Fill-ins are asked for in a short form under the panel, and the clipboard is shown to you before it is used. The notebook holds up to 12 lines, stays on this Mac, can be viewed and edited in Settings, and goes along once with the first line of each new conversation; anything that looks like a password, code or key is not stored.
+- **Teach me: it points, you click.** Turn on **只教我** (Teach me) in the menu bar menu and it only looks: an orange frame on screen marks the next thing to press, and you press it yourself. The frame follows the window and goes away when you click, scroll, switch apps, or press the shortcut or <kbd>Esc</kbd>.
+- **Smoother voice and multiple screens.** With the panel up, the shortcut opens the microphone. With a Bluetooth headset it shows 在听你说… (Listening) only once sound really arrives, not before it can hear you; if nothing was understood it says so. The panel appears on the screen under the pointer, and a reply stays up while the pointer rests on the panel.
+- **A steadier first setup.** Installing shows the time taken, and a slow network or a background that does not start is explained in plain words with a Retry. When Screen Recording has just been turned on, the background DSH Computer Use takes one test frame (not saved, not sent anywhere); if macOS asks once more, click Allow there and it will not interrupt a task later.
+- **Leaner document work, and no developer-tools prompt.** A document made with a script has its layout checked at most once, then it is final and opened, instead of being re-tuned until time runs out. On a Mac without Xcode's command line tools, the "install command line developer tools" window no longer pops up.
+- **Upgrading from 0.17.0:** 0.17.0 finds the new version by itself; click **安装更新** (Install Update) once.
+
+## What's new in 0.17.0
+
+<sub>2026-12-19 · [v0.17.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.17.0)</sub>
+
+- **The app updates itself, with one click.** Deepfall installed from the `.dmg` now carries [Sparkle 2](https://sparkle-project.org) in-app updates: it checks once when it opens and every 12 hours after. When a new version is out it asks you, and one click on **安装更新** (Install Update) is the whole consent. If a task is running, the upgrade waits until that task is done; the panel says so, and the menu bar menu lets you skip this time. Both the update feed and the download are signature-checked, and anything that does not match is refused.
+- **"Check for updates on launch" can be switched off at any time.** It lives in Settings › About & Uninstall › Updates and is on by default. With it off, nothing goes out on its own; press **检查更新** (Check for updates) when you want to look. Installs from the terminal or npm have no built-in updater and keep the manual check, which opens the release page.
+- **Window border and pointer animations out of the box.** While it operates an app, the window edge lights up in blue and the pointer flies to the spot it is about to click, so you can see what it is doing. The animator is DSH's own, signed and notarized inside the `.dmg`. To turn it off, switch off **操作时显示蓝框和指针动画** in Settings › Experience; the spot is then marked without motion, a little faster.
+- **Fewer needless stops.** A hand resting on the mouse no longer stalls a task. Typing in another window (a password prompt, say) before it has picked the app to operate no longer stops it. A finished task is no longer reported as unchecked, and "open X and do Y" no longer opens an app that does not exist.
+- **A failed upgrade can repair itself.** **Retry** after an upgrade error reinstalls the bundled plugin, filling in files missing from a damaged copy. Checking for updates no longer freezes the panel.
+
+<p align="center">
+  <img src="assets/v017-settings-experience.png" width="48%" alt="Settings, Experience pane: the first switch, 操作时显示蓝框和指针动画 (show the blue border and pointer animation while operating), is on; its note says the window edge lights up blue and the pointer flies to the spot, and that turning it off only marks the spot, a little faster. Below are the live actions and code drawer switch, the no-microphone hint switch and the four thinking levels">
+  <img src="assets/v017-settings-about-update.png" width="48%" alt="Settings, About & Uninstall pane: version 0.17.0, host and panel running, start at login on; under 更新 (Updates), the 启动时自动检查更新 (check for updates on launch) switch is on, with a note that it checks when Deepfall opens and every 12 hours after, a line saying a new version asks you once and waits for the task at hand, and a 检查更新 (Check for updates) button">
+</p>
+
+**Upgrading from 0.16.x:** older versions have no built-in updater, so download the 0.17.0 `.dmg` by hand this once (see [Upgrading from an earlier version](#upgrading-from-an-earlier-version) below). From 0.17.0 on, new versions come to you.
+
+## What's new in 0.16.1
+
+<sub>2026-12-19 · [v0.16.1](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.1)</sub>
+
+- **Permission buttons respond on macOS 27.3.** The permission buttons in the onboarding and Settings open System Settings again every time, and from 27.3 Accessibility lands on Privacy & Security instead of doing nothing.
+- **The microphone asks even when opened straight from the disk image.** The first click on the microphone shows the macOS prompt instead of a silent refusal; after a refusal it says where to turn it on, or to type instead.
+- **Bluetooth headsets and AirPods no longer get stuck.** When the headset switches to its call mode as the mic opens, the panel picks up the new audio input and keeps listening instead of staying on "listening" forever; if the headset drops and no other microphone is left, it says so and closes the mic.
+- **The input box grows with your text.** It grows from one to four lines and then scrolls inside in whole lines, with no half-cut line at the top. Return sends, Shift+Return adds a line.
+- **Problems surface on their own.** With the panel collapsed, a failure, a stop that needs your check or a block-list refusal opens it with an orange notice; waiting on a system prompt is shown in the bar too.
+- **Another source when a page will not load.** Without a proxy, two failed fetches from the same site in a row make it look for another source instead of retrying the same place.
+- **It talks like a person.** Panel notices and replies are a sentence or two in everyday words, without formatting symbols or jargon.
+
+## What's new in 0.16.0
+
+<sub>2026-12-19 · [v0.16.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.16.0)</sub>
+
+- **Clearer ownership of grants: folder prompts say "Deepfall".** The background process is now started and kept by the signed `Deepfall` app. When it needs to read Desktop, Downloads or Documents, macOS asks on behalf of "Deepfall" with a plain reason, instead of an unfamiliar "node". Start at login and opening the app by hand use the same background process, so one grant covers both.
+- **Permission guidance follows your macOS version, and Settings › System Permissions is regrouped.** It tells you where to look on your version: Accessibility before macOS 27, Device Control and Data Access on 27, and from 27.3 macOS may open System & App Protection Override. Each card asks only for the grant you clicked, so Screen Recording no longer pops up Accessibility too. The pane is split into 电脑操作（核心必需） (computer control, required) and 按需使用 (on demand): Calendar and Reminders show their live status, and a Desktop, Downloads and Documents row explains that macOS asks when first needed and leads to System Settings.
+- **Steadier computer control.** When the host already returned a whole window's controls after an action, that is used directly instead of reading the same window again. A long web page in the current window can be read as text in parts of about 6000 characters with no extra permission; it says plainly when it read only part, and never returns passwords, input contents or link addresses. A file access that times out or is cancelled no longer counts as your permanent refusal.
+- **Steadier upgrades and uninstall.** Reinstalling from the terminal keeps your custom folders, keychain item name and start-at-login switch. Uninstall waits for the background process to exit fully before it removes the data and the keychain item, and only then moves the app to the Trash.
+- **A layered standard for computer control.** New abilities go into one of four layers (general desktop actions, general local tools, guarded system interfaces, pluggable extensions) and are changed once at that layer's shared entry, never patched for a single app. The ten rules are in [AGENTS.md](AGENTS.md).
+
+<p align="center">
+  <img src="assets/v016-settings-permissions.png" width="48%" alt="Settings, System Permissions pane: the top group, computer control (required), lists Accessibility and Screen Recording for DSH Computer Use, both allowed, with a note to turn it on in Device Control and Data Access; the on-demand group below lists the microphone, Calendar and Reminders for Deepfall, all allowed, and a last row, Desktop, Downloads and Documents, asked by macOS when first needed, with a button to open System Settings">
+  <img src="assets/v016-settings-about.png" width="48%" alt="Settings, About & Uninstall pane: version 0.16.0, host and panel running, the computer-use helper not running (normal before any action), start at login on; the Update row says it is the latest version (current v0.16.0)">
+</p>
+
+### Upgrading from an earlier version
+
+Download the new `.dmg`, drag `Deepfall` into Applications to replace the old one, then **open the new app once**. It upgrades the background plugin to the same version by itself and keeps your DeepSeek account, custom folders, start-at-login switch and preferences, with no need to go through the onboarding again.
+
+## What's new in 0.15.0
+
+<sub>2026-12-18 · [v0.15.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.15.0)</sub>
+
+- **Keeps working while you use other apps, and yields at once in its own.** Moving, scrolling or typing in another app no longer stops it. A key press or click in the app it is operating stops it right away, and it rereads the window and continues by itself once you are idle.
+- **Steadier and faster.** The panel sets the desktop picture itself: that step takes about 0.3 seconds, with no trip to System Settings. After a pixel click on a self-drawn area such as a web canvas, a fresh screenshot comes straight back, so the next click lands more accurately. False "stuck" reminders are gone.
+- **Writes to Calendar and Reminders directly.** Say "remind me to send the report at 9 tomorrow" or "add a meeting on Friday afternoon" and it creates the item in Apple's Reminders or Calendar. The system asks once for each the first time, and a refusal is never asked again. Put Calendar or Reminders on the block list and it will not write to them.
+- **Smoother everyday use.** In the input box, <kbd>↑</kbd> and <kbd>↓</kbd> walk the lines you sent in this conversation, and <kbd>↓</kbd> brings back an unsent draft. The menu bar menu keeps favourite instructions; picking one while a task runs only fills the box and does not interrupt the task. Settings › About & Uninstall gains a **检查更新** (Check for updates) button.
+- **It never force quits your apps.** It will not use Activity Monitor, the Force Quit window or the command line to kill a desktop app you are using. When an app hangs, it stops and tells you.
+
+## What's new in 0.14.1
+
+<sub>2026-12-18 · [v0.14.1](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.1)</sub>
+
+- **The real whale icon.** The Dock, Launchpad and Applications now show the deep-blue icon with a bright blue whale.
+- **One Deepfall in Spotlight.** The panel carried inside the plugin no longer counts as a second app, so Spotlight and Launchpad list only the one you installed.
+- **A slim 2–3 line code strip.** While working, the strip under the panel shows only the latest one to three whole lines of steps and code instead of covering half the screen. It **does not catch the mouse**, so a button under it still gets clicked.
+- **Four thinking levels.** Settings › Experience offers Off, Low, Medium and High. Off is the default and the fastest; raise it for complex cross-app tasks. Switching starts a new conversation.
+- **A fresh conversation after 10 idle minutes.** A new instruction after a long pause starts clean, so earlier context does not lead it astray.
+- **Quit apps stay quit.** An instruction such as "quit Safari" goes through the app's own Quit menu, and the app is not opened again afterwards.
+
+## What's new in 0.14.0
+
+<sub>2026-12-18 · [v0.14.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.14.0)</sub>
+
+### 1. A native five-step onboarding: no terminal, live permission lights
+
+The first time you open `Deepfall.app`, five steps (Welcome → Connect → Permissions → Wake → Try it) get you going. A new Mac without DSH or Node.js is fine: the onboarding downloads and installs the dedicated background service by itself (1–5 minutes depending on your network) and leaves your everyday DSH alone. Each permission turns green the moment you allow it in System Settings, with no restart.
+
+<p align="center">
+  <img src="assets/v014-onboarding-welcome.png" width="32%" alt="Onboarding Welcome step: the whale icon, Deepfall and three key points">
+  <img src="assets/v014-onboarding-permissions.png" width="32%" alt="Onboarding Permissions step: Accessibility and Screen Recording allowed with green lights, the microphone still to allow">
+  <img src="assets/v014-onboarding-wake.png" width="32%" alt="Onboarding Wake step: the current shortcut ⌥ Space shown large, five presets below and three tip cards">
+</p>
+
+### 2. A native settings window with six panes (<kbd>⌘</kbd> + <kbd>,</kbd>)
+
+Deepfall icon in the menu bar › **设置…** (<kbd>⌘</kbd> + <kbd>,</kbd>). Six panes: **General & Wake** (shortcut, start at login, rerun the onboarding), **DeepSeek Account**, **Permissions**, **App Block List**, **Experience** (pointer animation, code strip, no-microphone hint, thinking level) and **About & Uninstall** (live status, copy diagnostics, one-click full uninstall).
+
+<p align="center">
+  <img src="assets/v014-settings-general.png" width="45%" alt="Settings, General & Wake pane: the current shortcut, five presets, record a new shortcut and the start-at-login switch">
+  <img src="assets/v014-settings-experience.png" width="45%" alt="Settings, Experience pane: switches for the pointer flight animation, opening the live code drawer by default and the no-microphone hint, and the thinking level with Off, Low, Medium and High, Off selected">
+</p>
+
+### 3. One-line live progress and a 2–3 line code strip that clicks pass through
+
+While working, the panel says in one short line what it is doing: looking at the screen, writing action code, clicking. Click the small arrow to open the dark code strip below, which shows the latest one to three whole lines of steps and action code. While a task runs, the strip **does not catch the mouse**: anything Deepfall needs to click under it still gets clicked. When the task ends you can scroll back and select the code.
+
+<p align="center">
+  <img src="assets/v014-live-code-drawer.png" width="70%" alt="The panel while working: 正在点击… (clicking) with a red stop button, and the dark code strip below showing three whole lines of steps and action code, with circle 9 on the canvas visible through it">
+</p>
+
+### 4. Faster and steadier
+
+Measured on one Mac: clicking 12 circles in order on a web canvas in as little as **11.7 seconds with 0 misclicks**; editing a quantity and a status and totalling amounts in a back-office-style web ledger in **20.6 seconds**; cross-app office work with **0 system prompts**.

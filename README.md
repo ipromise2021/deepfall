@@ -1,116 +1,37 @@
 <h1 align="center">Deepfall</h1>
 
-<h3 align="center">专为 DeepSeek 专门优化的开源版 macOS Skydive</h3>
+<h3 align="center">专为 DeepSeek 优化的开源版 macOS Skydive</h3>
 
 <p align="center">
   按一下 <kbd>⌥</kbd> + <kbd>空格</kbd>，说句话。DeepSeek Flash 看着你的屏幕，跨应用替你把事做完。
 </p>
 
 <p align="center">
-  <a href="README.en.md"><strong>English</strong></a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17.0/Deepfall-0.17.0.dmg"><strong>下载 Deepfall-0.17.0.dmg</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
+  <img src="https://img.shields.io/badge/macOS-15.4%2B-111111?logo=apple&logoColor=white" alt="macOS 15.4+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-Intel-0A84FF" alt="Apple Silicon | Intel">
+  <img src="https://img.shields.io/badge/Apple-Notarized-34C759?logo=apple&logoColor=white" alt="Notarized">
+  <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT">
 </p>
 
 <p align="center">
-  <img src="assets/09-hero-workspace.png" width="100%" alt="Deepfall 实拍：屏幕顶部的小窗显示“执行中”和红色“停止”按钮，下方浏览器正在自动搜索资料">
+  <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Deepfall-macOS%20%E6%9C%80%E6%96%B0%E7%89%88%20.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" height="56" alt="下载最新版 Deepfall（.dmg）"></a>
+  <br>
+  <sub>约 3.7 MB · 打开发布页，点里面的 <code>.dmg</code> 文件</sub>
 </p>
-
-- **说人话就行。** 按快捷键直接开口，或点一下小窗打字。Chrome、WPS、Finder 和其他桌面应用，它自己点、自己输、自己核对。
-- **不跟你抢鼠标。** 你在别的应用里动鼠标、滚动、打字，它照常干活；你一碰它正在操作的那个应用，它立刻停手让给你，等你停手 3 秒，重新看一遍窗口再接着做。
-- **下载即用，不动你的环境。** 一个约 3.3 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
-
-> 目前是**实验版**。长任务可能要几分钟，复杂界面仍可能出错。先在没有隐私内容的窗口里试，重要操作让它停在确认前。
-
-## 0.17.0 新亮点
-
-- **应用自己更新，点一次就好。** `.dmg` 装的 Deepfall 内置 [Sparkle 2](https://sparkle-project.org) 应用内更新：打开时查一次，之后每 12 小时再看一次。有新版会弹窗问你，点一次“安装更新”就是全部确认；手上有任务在跑，它先等这件事做完再升级，等的时候小窗会写明，顶栏菜单里也能“这次先跳过”。新版清单和安装包都带签名校验，对不上就不装。
-- **“启动时自动检查更新”随时能关。** 在设置 › 关于与卸载 › 更新里，默认打开；关掉后不再自动联网检查，想查时点“检查更新”。用命令行或 npm 装的没有内置更新程序，照旧点“检查更新”打开发布页手动升级。
-- **开箱就有窗口蓝框和指针动画。** 操作软件时窗口边缘亮起蓝框、指针飞到要点的地方，一眼看清它在点哪。动画程序来自 DSH 官方、随 `.dmg` 一起签名公证。不想要就在设置 › 体验里关掉“操作时显示蓝框和指针动画”，只静态标出位置，会略快一点。
-- **几处不该停的不再停。** 手轻搭在鼠标上不再让任务卡住；还没选定要操作的软件时，你在别处打字（比如输密码）不会把它叫停；做完的事不再误报成“没核实”；说“打开某某再做某事”时，不会去打开一个不存在的应用。
-- **升级失败能自己修好。** 升级中途出错时点“重试”，会重新装一遍随包带的插件，缺了文件的旧插件也能补齐；查更新时小窗不再卡住。
 
 <p align="center">
-  <img src="assets/v017-settings-experience.png" width="48%" alt="设置窗“体验”：第一个开关“操作时显示蓝框和指针动画”已打开，说明写着操作软件时窗口边缘亮起蓝框、指针飞到要点的地方，关掉后只静态标出位置、会略快一点；下面是默认展开实时操作与代码抽屉、没有麦克风时提示改用打字两个开关，以及思考等级“关闭／低／中／高”四档">
-  <img src="assets/v017-settings-about-update.png" width="48%" alt="设置窗“关于与卸载”：版本 0.17.0，后台宿主、悬浮小窗运行中，登录时自动启动已开启；“更新”一栏里“启动时自动检查更新”开关已打开，说明写着打开 Deepfall 时自动看有没有新版、之后每 12 小时再看一次，下面一行写着有新版会弹窗问你、点一次“安装更新”就好、手上有活会等做完再升级，右边是“检查更新”按钮">
+  <a href="README.en.md"><strong>English</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="CHANGELOG.md">更新记录</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
 </p>
 
-**从 0.16.x 升级**：旧版还没有内置更新，这一次请手动下载 0.17.0 的 `.dmg` 覆盖安装（见下面的[从旧版升级](#从旧版升级)）。装好 0.17.0 以后，新版本都会自己找上门。
-
-## 0.16.1 修复与体验
-
-- **macOS 27.3 上引导页的权限按钮点了有反应。** 新手引导和设置里的权限按钮每次都会重新打开系统设置，27.3 起“辅助功能”会落到“隐私与安全性”页面，不再点了没动静。
-- **从挂载的安装盘直接打开，麦克风也会正常询问。** 第一次点麦克风会弹出系统授权框，不再悄悄被拒；被拒后会说清去哪打开，或者改用打字。
-- **戴蓝牙耳机、AirPods 开麦不再卡住。** 开麦时耳机切到通话模式，小窗会自动接上新的声音输入继续听，不再一直停在“正在听”；耳机断开又没有别的麦克风时，会提示并关麦。
-- **输入框跟着内容长高。** 1～4 行自动拉高，再多就在框内按整行滚动，顶部不露半截字；回车发送，⇧ 回车换行。
-- **出状况会主动弹出来说清楚。** 小窗收起时遇到失败、需要你核对的停止或禁止名单拦截，会自动弹出并用橙色提示；等系统授权时小窗上也会写明。
-- **网页打不开会换个来源。** 没有代理时同一个网站连续两次打不开，会改找别的来源，不在同一个地方反复撞墙。
-- **说话更像人。** 小窗提示和回复都改成一两句自然的大白话，不带格式符号和术语。
-
-## 0.16.0 新亮点
-
-- **授权归属更清楚：文件夹询问显示“Deepfall”。** 后台改由已签名的 `Deepfall` 主程序带起并常驻。需要读桌面、下载、文稿时，系统询问的是“Deepfall”并附中文用途说明，不再弹出来历不明的“node”。登录时自动启动和手动打开用的是同一个后台，授权一次两边都认。
-- **权限引导跟着系统版本走，设置 › 系统权限重新分组。** 按你的 macOS 版本说清去哪打开：27 以前在“辅助功能”，27 在“设备控制和数据访问”，27.3 起系统可能打开“系统与 App 保护覆盖”。点哪一项就只申请哪一项，点屏幕录制不再连带弹出辅助功能。设置页分成“电脑操作（核心必需）”和“按需使用”两组：日历、提醒事项实时显示授权状态，桌面、下载、文稿一行说明用到时才问，并可直达系统设置。
-- **电脑操作更稳。** 动作后后台已经带回整个窗口的控件时直接用，不再紧接着把同一个窗口重读一遍；当前网页很长时可以分段直接读正文（约 6000 字一段），不用额外授权，只读到一部分会明说，密码、输入框内容和链接地址一律不读。文件访问超时或被取消，不再误当成你永久拒绝。
-- **升级和卸载更稳。** 用命令行重装升级时，沿用原来的自定义目录、钥匙串条目名和登录时自动启动开关；卸载先等后台完全退出，再删数据和专用钥匙串条目，成功后才把应用移到废纸篓。
-- **电脑控制分层规范。** 新能力先归到“通用桌面操作／通用本机执行／受控系统接口／可插拔扩展”四层之一，只在该层的共用入口改一次，不为单个软件堆特判。十条规矩写在 [AGENTS.md](AGENTS.md)。
+- **苹果官方公证，双击直开。** 安装包带 Apple Developer ID 签名并通过苹果公证，下载后双击就能打开，不用终端，也不用管理员权限。
+- **Apple 芯片和 Intel 都支持。** 一个约 3.7 MB 的通用安装包，macOS 15.4 及以上的 Mac 都能装。
+- **专为 DeepSeek Flash 调优的中文桌控。** 中文界面，直接说中文就行；只围着这一个模型打磨：点得准、跑得快，你一接手它就让。
 
 <p align="center">
-  <img src="assets/v016-settings-permissions.png" width="48%" alt="设置窗“系统权限”：上方“电脑操作（核心必需）”一组里，辅助功能和屏幕录制都属于 DSH Computer Use 并显示已允许，下面一行写着去“设备控制和数据访问”里打开；下方“按需使用”一组里，麦克风、日历、提醒事项属于 Deepfall 并显示已允许，最后一行“桌面、下载、文稿 · 用到时由系统询问一次”旁边是“前往系统设置”按钮">
-  <img src="assets/v016-settings-about.png" width="48%" alt="设置窗“关于与卸载”：版本 0.16.0，后台宿主、悬浮小窗运行中，电脑操作辅助程序未运行（还没开始操作时的正常待机），登录时自动启动已开启；“更新”一栏显示已是最新版本（当前 v0.16.0）">
+  <img src="assets/hero-demo.gif" width="800" alt="Deepfall 实拍动图：在屏幕顶部的小窗里让它设一个闹钟，它自己打开“时钟”，把时间改成上午 8:30、标签填“产品评审”，保存后在小窗里回报结果">
+  <br>
+  <sub>实拍录屏：一句话让它在“时钟”里设闹钟，它自己打开应用、改时间、填标签、保存并回报。操作部分为 11 倍速。</sub>
 </p>
-
-### 从旧版升级
-
-下载新版 `.dmg`，把 `Deepfall` 拖进“应用程序”覆盖旧版，然后**双击打开新应用一次**。它会自动把后台插件升级到同一版本，原来的 DeepSeek 账号、自定义目录、登录时自动启动开关和各项偏好都保留，不用重走新手引导。
-
-## 0.15.0 新亮点
-
-- **后台干活不打断，碰到同一个应用立刻礼让。** 你在别的应用里动鼠标、滚动或打字，它不再停下；你在它正在操作的应用里按键或点击，它立刻停手，空闲后重新看窗口自动继续。
-- **更稳更快。** 换桌面壁纸由小窗直接设置，这一步约 0.3 秒，不用打开系统设置；在网页画布这类自绘界面上按像素点击后，马上带回新截图再看一眼，点得更准；不再误报“卡住了”。
-- **直接写系统日历和提醒事项。** 让它“明早 9 点提醒我交报告”“周五下午加个会”，会直接新建苹果“提醒事项”或“日历”日程。第一次用时系统各问一次授权，拒绝后不再反复打扰；把“日历”“提醒事项”加进应用禁止名单，它就不会写。
-- **日常操作更顺手。** 输入框里按 <kbd>↑</kbd>／<kbd>↓</kbd> 翻出本次对话发过的指令，没发出去的草稿按 <kbd>↓</kbd> 还能找回；顶栏菜单里可以收藏常用指令，任务执行中点它只填进输入框，不会打断当前任务。设置 › 关于与卸载新增“检查更新”。
-- **不会擅自强退你的应用。** 它不会用活动监视器、强制退出窗口或命令行去强行结束你正在用的桌面应用；应用卡住时会停下来告诉你。
-
-## 0.14.1 体验升级
-
-- **正式蓝鲸图标。** 程序坞、启动台和“应用程序”里都换上了深蓝底亮蓝鲸鱼的正式图标。
-- **聚焦搜索只出现一个 Deepfall。** 插件里自带的小窗不再被当成第二个应用，聚焦和启动台里只剩你装好的那一个。
-- **2～3 行极简代码条。** 执行中小窗下方只露最新的 1～3 整行步骤和代码，不再盖住半个屏幕；代码条**不拦鼠标**，被它盖住的按钮照样点得中。
-- **4 档思考等级。** 设置 › 体验里可选“关闭／低／中／高”。默认关闭，最快；复杂的跨软件任务可以按需调高，切换后自动开启新对话。
-- **闲置 10 分钟自动开新对话。** 隔了一阵再说新指令，会从干净的新对话开始，不被之前的上下文带偏。
-- **退出应用不再被重新打开。** 让它“关闭 Safari 浏览器”这类整个退出的指令，会走应用自己的“退出”菜单，退出后不会被自动拉起来。
-
-## 0.14.0 新亮点
-
-### 1. 5 步原生新手引导：零终端自动装环境，权限实时亮绿灯
-
-第一次打开 `Deepfall.app`，按“欢迎 → 连接 → 权限 → 唤醒 → 试跑”五步走完就能用。新电脑没装过 DSH 或 Node.js 也没关系，引导会联网自动装好专用后台（通常 1～2 分钟），不碰你的日常 DSH。权限页在系统设置里一打开就自动变绿，不用重启。
-
-<p align="center">
-  <img src="assets/v014-onboarding-welcome.png" width="32%" alt="新手引导第一步“欢迎”：蓝鲸图标、Deepfall 和三条要点说明">
-  <img src="assets/v014-onboarding-permissions.png" width="32%" alt="新手引导“权限”页：辅助功能、屏幕录制已允许并亮绿灯，麦克风待允许">
-  <img src="assets/v014-onboarding-wake.png" width="32%" alt="新手引导“唤醒”页：大号显示当前快捷键 ⌥ 空格，下方五个预设和三张说明卡片">
-</p>
-
-### 2. 6 组原生设置窗口（<kbd>⌘</kbd> + <kbd>,</kbd>）
-
-顶部菜单栏 Deepfall 图标 › “设置…”（<kbd>⌘</kbd> + <kbd>,</kbd>）。六组设置一目了然：**常规与唤醒**（快捷键、登录时自动启动、重新运行引导）、**DeepSeek 账号**、**系统权限**、**应用禁止名单**、**体验**（光标动画、代码条、无麦提示、思考等级）、**关于与卸载**（运行状态、复制诊断信息、一键完全卸载）。
-
-<p align="center">
-  <img src="assets/v014-settings-general.png" width="45%" alt="设置窗“常规与唤醒”：当前快捷键、五个预设、录制新快捷键和登录时自动启动开关">
-  <img src="assets/v014-settings-experience.png" width="45%" alt="设置窗“体验”：光标飞行动画、默认展开实时操作与代码抽屉、没有麦克风时提示改用打字三个开关，下方思考等级“关闭／低／中／高”四档，默认选中关闭">
-</p>
-
-### 3. 实时一句话进度＋2～3 行代码条（鼠标直接穿透）
-
-执行中小窗用一句话告诉你它在干嘛：“正在看屏幕…”“正在写操作代码…”“正在点击…”。点小箭头展开下方的深色代码条，只显示最新的 1～3 整行步骤和操作代码。代码条在执行中**不拦鼠标**，它要点的东西就算被代码条盖住也照样点得中；做完后可以滚动回看、选中复制。
-
-<p align="center">
-  <img src="assets/v014-live-code-drawer.png" width="70%" alt="执行中的小窗：顶部写着“正在点击…”和红色停止按钮，下方深色代码条里是 3 整行步骤和操作代码，底下画布上的 9 号圆透过代码条可见">
-</p>
-
-### 4. 更快更稳
-
-同一台 Mac 实测：网页画布按顺序点 12 个圆最快 **11.7 秒、0 次错点**；类后台的网页台账改数量、改状态、汇总金额 **20.6 秒**完成；跨软件办公全程 **0 个系统弹窗**。
 
 ## 它能帮你干哪些真活
 
@@ -125,6 +46,20 @@
 | **读屏问答** | 看一下我眼前这个窗口，告诉我表格里金额最大的是哪一行。 |
 
 做到一半想改主意？直接再说一句“换成青岛，保留这张图”，它会停稳、重新看窗口，按新要求接着做。说“停”“停下”“取消”就是叫停。
+
+**最新 0.18.0**：点得更快、开文档一步到位，新增一键快捷动作、本机小本子和“只教我”模式。[全部更新记录 →](CHANGELOG.md)
+
+> 目前是**实验版**。长任务可能要几分钟，复杂界面仍可能出错。先在没有隐私内容的窗口里试，重要操作让它停在确认前。
+
+## 用起来是这样
+
+- **说人话就行。** 按快捷键直接开口，或点一下小窗打字。Chrome、WPS、Finder 和其他桌面应用，它自己点、自己输、自己核对。
+- **不跟你抢鼠标。** 你在别的应用里动鼠标、滚动、打字，它照常干活；你一碰它正在操作的那个应用，它立刻停手让给你，等你停手 3 秒，重新看一遍窗口再接着做。
+- **下载即用，不动你的环境。** 一个约 3.7 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
+
+<p align="center">
+  <img src="assets/09-hero-workspace.png" width="100%" alt="Deepfall 实拍：屏幕顶部的小窗显示“执行中”和红色“停止”按钮，下方浏览器正在自动搜索资料">
+</p>
 
 ## 悬浮小窗与顶栏菜单
 
@@ -163,14 +98,20 @@ Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/de
 
 ### 方式一（推荐，零终端）：下载 `.dmg`
 
-1. 从 [GitHub Releases](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.17.0) 下载 **[`Deepfall-0.17.0.dmg`](https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17.0/Deepfall-0.17.0.dmg)**（约 3.3 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
+1. 打开 [最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)，下载里面的 **`.dmg` 安装包**（文件名是 `Deepfall-版本号.dmg`，约 3.7 MB，Apple Silicon 与 Intel 通用）。安装包带 Apple Developer ID 签名并通过苹果官方公证，双击打开不会被系统拦截。
 2. 打开 `.dmg`，把 `Deepfall` 拖进“应用程序”，再双击打开。
-3. 第一次安装就跟着 5 步新手引导走完：引导会联网自动装好专用后台（新电脑没装过 DSH 或 Node.js 也会自动装好，通常 1～2 分钟，不碰你的日常 DSH），帮你连上 DeepSeek、打开系统权限、选好唤醒快捷键，最后试跑一句。从旧版升级的，双击打开新应用一次即可，见上面的[从旧版升级](#从旧版升级)。
+3. 第一次安装就跟着 5 步新手引导走完：引导会联网自动装好专用后台（新电脑没装过 DSH 或 Node.js 也会自动装好，视网络 1～5 分钟，不碰你的日常 DSH），帮你连上 DeepSeek、打开系统权限、选好唤醒快捷键，最后试跑一句。从旧版升级的，双击打开新应用一次即可，见下面的[从旧版升级](#从旧版升级)。
+
+<p align="center">
+  <img src="assets/v014-onboarding-welcome.png" width="32%" alt="新手引导第一步“欢迎”：蓝鲸图标、Deepfall 和三条要点说明">
+  <img src="assets/v014-onboarding-permissions.png" width="32%" alt="新手引导“权限”页：辅助功能、屏幕录制已允许并亮绿灯，麦克风待允许">
+  <img src="assets/v014-onboarding-wake.png" width="32%" alt="新手引导“唤醒”页：大号显示当前快捷键 ⌥ 空格，下方五个预设和三张说明卡片">
+</p>
 
 ### 方式二：命令行安装
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17.0/install.sh | sh
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/latest/download/install.sh | sh
 ```
 
 安装器会校验发布包，缺 Node.js 时装一份只给 Deepfall 用的独立运行时，装好专用 DSH 宿主（0.3.0-rc.3）和插件，把 `Deepfall.app` 放进 `~/Applications` 并启动。需要能访问 GitHub、npm 和 DeepSeek，缺 Node 时还要访问 nodejs.org。重跑同一条命令就是重装。
@@ -180,7 +121,7 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17
 日常 DSH 里已有官方登录或密钥的，在引导的“连接”一步或设置窗“DeepSeek 账号”里一键复用。没有的话，到 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 拿一个 API Key 粘贴进去，验证通过后才存进本机钥匙串。命令行安装也可以加 `--setup-key`：
 
 ```sh
-curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/download/v0.17.0/install.sh | sh -s -- --setup-key
+curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/latest/download/install.sh | sh -s -- --setup-key
 ```
 
 Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把密钥填进小窗的输入框。
@@ -189,12 +130,18 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 
 引导的“权限”一步会带你为 **DSH Computer Use** 打开“辅助功能”和“屏幕录制”，打开后自动变绿；不同 macOS 版本的位置不同，引导会照你的系统版本说明。麦克风由 **Deepfall** 单独申请，只打字可以不给。以后随时可以在设置窗“系统权限”里查看。
 
+### 从旧版升级
+
+`.dmg` 装的 0.17.0 及以后会自己更新：有新版弹窗问你，点一次“安装更新”就好。
+
+还在用 0.16.x 或更早版本的，旧版没有内置更新，请手动升级这一次：到[最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)下载新版 `.dmg`，把 `Deepfall` 拖进“应用程序”覆盖旧版，然后**双击打开新应用一次**。它会自动把后台插件升级到同一版本，原来的 DeepSeek 账号、自定义目录、登录时自动启动开关和各项偏好都保留，不用重走新手引导。
+
 <details>
 <summary><strong>手动安装、从源码构建、换路径</strong></summary>
 
-- **手动下载发布包**　从 [v0.17.0 发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.17.0) 下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-0.17.0.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-0.17.0.tgz`。脚本会先按 `SHA256SUMS` 校验安装包。
+- **手动下载发布包**　从[最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)下载 `install.sh`、`SHA256SUMS` 和 `dsh-flash-control-版本号.tgz` 到同一个目录，运行 `sh install.sh --tgz dsh-flash-control-版本号.tgz`（“版本号”换成你下载到的那个，例如 `0.18.0`）。脚本会先按 `SHA256SUMS` 校验安装包。
 - **指定版本**　`DEEPFALL_VERSION=x.y.z sh install.sh` 安装某一个发布版本；不指定时安装最新发布版本。
-- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-0.17.0.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
+- **从源码构建**　需要支持 macOS 15.4 的 Xcode 工具链。在源码目录运行 `npm ci && npm run build && npm pack`，会生成 `dsh-flash-control-版本号.tgz`，再运行 `sh packaging/install.sh --tgz dsh-flash-control-版本号.tgz`。自己打 `.dmg` 用 `sh packaging/build-dmg.sh`。
 - **换路径**　`DEEPFALL_HOME`、`DEEPFALL_HOST`、`DAILY_DSH_HOME`、`DEEPFALL_NODE_DIR` 可分别覆盖数据目录、宿主目录、日常 DSH 目录和 node 所在目录。
 
 </details>
@@ -209,10 +156,10 @@ Deepfall 本身免费开源，调用 DeepSeek API 可能产生费用。不要把
 | 自己接手一下 | 在它正在操作的应用里按键或点击。它暂停，你停手 3 秒后它重新看窗口再继续；接连被打断时等得更久，几次之后会等你点“继续”。在别的应用里操作不打断它。 |
 | 翻出发过的指令 | 在输入框里按 <kbd>↑</kbd>／<kbd>↓</kbd>，只在本次对话里有效，“结束对话”后清空。 |
 | 收藏常用指令 | 菜单里“收藏最近一条指令”，以后从“常用指令”里点一下就填进输入框。 |
-| 彻底叫停 | 点小窗上的“停止”，或说“停”“停下”“取消”。 |
+| 彻底叫停 | 点小窗上的“停止”，或说“停”“停下”“取消”。<kbd>Esc</kbd> 不是停止键，按了停不下任务。 |
 | 看它正在写的代码 | 点小窗上的小箭头展开代码条，或在菜单里勾选“实时查看操作与代码”。 |
 | 收起小窗、关掉麦克风 | 再按一次快捷键，或点悬停时左上角的 ×。任务继续。 |
-| 只关麦不收起 | 点小窗右侧的麦克风图标，或在“正在听”时按 <kbd>Esc</kbd>。 |
+| 只关麦不收起 | 点小窗右侧的麦克风图标。 |
 | 再看一眼刚才的回答 | 菜单里“查看最近回复”“复制最近回复”。 |
 | 清空上下文重新开始 | 菜单里“结束对话”。 |
 | 改设置 | 菜单里“设置…”（<kbd>⌘</kbd> + <kbd>,</kbd>）。 |
@@ -268,6 +215,9 @@ Deepfall 免费开源。模型调用走你自己的 DeepSeek 账号或 API Key�
 
 **要先装 DSH、Node.js 或别的插件吗？**
 不用。下载 `.dmg` 打开后，新手引导会装好它自己需要的一切，新 Mac 也能直接用。
+
+**第一次装后台特别慢（比如在国内网络）？**
+第一次安装要从 npm 下载后台组件，视网络 1～5 分钟。国内下载慢，可以先在 `~/.npmrc` 里写一行 `registry=https://registry.npmmirror.com`，再点引导里的“重试”或重新打开 Deepfall；npm 会自己读这个文件。这只加快 npm 这一步，缺 Node.js 时仍要从 nodejs.org 下载。
 
 **会和我日常 DSH 里的插件、补丁冲突吗？**
 不会。它是另一个进程、另一个数据目录，不加载你那边的任何插件、钩子和补丁。

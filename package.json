@@ -4,6 +4,7 @@
   "description": "Deepfall · Mac 顶部悬浮窗，使用 DeepSeek Flash 操作电脑、随时改口和接管",
   "type": "module",
   "private": true,
+  "license": "MIT",
   "os": ["darwin"],
   "cpu": ["arm64", "x64"],
   "main": "./lib/index.js",
