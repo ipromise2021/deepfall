@@ -356,10 +356,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let send = NSButton(), mic = NSButton()
     let whale = NSImageView()
     let input = Entry(), caption = NSTextView()
+    // No fill of its own: the text sits straight on the bar's glass.
     let box = NSScrollView(), transcript = NSScrollView()
-    // The input's rounded fill sits on a plain view under the box: a scroll view resets its own layer's color
-    // whenever its look settles (as the panel first goes on screen), so a color painted there does not stay.
-    let field = NSView()
     // The live drawer under the bar: the code Flash is writing and each step, off until the user opens it.
     // It is its own child window so that, while a task runs, it lets every click through to the app below.
     let drawer = NSScrollView(), log = NSTextView(), peek = NSButton(), strip = NSView()
@@ -505,7 +503,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         send.symbolConfiguration = .init(pointSize: 17, weight: .medium)
         button(mic, "mic", "开启连续语音", #selector(toggleVoice), blue)
         mic.symbolConfiguration = .init(pointSize: 14, weight: .medium)
-        glass.addSubview(field)
         for (scroll, text) in [(box, input as NSTextView), (transcript, caption), (drawer, log)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -563,8 +560,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         // Esc (once the input method has its turn) takes a frame down first.
         input.cancel = { [weak self] in if self?.guide.shown == true { self?.guide.clear() } else { self?.finishEditing(); self?.render() } }
         input.changed = { [weak self] in self?.render() }
-        field.wantsLayer = true
-        field.layer?.cornerRadius = 10
         // Painted now, before the panel first shows; then the system's own switches (the theme, or the Mac's look
         // while following it) reach here; see `paint`.
         paint()
@@ -1075,7 +1070,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             glass.material = look.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .hudWindow : .popover
             shade.layer?.backgroundColor = base(0.71).cgColor
             strip.layer?.backgroundColor = base(0.9).cgColor
-            field.layer?.backgroundColor = tone(NSColor(white: 1, alpha: 0.09), NSColor(white: 0, alpha: 0.05)).cgColor
             for layer in [glass.layer, strip.layer] { layer?.borderColor = edge.cgColor }
             for b in [stop, unmark] { b.layer?.backgroundColor = b.contentTintColor?.withAlphaComponent(0.13).cgColor }
             guide.paint()
@@ -1224,10 +1218,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         closeButton.isHidden = true
         render()
     }
-    func copyReply() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(reply, forType: .string)
-    }
     func closeReply() { showReply = false; render() }
     @objc func toggleTrace() {
         traceOn.toggle()
@@ -1236,7 +1226,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         if traceOn { log.scrollToEndOfDocument(nil) }
     }
     @objc func menu(_ sender: NSButton) { trayMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 5 : -5), in: sender) }
-    // The same menu from the tray and from a right click on the pet.
+    // The same menu from the tray and from a right click on the pet: only what is used in the moment; every
+    // setting, the permissions, updates and the look's details are in the settings window.
     func trayMenu() -> NSMenu {
         let menu = NSMenu()
         func item(_ label: String, _ action: String) -> NSMenuItem {
@@ -1245,40 +1236,30 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             row.target = self
             return row
         }
-        _ = item((hidden ? "唤醒语音   " : "收起并关麦   ") + shortcut, "toggle")
-        _ = item("输入指令", "edit")
-        item("只教我：圈出来，你自己点", "teach").state = teach ? .on : .off
-        if !reply.isEmpty { _ = item("查看最近回复", "reply"); _ = item("复制最近回复", "copy") }
-        if let v = newVersion { _ = item("安装新版本 \(v)…", "update") }
+        _ = item((hidden ? "唤出小窗   " : "收起小窗   ") + shortcut, "toggle")
+        if !actions.isEmpty {
+            let saved = NSMenu()
+            for a in actions {
+                let row = saved.addItem(withTitle: String((a.run ? "▶︎ " + a.name : a.text.replacingOccurrences(of: "\n", with: " ")).prefix(40)),
+                                        action: #selector(useFavorite(_:)), keyEquivalent: "")
+                (row.representedObject, row.target) = (a.id, self)
+            }
+            menu.addItem(withTitle: "快捷动作", action: nil, keyEquivalent: "").submenu = saved
+        }
+        item("这次只教我：圈出来，你自己点", "teach").state = teach ? .on : .off
+        // Also while stopping or not confirmed stopped: a stop may be asked again.
+        if working { _ = item("停止当前任务", "stop") }
+        if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
+        if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
+        if let v = newVersion { _ = item("立即升级到 \(v)", "update") }
         #if DEEPFALL_SPARKLE
         if updates?.waits == true { _ = item("先不升级", "update-cancel") }
         #endif
-        if phase == "paused" && yieldId == nil { _ = item("继续会话", "resume") }
-        if yieldId != nil && yields >= 4 { _ = item("继续任务", "continue") }
-        // Also while stopping or not confirmed stopped: a stop may be asked again.
-        if working { _ = item("停止当前任务", "stop") }
-        let raw = actionsRaw, acts = actions
-        if let last = input.history.last, raw != nil, !acts.contains(where: { $0.text == last || $0.run && $0.name == last }) { _ = item("收藏最近一条指令", "favorite") }
-        let saved = NSMenu()
-        if raw == nil { saved.addItem(withTitle: "快捷动作的数据读不了，已停用", action: nil, keyEquivalent: "") }
-        for entry in raw ?? [] {
-            let a = Act(entry), line = a.map { $0.run ? "▶︎ " + $0.name : $0.text.replacingOccurrences(of: "\n", with: " ") } ?? "这条坏了"
-            let row = saved.addItem(withTitle: String(line.prefix(40)), action: a == nil ? nil : #selector(useFavorite(_:)), keyEquivalent: "")
-            row.representedObject = a?.id
-            row.target = self
-        }
-        saved.addItem(.separator())
-        saved.addItem(withTitle: "管理快捷动作…", action: #selector(manageActions), keyEquivalent: "").target = self
-        if acts.contains(where: { !$0.run }) { saved.addItem(withTitle: "清空常用指令", action: #selector(clearFavorites), keyEquivalent: "").target = self }
-        menu.addItem(withTitle: "快捷动作与常用指令", action: nil, keyEquivalent: "").submenu = saved
         menu.addItem(.separator())
-        item("实时查看操作与代码", "trace").state = traceOn ? .on : .off
-        menu.addItem(withTitle: look == "capsule" ? "开启桌宠蓝铃" : "切回极简胶囊", action: #selector(toggleLook), keyEquivalent: "").target = self
-        // Shortcut, block list, pointer animation and onboarding live in the settings window.
+        menu.addItem(withTitle: look == "capsule" ? "开启桌面宠物蓝铃" : "切换回极简胶囊", action: #selector(toggleLook), keyEquivalent: "").target = self
         item("设置…", "settings").keyEquivalent = ","
-        _ = item("检查系统授权", "permissions")
         menu.addItem(.separator())
-        _ = item("结束对话", "disable")
+        _ = item("重启后台", "restart")
         _ = item("退出 Deepfall", "quit")
         return menu
     }
@@ -1300,8 +1281,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         return nil
     }
     func dropAct(_ id: String) { if let raw = actionsRaw { actionsRaw = raw.filter { Act($0)?.id != id } } }
-    @objc func clearFavorites() { if let raw = actionsRaw { actionsRaw = raw.filter { Act($0)?.run != false } } }
-    @objc func manageActions() { settings.show(.actions) }
 
     // One card at a time; closing it while typing returns the caret to the draft.
     var card: Slip? {
@@ -1413,26 +1392,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     @objc func choose(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? String else { return }
         switch action {
-        case "permissions":
-            hidden = false
-            render()
-            emit(action)
-        case "edit": edit()
         case "teach": teach.toggle(); teachAt = ProcessInfo.processInfo.systemUptime; say(teach ? "只教我：我只圈出来不动手，你自己点" : "回到替你操作")
         case "settings": openSettings()
-        case "trace": toggleTrace()
-        case "reply": hidden = false; showReply = true; render()
-        case "copy": copyReply()
-        case "toggle":
-            if hidden { hidden = false; render(); startVoice() } else { collapse() }
+        case "toggle": if hidden { edit() } else { collapse() }
         case "stop": stopNow()
         #if DEEPFALL_SPARKLE
         case "update": updates?.checkNow()
         case "update-cancel": updates?.cancel()
         #endif
         case "continue": emit("idle", id: yieldId)
-        case "favorite": if let last = input.history.last, let why = saveAct(Act(text: last)) { say(why) }
-        case "disable": cancelVoice(); finishEditing(); input.string = ""; input.history = []; input.walk = nil; showReply = false; render(); emit(action)
+        // As settings does, with the login item's account kept: the host ends its session and answers `restart`.
+        case "restart": onboarding.setup.keepAccount = true; say("正在重启后台…"); emit(action)
         // The host sees its pipe close and exits with the panel.
         case "quit": NSApp.terminate(nil)
         default: emit(action)
@@ -1658,11 +1628,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         #endif
         syncMascot()
         // With the pet on screen, a bar that has just run out of things to show goes away and the pet stays alone.
-        let pet = mascot?.frame
         let empty = !panel.editing && input.string.isEmpty && voice == nil && !awaitingPermission && pending == nil && queue.isEmpty && !working && !submitted
             && phase != "paused" && !showReply && !finished && card == nil && !guide.shown && notice.isEmpty && recorder == nil && memoSaving == nil
         if mascot != nil, empty, !wasEmpty { hidden = true }
         wasEmpty = empty
+        mascot?.hold(!hidden)
+        let pet = mascot?.frame
         guard !hidden, let screen = pet.flatMap({ p in NSScreen.screens.first { $0.frame.contains(NSPoint(x: p.midX, y: p.midY)) } })
                 ?? NSScreen.screens.first(where: { home != nil && displayNumber($0) == home }) ?? panel.screen ?? NSScreen.main
         else { showDrawer(nil); cards.show(nil, under: .zero, width: 0, parent: panel); panel.orderOut(nil); return }
@@ -1763,7 +1734,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         whale.isHidden = !editing
         whale.frame = NSRect(x: 14, y: y + 8, width: 16, height: 12)
         box.isHidden = !editing
-        field.isHidden = !editing
         send.isHidden = !editing
         let micLabel = listening || awaitingPermission ? "关闭麦克风" : "开启连续语音"
         mic.image = NSImage(systemSymbolName: listening ? "mic.fill" : "mic", accessibilityDescription: micLabel)
@@ -1780,7 +1750,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             // The box shows exactly one to four whole lines; its top and bottom padding is outside it.
             let visible = ceil(inputLine + inputExtra)
             box.frame = NSRect(x: left, y: y + 23 - visible, width: right - 30 - left, height: visible)
-            field.frame = box.frame
             input.minSize = box.contentSize
             input.setFrameSize(NSSize(width: box.contentSize.width, height: max(input.frame.height, box.contentSize.height)))
             input.scrollRangeToVisible(input.selectedRange())
