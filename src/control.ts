@@ -75,6 +75,7 @@ type Control = {
   // Set by a new task, extended by a redirect, kept across handoffs until the task ends.
   goal?: string
   asked?: number
+  // The app the last input or activation went to, kept across lines as the warm target until it quits (#574).
   target?: string
   yields?: number
   // This turn's inputs and errors; unconfirmed until a later dispatched input is read back.
@@ -513,7 +514,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         delete s.yields
       }
       // A teaching session reads the window with frames before every instruction and never takes the local open shortcut.
-      if (s.userText && !win && (s.teach || messages.filter(m => m.source.kind === 'user').length === 1)) {
+      // Any new line, the first or a later one, may take the local open and the opening read (#574); a redirect keeps its task.
+      if (s.userText && !win && (s.teach || fresh.id !== s.redirectId)) {
         const apps = names()
         // A local step is an assistant tool call with no reasoning. With thinking
         // on, DeepSeek rejects the next request of the same turn that carries it,
@@ -522,15 +524,15 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         // Installed apps and the windows on screen, so only a real app name opens one.
         const { frontmost, order } = desk(), known = [...catalog(), ...[frontmost, ...order].flatMap(a => a ? [{ ...a, aliases: [] }] : [])]
         s.step.local = thinking || s.teach ? undefined : instant(s.userText, name => apps.get(name), name => apps.get(name) ?? knownId(known, name))
-        const text = s.userText.trim()
-        // "在某应用里……" and a long request both take the one opening read.
-        if (s.step.local?.observeOnly || !thinking && step === 1 && !s.step.local && (!!s.teach || text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
+        const text = s.userText.trim(), last = s.teach ? undefined : s.target
+        // "在某应用里……", a long request and a follow-up to the last line's app all take the one opening read.
+        if (s.step.local?.observeOnly || !thinking && step === 1 && !s.step.local && (!!s.teach || !!last || text.length >= 38 || (text.length >= 20 && /[，,、；;。\n]/u.test(text)))) {
           // The user's front window first; a blocked app is skipped, not read.
           const { frontmost, order } = desk()
           const allowed = [frontmost, ...order].filter((a): a is Front => !!a && !blocklist.blocked(a))
           const front = allowed[0]
           s.step.local = { name: program, observeOnly: true, args: {
-            code: discover(text, apps, front, allowed.filter(a => a.pid !== front?.pid).slice(0, 4), !!s.teach),
+            code: discover(text, apps, front, allowed.filter(a => a.pid !== front?.pid).slice(0, 4), !!s.teach, last),
             description: '查看眼前窗口并查找指令提及的运行中应用' } }
         }
       }
@@ -1115,6 +1117,11 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     blocklist.record(op, result.value)
     const run = runs.get(exec.parent.token)
     const value = result.value
+    // The session's warm target (#574): the app just brought forward, kept across lines until it quits.
+    if (op.method === 'activate') s.target = s.selectors.get(op.params.appHandle) ?? s.target
+    const gone = s.target?.toLowerCase()
+    if (gone && op.method === 'listApps' && Array.isArray(value) && !(value as { isRunning?: boolean, id?: string, bundleId?: string, name?: string, pid?: number }[])
+      .some(a => a?.isRunning && [a.id, a.bundleId, a.name, a.pid === undefined ? undefined : String(a.pid)].some(v => v?.toLowerCase() === gone))) delete s.target
     // Teaching: the pids just listed running are the only ones getApp takes; each read replaces the last snapshot.
     const t = s.teach
     if (t && op.method === 'listApps' && Array.isArray(value)) t.pids = new Set((value as { isRunning?: boolean, pid?: number }[]).flatMap(a => a?.isRunning && typeof a.pid === 'number' ? [a.pid] : []))
@@ -1249,7 +1256,6 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (status === 'idle' && s.view.phase === 'active') {
       delete s.goal
       delete s.yields
-      delete s.target
       show(s, 'ready', s.failure ?? s.reply ?? s.outcome ?? '做完了，你看一眼窗口对不对。')
     } else if (status === 'running') {
       if (s.view.phase === 'ready') show(s, 'active', '正在准备本轮操作。')

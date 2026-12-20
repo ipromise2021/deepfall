@@ -32,6 +32,19 @@ const windowTargets = String.raw`
 // bin/deepfall sets on a Mac without the command line tools is handed back here:
 // python3 and the other stubs a program spawns then fail at once, with no install dialog.
 export const helpers = (process.env.DEVELOPER_DIR ? 'process.env.DEVELOPER_DIR = ' + JSON.stringify(process.env.DEVELOPER_DIR) : '') + String.raw`
+// One rule for the front (#574): an app a program's getApp starts comes forward once, through DSH's own activate
+// and its keyboard-quiet wait; an app already running stays in the background. A pid is always a running app, and
+// dfOpen (quiet) brings its app forward itself. Running apps are compared by id, which DSH lists on Mac and Windows.
+if (!cua.dfSelect) {
+  cua.dfSelect = cua.getApp
+  cua.getApp = async (selector, quiet) => {
+    if (quiet || /^\d+$/.test(String(selector))) return cua.dfSelect(selector)
+    const up = async () => new Set((await cua.listApps()).filter(a => a.isRunning).map(a => a.id))
+    const before = await up().catch(() => undefined), app = await cua.dfSelect(selector)
+    if (before && [...await up().catch(() => before)].some(id => !before.has(id))) await app.activate().catch(() => undefined)
+    return app
+  }
+}
 var dfSecret = /AXSecureTextField|密码|口令|验证码|密钥|password|passcode|secret|token/i
 var dfBrief = (tree, keywords, maxChars) => {
   const max = Math.max(600, Number(maxChars) || 4000)
@@ -120,7 +133,7 @@ var dfEnough = (brief, words, appName) => {
 }
 // The opening read: target app, its one window and its tree with the request's
 // words; a screenshot the post-execute scan reuses only when the tree is not enough.
-var dfDiscover = async (head, aliases, front, order, words, teach) => {
+var dfDiscover = async (head, aliases, front, order, words, teach, last) => {
   const show = a => a.name + " | " + a.id + " | " + a.pid
   inspect("frontmost: " + (front ? show(front) : "未知") + "\nwindowOrder: " + JSON.stringify(order.map(show)))
   const caps = await cua.getCapabilities()
@@ -132,11 +145,13 @@ var dfDiscover = async (head, aliases, front, order, words, teach) => {
     a.displayName.length > 1 && head.includes(a.displayName.toLowerCase())).map(({id,pid,displayName})=>({id,pid,displayName}))
   inspect({candidates, running:apps.map(({id,pid,displayName})=>displayName + " | " + id + (pid ? " | " + pid : ""))})
   const named = apps.filter(a => a.pid && (aliases.some(([,id]) => id === a.id) || candidates.some(c => c.id === a.id)))
+  // A follow-up that names no app goes on in the app the last line worked in, while it still runs (#574).
+  const prior = !named.length && !aliases.length && last ? apps.filter(a => a.pid && [a.id, String(a.pid), a.displayName].some(v => v && v.toLowerCase() === last.toLowerCase())) : []
   // A stopped target or a short alias is not a reason to inspect another
   // application's document. Let Flash resolve the target from the app list.
-  if (!named.length && (aliases.length || /打开|启动|切换到|进入|\b(?:open|launch|start|switch to)\b/iu.test(head)))
+  if (!named.length && !prior.length && (aliases.length || /打开|启动|切换到|进入|\b(?:open|launch|start|switch to)\b/iu.test(head)))
     return teach && aliases.length ? inspect("「" + aliases[0][0] + "${closedTail}") : undefined
-  const match = named.length ? (named.length === 1 ? named[0] : undefined) : front && apps.find(a => a.pid === front.pid)
+  const match = named.length ? (named.length === 1 ? named[0] : undefined) : prior.length ? (prior.length === 1 ? prior[0] : undefined) : front && apps.find(a => a.pid === front.pid)
   if (!match || /deepfall/i.test(match.displayName + " " + match.id)) return
   const app = await cua.getApp(String(match.pid))
   ${windowTargets}
@@ -278,7 +293,7 @@ var dfOpen = async (query, path) => {
     if (!apps.length) apps = found
   }
   if (apps.length !== 1) throw Error(apps.length ? "有多个应用匹配「" + query + "」，请说全名。" : "未找到唯一匹配的应用「" + query + "」。请核对名称或应用标识。")
-  const { id, displayName: name } = apps[0], select = () => cua.getApp(apps[0].identity || id)
+  const { id, displayName: name } = apps[0], select = () => cua.getApp(apps[0].identity || id, true)
   let app = await select(), pid = apps[0].isRunning && apps[0].pid, reopened = false
   const file = path === undefined ? "" : String(path).split("/").pop().toLowerCase(), base = file.replace(/\.[^.]*$/, "")
   if (path !== undefined) {
@@ -357,7 +372,8 @@ export type Front = { name: string, id: string, pid: number }
 // Hints only. A name in the request never grants access or chooses a window.
 // One running app the request names is read first, otherwise the front app;
 // the caller has already removed blocked apps from the front candidates.
-export function discover(text: string, names: ReadonlyMap<string, string>, front?: Front, order: Front[] = [], teach = false) {
+// last: the app the session's last line worked in (its pid, id or name), read when the line names no app.
+export function discover(text: string, names: ReadonlyMap<string, string>, front?: Front, order: Front[] = [], teach = false, last?: string) {
   const head = text.split(/[，,。；;\n]/u, 1)[0].slice(0, 120).toLowerCase()
   const aliases = [...names].filter(([name]) => name.length > 1 && head.includes(name.toLowerCase()))
   // Generic words from the request: quoted text, codes such as order numbers, short phrases.
@@ -365,11 +381,12 @@ export function discover(text: string, names: ReadonlyMap<string, string>, front
     .concat(text.match(/[A-Za-z0-9][\w.-]{2,}/g) ?? [], text.split(/[\s，,。；;：:、！!？?“”"「」『』‘’'（）()]+|的|和|与|把|将|并|再|然后/u)
       .filter(w => w && w.length >= 2 && w.length <= 6)))].slice(0, 8)
   return String.raw`
-var dfFound = typeof dfDiscover === "function" ? await dfDiscover(${JSON.stringify(head)},${JSON.stringify(aliases)},${JSON.stringify(front ?? null)},${JSON.stringify(order)},${JSON.stringify(words)}${teach ? ',true' : ''}) : undefined
+var dfFound = typeof dfDiscover === "function" ? await dfDiscover(${JSON.stringify(head)},${JSON.stringify(aliases)},${JSON.stringify(front ?? null)},${JSON.stringify(order)},${JSON.stringify(words)}${teach ? ',true' : last ? ',false,' + JSON.stringify(last) : ''}) : undefined
 var dfApp = dfFound?.app, dfWin = dfFound?.win, dfTree = undefined
 `
 }
 
 export function openApp(query: string) {
-  return `await dfOpen(${JSON.stringify(query)})\n`
+  // Kept as dfApp and dfWin, so the next line can go on in the same window (#574).
+  return `var [dfApp, dfWin] = await dfOpen(${JSON.stringify(query)})\n`
 }

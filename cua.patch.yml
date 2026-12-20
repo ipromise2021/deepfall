@@ -15,12 +15,20 @@
           disabled: !!js process.platform !== 'darwin'
           config:
             agentPreset: ptc
+            # Owner #574: wait 0.3 s of keyboard quiet before bringing an app forward (DSH's default 1 s).
+            inputGap:
+              activate:
+                quietForMs: 300
         - id: cua-windows
           name: '@deepseek-ai/dsh-cua-windows'
           inject: [cuaEnabled]
           disabled: !!js process.platform !== 'win32'
           config:
             agentPreset: ptc
+            # Owner #574: wait 0.3 s of keyboard quiet before bringing an app forward (DSH's default 1 s).
+            inputGap:
+              activate:
+                quietForMs: 300
         - id: frame-forwarding
           name: '@deepseek-ai/dsh-frame-forwarding'
           inject: [cuaEnabled]

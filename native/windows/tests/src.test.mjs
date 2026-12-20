@@ -204,4 +204,158 @@ test('Windows panel pipe: one JSON line per message, split writes joined, close 
   Object.defineProperty(process, 'platform', { value: real })
 })
 
+// #574: the sandbox helpers against an in-memory cua whose rows look like DSH's on each platform (Windows lists no pids).
+async function helperRun(platform, code, { running = [], pids = platform === 'darwin' } = {}) {
+  const { helpers, appNames } = await load('desktop', platform)
+  const { winHelpers } = await load('win', 'win32')
+  const log = [], up = new Set(running)
+  const row = id => ({ id, displayName: id.split('.').pop(), isRunning: up.has(id), ...pids && up.has(id) ? { pid: 100 + id.length } : {} })
+  const win = { getAccessibilityTree: async () => '- AXWindow "t"\n  - [3] AXButton "个人收藏"', getScreenshot: async () => 'shot' }
+  const app = id => ({ appHandle: 'h-' + id, activate: async () => { log.push('activate:' + id); return { dispatched: true } }, show: async () => { log.push('show') },
+    getWindows: async () => [{ windowId: 'w1', title: id, bounds: { x: 0, y: 0, width: 900, height: 700 }, isOnScreen: true, onCurrentSpace: true }],
+    getWindow: async () => win, getAccessibilityTree: async () => '- AXApplication' })
+  const ids = ['com.apple.Photos', 'com.apple.calculator', 'com.apple.Notes']
+  const cua = {
+    getCapabilities: async () => ({ sessionLocked: false, permissions: { accessibility: true }, appLevelAccessibility: true }),
+    listApps: async () => { log.push('listApps'); return ids.map(row) },
+    findApps: async q => ids.filter(id => id.toLowerCase().includes(String(q).toLowerCase())).map(id => ({ ...row(id), isRunning: false })),
+    getApp: async selector => {
+      log.push('getApp:' + selector)
+      const id = ids.find(i => i === selector || String(100 + i.length) === selector) ?? selector
+      up.add(id)
+      return app(id)
+    },
+  }
+  const out = []
+  const body = helpers + appNames([]) + (platform === 'win32' ? winHelpers : '') + code
+  await new (async () => {}).constructor('cua', 'inspect', body)(cua, (...v) => out.push(v.map(String).join(' ')))
+  Object.defineProperty(process, 'platform', { value: real })
+  return { log, out: out.join('\n') }
+}
+
+test('#574 front rule: an app getApp starts comes forward once, a running one stays behind, on Mac and Windows', async () => {
+  for (const platform of ['darwin', 'win32']) {
+    const started = await helperRun(platform, 'await cua.getApp("com.apple.calculator")')
+    assert.deepEqual(started.log.filter(l => l.startsWith('activate')), ['activate:com.apple.calculator'], platform)
+    const running = await helperRun(platform, 'await cua.getApp("com.apple.calculator")', { running: ['com.apple.calculator'] })
+    assert.deepEqual(running.log.filter(l => l.startsWith('activate')), [], platform)
+    // A pid is a running app: no listing, no activation (the Mac read-back selects by pid after every action).
+    const byPid = await helperRun(platform, 'await cua.getApp("120")', { running: ['com.apple.calculator'] })
+    assert.deepEqual(byPid.log, ['getApp:120'], platform)
+  }
+})
+
+test('#574 explicit open: dfOpen brings the app forward itself, once, whether it was running or not', async () => {
+  for (const platform of ['darwin', 'win32']) for (const running of [[], ['com.apple.Photos']]) {
+    const r = await helperRun(platform, 'var [dfApp, dfWin] = await dfOpen("com.apple.Photos"); inspect(dfApp.appHandle)', { running })
+    assert.deepEqual(r.log.filter(l => l.startsWith('activate')), ['activate:com.apple.Photos'], platform + ' ' + running)
+    assert.match(r.out, /h-com\.apple\.Photos$/)
+  }
+  const { openApp } = await load('desktop', 'darwin')
+  assert.equal(openApp('com.apple.Photos'), 'var [dfApp, dfWin] = await dfOpen("com.apple.Photos")\n')
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+test('#574 warm follow-up: a line naming no app reads the last line\'s app, never a stopped app it names', async () => {
+  const { discover } = await load('desktop', 'darwin')
+  const names = new Map([['照片', 'com.apple.Photos'], ['计算器', 'com.apple.calculator']])
+  const front = { name: '访达', id: 'com.apple.finder', pid: 1 }
+  const warm = await helperRun('darwin', discover('切换到个人收藏', names, front, [], false, 'com.apple.Photos'), { running: ['com.apple.Photos'] })
+  assert.ok(warm.log.includes('getApp:116'), warm.log.join(' '))
+  assert.match(warm.out, /dfApp = 应用「Photos」的对象/)
+  // The same line in a fresh session (no last app) leaves the target to Flash, as before.
+  const cold = await helperRun('darwin', discover('切换到个人收藏', names, front, []), { running: ['com.apple.Photos'] })
+  assert.ok(!cold.log.some(l => l.startsWith('getApp')))
+  // The last app has quit: nothing is read.
+  const quit = await helperRun('darwin', discover('切换到个人收藏', names, front, [], false, 'com.apple.Photos'))
+  assert.ok(!quit.log.some(l => l.startsWith('getApp')))
+  // A named app that is not running is still not a reason to read the last one.
+  const named = await helperRun('darwin', discover('打开计算器算一下', names, front, [], false, 'com.apple.Photos'), { running: ['com.apple.Photos'] })
+  assert.ok(!named.log.some(l => l.startsWith('getApp')))
+  // First lines generate the same program as before.
+  assert.doesNotMatch(discover('切换到个人收藏', names, front, []), /,false,/)
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+// The control loop driven through its own DSH hooks with a fake context: which local step each line takes.
+async function session(platform) {
+  const { installControl } = await load('control', platform)
+  const on = {}
+  const fctx = { on: (n, f) => { (on[n] ??= []).push(f) }, get: n => n === 'cuaPrograms' ? {} : undefined, tools: { get: () => ({}), guard() {} },
+    effect() {}, emit() {}, logger: { warn() {}, info() {} } }
+  const sel = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'off' }
+  const agent = { status: 'idle', inbox: { nextTurn: [], nextStep: [] }, model: { current: () => sel }, session: { id: 's1' }, followup() {}, cancel() {} }
+  const names = new Map([['照片', 'com.apple.Photos'], ['备忘录', 'com.apple.Notes']])
+  const known = [{ id: 'com.apple.Photos', name: '照片', aliases: [] }, { id: 'com.apple.Notes', name: '备忘录', aliases: [] }]
+  const bl = { blocked: () => undefined, record() {}, check: () => undefined, selector: () => undefined }
+  const ctl = installControl(fctx, () => names, () => known, () => ({ frontmost: { name: '照片', id: 'com.apple.Photos', pid: 77 }, order: [] }),
+    async () => undefined, bl, () => {}, { write: async () => '', restore() {} }, () => {})
+  await ctl.command(agent, 'start')
+  const messages = []
+  let n = 0, step
+  const line = async text => {
+    const signal = new AbortController().signal, toolStep = { declarations: [{ name: 'cua_run_code' }] }
+    step = { toolStep, signal }
+    for (const f of on['system-prompt/assemble']) f({}, { agent, toolStep, signal }, () => {})
+    messages.push({ id: 'm' + ++n, source: { kind: 'user' }, content: [{ type: 'text', text }] })
+    await on['agent/pre-step'][0]({ agent, signal, messages, turn: n, step: 1, modelSelection: sel }, async () => ({ kind: 'reject' }))
+    const view = ctl.status(agent)
+    let code
+    if (view.detail !== 'Flash 正在处理当前指令。') for await (const c of on['llm/stream'][0]({ sessionId: 's1', signal, ...sel, messages: [] }, () => [][Symbol.iterator]()))
+      if (c.type === 'tool-call-delta') code = JSON.parse(c.argumentsDelta).code
+    return { detail: view.detail, code }
+  }
+  // One program's cua operations as DSH reports them.
+  const ops = (...list) => {
+    const token = {}
+    for (const f of on['tools/pre-execute']) f({ agent, toolStep: step.toolStep, name: 'cua_run_code', token }, () => {})
+    for (const [method, params, value] of list) for (const f of on['tools/result'])
+      f({ agent, toolStep: step.toolStep, name: 'cua', parent: { token }, arguments: { method, params } }, { isError: false, value })
+  }
+  const end = () => {
+    for (const f of on['session/event']) f(agent.session, { type: 'turn/end', data: { reason: { kind: 'stop' } } })
+    for (const f of on['agent/status']) f({ agent, status: 'idle' })
+  }
+  return { line, ops, end, ctl, agent, on }
+}
+const opened = [['getApp', { selector: 'com.apple.Photos' }, { appHandle: 'h1', bundleId: 'com.apple.Photos', name: '照片', running: true }], ['activate', { appHandle: 'h1' }, { dispatched: true }]]
+
+test('#574 later lines: the open shortcut and the warm read of the last app, Mac; Windows keeps the warm target', async () => {
+  const mac = await session('darwin')
+  const first = await mac.line('打开照片')
+  assert.equal(first.detail, '本机正在处理明确指令。')
+  assert.equal(first.code, 'var [dfApp, dfWin] = await dfOpen("com.apple.Photos")\n')
+  mac.ops(...opened); mac.end()
+  assert.equal(mac.ctl.status(mac.agent).target, 'com.apple.Photos')
+  const second = await mac.line('切换到个人收藏')
+  assert.equal(second.detail, '正在读取目标窗口。')
+  assert.match(second.code, /dfDiscover\("切换到个人收藏",\[\],.*,false,"com\.apple\.Photos"\)/)
+  mac.end()
+  const third = await mac.line('打开备忘录')
+  assert.equal(third.detail, '本机正在处理明确指令。')
+  assert.match(third.code, /dfOpen\("com\.apple\.Notes"\)/)
+  // The last app quits: the next short line goes to Flash as in a fresh session.
+  mac.ops(['listApps', {}, [{ id: 'com.apple.Notes', name: '备忘录', isRunning: true, pid: 9 }]]); mac.end()
+  assert.equal(mac.ctl.status(mac.agent).target, undefined)
+  assert.equal((await mac.line('切换到个人收藏')).detail, 'Flash 正在处理当前指令。')
+  // A new conversation starts with no warm target.
+  for (const f of mac.on['agent/disposed']) f({ agent: mac.agent })
+  await mac.ctl.command(mac.agent, 'start')
+  assert.equal(mac.ctl.status(mac.agent).target, undefined)
+  const win = await session('win32')
+  assert.equal((await win.line('打开照片')).detail, 'Flash 正在处理当前指令。')
+  win.ops(...opened); win.end()
+  assert.equal(win.ctl.status(win.agent).target, 'com.apple.Photos')
+  Object.defineProperty(process, 'platform', { value: real })
+})
+
+test('#574 owner setting: 300 ms of keyboard quiet before activate, for the Mac and the Windows helper alike', () => {
+  const patch = readFileSync('cua.patch.yml', 'utf8')
+  for (const id of ['cua-macos', 'cua-windows']) {
+    const block = patch.slice(patch.indexOf(`id: ${id}`)).split(/\n {8}- id:/)[0]
+    assert.match(block, /\n {12}inputGap:\n {14}activate:\n {16}quietForMs: 300(?:\n|$)/, id)
+    assert.doesNotMatch(block, /maxWaitMs|show:|useSystemInput:/, id)
+  }
+})
+
 test.after(() => rmSync(out, { recursive: true, force: true }))
