@@ -51,6 +51,10 @@ namespace Deepfall
         readonly System.Windows.Threading.DispatcherTimer officeTick = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         static System.Threading.CancellationTokenSource? officeStop;
         static string officeLine = "";
+        // The first start's optional office step on the account page: the same install as that card, or skip it.
+        readonly TextBlock guideNote = Note("");
+        readonly Ui.Button guideAct, guideSkip;
+        readonly Ui.Card guide;
 
         public Settings(PanelWindow panel)
         {
@@ -82,6 +86,10 @@ namespace Deepfall
             Closed += (_, __) => officeTick.Stop();
             var officeCard = Card(Ui.SymbolRegular.DocumentEdit24, "办公文档直编（Word / Excel / PPT）", "可选扩展：装好后，你点名的 Word、表格和演示文稿可以直接在文件里批量修改，一次改完更准。下载约 35 MB，占用约 110 MB，安装版和便携版共用，卸载 Deepfall 时保留，只在这里卸载", officeAct);
             ((StackPanel)officeCard.Header!).Children.Add(officeNote);
+            guideAct = Act("顺手安装", Office, true);
+            guideSkip = Act("暂不安装，立即开始", () => { guide!.Visibility = Visibility.Collapsed; Say("以后随时可在「体验」页一键安装办公文档直编。"); });
+            guide = new Ui.Card { Margin = new Thickness(0, 0, 0, 4), Visibility = Visibility.Collapsed, Content = Stack(Header("可选：办公文档直编（Word / Excel / PPT）",
+                "装上后可直接精准排版 Word、写带公式的 Excel、改 PPT，约需 30 秒，以后随时可在「体验」页装卸。等运行环境 1/3～3/3 准备好后点「顺手安装」，也可以跳过直接用"), guideNote, Row(guideAct, guideSkip)) };
             foreach (var (choice, button) in themes) button.Checked += (_, __) => { if (choice != panel.ThemeChoice) panel.SetTheme(choice); };
             var track = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(3), BorderThickness = new Thickness(1), Child = Row(themes.Select(t => (UIElement)t.button).ToArray()) };
             track.SetResourceReference(Border.BackgroundProperty, "ControlFillColorDefaultBrush");
@@ -98,7 +106,7 @@ namespace Deepfall
             prepCard = Card(Ui.SymbolRegular.ArrowDownload24, "运行环境与后台", "第一次打开要联网下载约 173 MB（运行环境和 DeepSeek 官方后台引擎），装好后长期复用；下载时可以先填 Key",
                 Row(Act("取消", panel.CancelPrepare), Act("重试", panel.RestartHost)));
             ((StackPanel)prepCard.Header!).Children.Add(prep);
-            Page("account", "DeepSeek 账号", Ui.SymbolRegular.PersonCircle24, welcome, prepCard, Card(Ui.SymbolRegular.PlugConnected24, "连接状态", null, account), keyCard);
+            Page("account", "DeepSeek 账号", Ui.SymbolRegular.PersonCircle24, welcome, prepCard, Card(Ui.SymbolRegular.PlugConnected24, "连接状态", null, account), keyCard, guide);
             var find = Act("查找", Find, true);
             find.Height = 36;
             find.Margin = new Thickness(8, 0, 0, 0);
@@ -153,6 +161,7 @@ namespace Deepfall
         public void Show(string? tab)
         {
             welcome.Visibility = tab == "account" && Native.ReadSecret(Native.KeyTarget) == null ? Visibility.Visible : Visibility.Collapsed;
+            if (welcome.Visibility == Visibility.Visible) guide.Visibility = Visibility.Visible;
             if (tab != null || nav.SelectedItem == null) nav.SelectedItem = nav.Items.Cast<ListBoxItem>().First(t => (string)((FrameworkElement)t.Tag).Tag == (tab ?? "general"));
             Refresh();
             Show();
@@ -160,7 +169,7 @@ namespace Deepfall
             Activate();
         }
 
-        public void Prep() { prep.Text = panel.Prep ?? ""; prepCard.Visibility = panel.Prep == null ? Visibility.Collapsed : Visibility.Visible; }
+        public void Prep() { prep.Text = panel.Prep ?? ""; prepCard.Visibility = panel.Prep == null ? Visibility.Collapsed : Visibility.Visible; OfficeState(); }
 
         public void Refresh()
         {
@@ -286,6 +295,11 @@ namespace Deepfall
             officeAct.Content = officeStop != null ? "取消" : installed ? "卸载" : "一键安装";
             officeAct.Appearance = officeStop == null && !installed ? Ui.ControlAppearance.Primary : Ui.ControlAppearance.Secondary;
             if (officeStop == null) officeTick.Stop(); else officeTick.Start();
+            guideNote.Text = officeStop != null || officeLine != "" ? officeLine : installed ? "已就绪，不用再装" : panel.Prep != null ? "运行环境还在准备，好了就能点装" : "";
+            guideAct.Content = officeStop != null ? "取消" : "顺手安装";
+            guideAct.IsEnabled = officeStop != null || panel.Prep == null;
+            guideAct.Visibility = installed && officeStop == null ? Visibility.Collapsed : Visibility.Visible;
+            guideSkip.Visibility = officeStop == null && !installed ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // A free model-list call checks the key before it is stored, as the Mac does.

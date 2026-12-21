@@ -1,4 +1,4 @@
-// The engine the host runs on, fetched on first start instead of shipped: Node 26.15.0, checked against the SHA-256
+// The engine the host runs on, fetched on first start instead of shipped: Node 26.15.1, checked against the SHA-256
 // nodejs.org publishes, and the DSH host from the lockfile this release carries, each package checked by npm against
 // its sha512 there. It lives in %LOCALAPPDATA%\Deepfall\Runtime beside the data folder, outside Velopack's install
 // folder, which an upgrade or a repair replaces whole: fetched once (about 173 MB), kept while the lockfile is the same.
@@ -20,8 +20,8 @@ namespace Deepfall
 {
     public static class Runtime
     {
-        public const string Node = "26.15.0";
-        const string NodeSha = "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53";   // SHASUMS256.txt, node-v26.15.0-win-x64.zip
+        public const string Node = "26.15.1";
+        const string NodeSha = "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e";   // SHASUMS256.txt, node-v26.15.1-win-x64.zip
         static readonly string[] NodeSources = { "https://nodejs.org/dist/", "https://npmmirror.com/mirrors/node/" };
         static readonly string[] Registries = { "https://registry.npmjs.org/", "https://registry.npmmirror.com/" };
         const string Animator = @"@deepseek-ai\dsh-cua-animations\native\bin\win32-x64";
@@ -100,7 +100,7 @@ namespace Deepfall
             var why = "";
             long seen = 0;   // what npm's cache holds so far, the downloaded part kept across retries; never shown going back
             // Each source once, with one short retry; the second reuses from the cache what the first downloaded, by its sha512.
-            foreach (var registry in await Order(Registries, "pnpm/-/pnpm-11.25.0.tgz", stop))
+            foreach (var registry in await Order(Registries, "pnpm/-/pnpm-11.29.1.tgz", stop))
             {
                 var mirror = registry == Registries[0] ? "" : "（国内镜像）";
                 var code = await Npm(node, registry, stage, cache, root, () => say?.Invoke($"准备中 2/3：安装 DeepSeek 官方后台引擎{mirror}，已下载 {(seen = Math.Max(seen, Size(cache))) / 1e6:0} MB / 约 132 MB，已用 {clock.Elapsed.TotalSeconds:0} 秒"), stop);
@@ -115,12 +115,12 @@ namespace Deepfall
             Remove(cache);
         }
 
-        // The optional office extension (Settings › 体验): its own Python 3.13 from python-build-standalone, checked against
+        // The optional office extension (Settings › 体验): its own Python 3.14 from python-build-standalone, checked against
         // the SHA-256 that project publishes, and the packages pinned in the plugin's src/office.txt, each checked by pip
         // against PyPI's; wheels only. Beside Runtime, shared by the installed and the portable app; uninstalling the app keeps it.
         public static string Office => Environment.GetEnvironmentVariable("DEEPFALL_OFFICE_VENV") is string v && v != "" ? v : Path.Combine(Paths.Local, "Deepfall", "office-venv");
-        const string Python = "20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz";
-        const string PythonSha = "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932";
+        const string Python = "20261215/cpython-3.14.11%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz";
+        const string PythonSha = "2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d";
         static readonly string[] PythonSources = { "https://github.com/astral-sh/python-build-standalone/releases/download/",
             "https://registry.npmmirror.com/-/binary/python-build-standalone/", "https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/" };
         static readonly string[] Indexes = { "https://pypi.org/simple/", "https://pypi.tuna.tsinghua.edu.cn/simple/", "https://mirrors.ustc.edu.cn/pypi/simple/" };
@@ -137,7 +137,7 @@ namespace Deepfall
                 var why = "";
                 foreach (var s in await Order(PythonSources, Python, stop))
                 {
-                    try { await Fetch(s + Python, tgz, got => say($"安装中：下载 Python 3.13（{new Uri(s).Host}），已下 {got / 1e6:0.0} / 22.4 MB，已用 {clock.Elapsed.TotalSeconds:0} 秒"), stop); }
+                    try { await Fetch(s + Python, tgz, got => say($"安装中：下载 Python 3.14（{new Uri(s).Host}），已下 {got / 1e6:0.0} / 23.8 MB，已用 {clock.Elapsed.TotalSeconds:0} 秒"), stop); }
                     catch (Exception e) when (!stop.IsCancellationRequested) { why = e.Message; continue; }
                     if (Sha256(tgz) == PythonSha) { why = ""; break; }
                     File.Delete(tgz);

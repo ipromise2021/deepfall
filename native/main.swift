@@ -584,6 +584,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         setup.tryPrompt = { [weak self] text in self?.tryPrompt(text) }
         onboarding.finished = { [weak self] in self?.say("按 " + (self?.shortcut ?? "") + " 就能叫我，随时开始") }
+        onboarding.office = settings
         // This instance always runs on the host's pipe (see the end of this file).
         // An upgrade over a version without the onboarding has the login item and
         // no onboarding ever begun; it skips the onboarding only once the host

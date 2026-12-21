@@ -167,7 +167,7 @@ uninstall)
   exit 0
   ;;
 office)
-  # The optional office extension Settings installs: its own Python 3.13 from python-build-standalone, checked against
+  # The optional office extension Settings installs: its own Python 3.14 from python-build-standalone, checked against
   # the SHA-256 that project publishes, and the packages pinned in src/office.txt, each checked by pip against PyPI's;
   # wheels only, so nothing compiles and the system's /usr/bin/python3 never runs. Each download comes from whichever of
   # the official source and the public domestic mirrors first sends 64 KB, the next on failure. No key reaches it.
@@ -188,13 +188,13 @@ office)
     { cat "$part/won"; printf '%s\n' "$@"; } | awk '!seen[$0]++'; }
   step() { echo "DEEPFALL_PROGRESS:$1:$2（$(echo "$3" | cut -d/ -f3)）"; }
   case $(uname -m) in
-    arm64) f=aarch64; sha=d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8 ;;
-    *) f=x86_64; sha=f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0 ;;
+    arm64) f=aarch64; sha=31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c ;;
+    *) f=x86_64; sha=9e108fdb39f20ebcd1e618c3ece8d34e9b98731429e5f81729c867e94604b191 ;;
   esac
-  f="/20261215/cpython-3.13.18%2B20261215-$f-apple-darwin-install_only_stripped.tar.gz"; got=no
+  f="/20261215/cpython-3.14.11%2B20261215-$f-apple-darwin-install_only_stripped.tar.gz"; got=no
   for s in $(order "$f" https://github.com/astral-sh/python-build-standalone/releases/download \
       https://registry.npmmirror.com/-/binary/python-build-standalone https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone); do
-    step 20 "下载 Python 3.13，约 23 MB" "$s"
+    step 20 "下载 Python 3.14，约 24 MB" "$s"
     curl -fsSL --connect-timeout 15 --speed-limit 51200 --speed-time 20 -C - "$s$f" -o "$part/py.tgz" 2>>"$olog" & pid=$!
     wait $pid || { [ $? -ne 33 ] || rm -f "$part/py.tgz"; continue; }
     [ "$(shasum -a 256 "$part/py.tgz" | cut -d' ' -f1)" = $sha ] && { got=yes; break; }

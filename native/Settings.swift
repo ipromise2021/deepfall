@@ -104,9 +104,9 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     }
     // The host closes its session first and answers `restart`; writing the login
     // item then restarts it with the chosen account, and the new panel reopens here.
-    func restart(_ pane: Pane = .account) {
+    func restart(_ pane: Pane? = .account) {
         busy = "正在重启后台…"
-        UserDefaults.standard.set(pane.rawValue, forKey: "settings.reopen")
+        if let pane { UserDefaults.standard.set(pane.rawValue, forKey: "settings.reopen") }
         app.emit("restart")
     }
     func relaunch() {
@@ -136,7 +136,8 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
         officeMB = FileManager.default.fileExists(atPath: Settings.officeDir + "/bin/python")
             ? Int(Settings.output("/usr/bin/du", ["-sm", Settings.officeDir]).split(separator: "\t").first ?? "") ?? 0 : nil
     }
-    func office(_ verb: String) {
+    // From the onboarding (reopen nil), which runs on a live host, the restart reopens no settings pane.
+    func office(_ verb: String, reopen: Pane? = .experience) {
         guard officeJob == nil else { return }
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: Setup.tool)
@@ -162,7 +163,7 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
                 self.officeSize()
                 self.officeNote = p.terminationStatus == 0 ? "" : last.isEmpty ? "没装好，请重试。" : last
                 // Installed or removed: the host picks the change up at its next start.
-                if p.terminationStatus == 0, !self.host.isEmpty { self.setup.keepAccount = true; self.restart(.experience) }
+                if p.terminationStatus == 0, reopen == nil || !self.host.isEmpty { self.setup.keepAccount = true; self.restart(reopen) }
             }
         }
         officeNote = verb == "install" ? "安装中：选下载来源" : "正在卸载"

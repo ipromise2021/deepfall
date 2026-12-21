@@ -51,8 +51,8 @@ os=$(sw_vers -productVersion); major=${os%%.*}; minor=${os#*.}; minor=${minor%%.
 work=$(mktemp -d); trap 'rm -rf "$work" "${new:-}"' EXIT
 # Node's published SHASUMS256.txt.
 case $(uname -m) in
-  arm64) arch=arm64; sha=6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406 ;;
-  x86_64) arch=x64; sha=4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06 ;;
+  arm64) arch=arm64; sha=61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515 ;;
+  x86_64) arch=x64; sha=e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32 ;;
   *) fail "不支持的 Mac 架构。" ;;
 esac
 # The two sources, ordered by which starts sending the first 64 KB of a real file first (neither within 4 s: as given).
@@ -67,7 +67,7 @@ order() {
   head -1 "$work/won" 2>/dev/null | grep . || echo "$1 $2"
 }
 node=""
-version=26.15.0
+version=26.15.1
 runtime="$root/node-v$version"
 for n in "${DEEPFALL_NODE_DIR:+$DEEPFALL_NODE_DIR/node}" "$runtime/bin/node" "$(command -v node || true)" \
          /opt/homebrew/opt/node@26/bin/node /usr/local/opt/node@26/bin/node; do
@@ -131,7 +131,7 @@ missing() {
     @deepseek-ai/node-addon-system-darwin-$arch/package.json @deepseek-ai/libreoffice-kit-darwin-$arch/package.json \
     @deepseek-ai/dsh-speech-to-text-deepseek/package.json; do [ -e "$1/node_modules/$f" ] || echo "$f"; done
   [ "$(node -p 'require(process.argv[1]).version' "$1/node_modules/@deepseek-ai/dsh/package.json" 2>/dev/null)" = "$dsh" ] || echo "DSH $dsh"
-  [ "$(node -p 'require(process.argv[1]).version' "$1/node_modules/pnpm/package.json" 2>/dev/null)" = 11.25.0 ] || echo "pnpm 11.25.0"
+  [ "$(node -p 'require(process.argv[1]).version' "$1/node_modules/pnpm/package.json" 2>/dev/null)" = 11.29.1 ] || echo "pnpm 11.29.1"
 }
 progress 45 "安装专属 DSH 后台"
 if [ -z "$(missing "$DEEPFALL_HOST")" ]; then
@@ -142,13 +142,13 @@ else
   new=$(mktemp -d "$parent/.deepfall-host.XXXXXX")
   spec="$work/package/packaging/runtime"
   # Each source once, with one short retry; the second reuses what the first downloaded, from npm's cache.
-  for registry in $(order https://registry.npmjs.org https://registry.npmmirror.com /pnpm/-/pnpm-11.25.0.tgz); do
+  for registry in $(order https://registry.npmjs.org https://registry.npmmirror.com /pnpm/-/pnpm-11.29.1.tgz); do
     echo "从 ${registry#https://} 下载…"
     set -- --prefix "$new" --registry "$registry/" --fetch-retries=1 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=5000 \
       --loglevel=error --no-update-notifier --no-fund --no-audit
     # A package older than the lockfile: the host as it was installed before.
     if [ -f "$spec/package-lock.json" ]; then cp "$spec/package.json" "$spec/package-lock.json" "$new/" && npm ci "$@" --replace-registry-host=always </dev/null
-    else npm install "$@" "@deepseek-ai/dsh@$dsh" pnpm@11.25.0 </dev/null; fi && got=yes || got=no
+    else npm install "$@" "@deepseek-ai/dsh@$dsh" pnpm@11.29.1 </dev/null; fi && got=yes || got=no
     lacking=$(missing "$new"); [ -n "$lacking" ] || break
     echo "这个源没装好，换另一个源…"
   done

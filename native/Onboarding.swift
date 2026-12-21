@@ -6,9 +6,9 @@ import SwiftUI
 // gates), the step pills, the bottom bar and the permission rows follow
 // Freefall's OnboardingFlow and OnboardingView (MIT, third-party/LICENSE.Freefall).
 enum Card: Int, CaseIterable, Comparable {
-    case welcome, account, permissions, hotkey, trial
+    case welcome, account, permissions, hotkey, office, trial
     static func < (a: Card, b: Card) -> Bool { a.rawValue < b.rawValue }
-    var label: String { ["欢迎", "连接", "权限", "唤醒", "试跑"][rawValue] }
+    var label: String { ["欢迎", "连接", "权限", "唤醒", "办公", "试跑"][rawValue] }
 }
 
 enum OnboardingFlow {
@@ -39,6 +39,8 @@ enum OnboardingFlow {
 
 final class Onboarding: NSObject, ObservableObject, NSWindowDelegate {
     let setup: Setup
+    // The settings model, whose office card the optional office step drives; set in the host's panel, which shows that step.
+    weak var office: Settings?
     var finished: () -> Void = {}
     @Published var card: Card { didSet { OnboardingFlow.save(card); setup.watch(card == .permissions && window.isVisible) } }
     @Published var busy = ""
@@ -356,6 +358,7 @@ struct OnboardingView: View {
                 case .account: account
                 case .permissions: permissions
                 case .hotkey: hotkey
+                case .office: office
                 case .trial: trial
                 }
             }
@@ -369,7 +372,7 @@ struct OnboardingView: View {
                 Spacer()
                 Text(flow.busy.isEmpty ? OnboardingFlow.gate(flow.card, setup) ?? "" : flow.busy)
                     .font(.callout).foregroundStyle(.secondary)
-                if flow.card != .trial {
+                if flow.card < .office {
                     Button(flow.card == .welcome ? "开始设置" : "继续") { flow.next() }
                         .keyboardShortcut(.defaultAction).controlSize(.large)
                         .disabled(OnboardingFlow.gate(flow.card, setup) != nil || !flow.busy.isEmpty)
@@ -533,6 +536,15 @@ struct OnboardingView: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.07)))
     }
 
+    // Optional: skipping costs nothing; installing runs the settings card's own install and restarts the background after it.
+    var office: some View {
+        VStack(spacing: 14) {
+            title("办公文档直编（Word / Excel / PPT）", "可选一步：装上后可直接精准排版 Word、写带公式的 Excel、改 PPT，约需 30 秒，以后随时可在设置 › 体验里装卸。")
+            if let model = flow.office { OfficeStep(model: model, next: flow.next) }
+            else { Button("继续") { flow.next() }.controlSize(.large) }
+        }
+    }
+
     var trial: some View {
         VStack(spacing: 14) {
             title("试跑一句", "点一句，引导窗收起，顶部小窗开始执行。")
@@ -547,5 +559,29 @@ struct OnboardingView: View {
             Button("完成，进入待机") { flow.finish() }.controlSize(.large).padding(.top, 12)
             Text("以后随时可以在顶部菜单栏的 Deepfall 图标 › 设置里“重新运行新手引导”。").font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+struct OfficeStep: View {
+    @ObservedObject var model: Settings
+    let next: () -> Void
+    var body: some View {
+        VStack(spacing: 16) {
+            if let job = model.officeJob {
+                ProgressView().controlSize(.small)
+                Text(model.officeLine).font(.callout).foregroundStyle(.secondary)
+                Button("取消") { job.terminate() }
+                Text("装好后后台会自动重启一次，回到这里继续。").font(.caption).foregroundStyle(.secondary)
+            } else if let mb = model.officeMB {
+                Label("已就绪，约 \(mb) MB", systemImage: "checkmark.circle.fill").font(.title3).foregroundStyle(.green)
+                Button("继续") { next() }.keyboardShortcut(.defaultAction).controlSize(.large)
+            } else {
+                if !model.officeNote.isEmpty { Text(model.officeNote).font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center) }
+                Button("顺手安装") { model.office("install", reopen: nil) }
+                    .buttonStyle(.borderedProminent).tint(whaleBlue).foregroundStyle(onBrand).controlSize(.large)
+                Button("暂不安装，立即开始") { next() }.keyboardShortcut(.defaultAction).controlSize(.large)
+                Text("下载约 40 MB，只放在它自己的文件夹里，不碰系统 Python。").font(.caption).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth: 420).onAppear { if model.officeJob == nil { model.officeSize() } }
     }
 }
