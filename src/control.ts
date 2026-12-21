@@ -142,6 +142,8 @@ const killRefusal = '不能用活动监视器、强制退出或命令行结束�
 // A top menu-bar item opened by invoke keeps its menu tracking: later keys run as menu shortcuts past an open sheet and can deadlock the app.
 // A made-up helper name (#504: one program error in seven) gets the real list, on that error only.
 export const helperHint = (text: string) => /\b(?:df\w*|cua_run_code) is not defined\b/.test(text) ? '可用助手只有 dfFind、dfReadPage、dfMenu、dfDialog、dfPasteFile、dfOpen 和 cua 对象；dfApp、dfWin 只在开场预读或 var [dfApp, dfWin] = await dfOpen(...) 之后才有。' : undefined
+// A program that timed out before touching any window was doing a file or command job (#610): point it at those tools.
+const idleTimeout = '这段程序没有操作任何窗口就超时了。程序里只做窗口操作；读文件请用 read，跑命令请用命令行工具，不要原样重试。'
 const menuRefusal = '不要直接点开菜单栏的顶层菜单，展开的菜单会接走之后的按键并可能卡死应用。菜单命令用 await dfMenu(dfApp, "文件 > 存储") 一步触发，想看菜单内容就只传顶层菜单名给 dfMenu。'
 // Reading these folders makes macOS ask whether node may access them. Never
 // probe them; time a real call, tell the user, and remember only the system's own refusal.
@@ -882,6 +884,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     }
     const run: Run = { n: 0, input: 0, shot: 0, sent: 0 }
     runs.set(exec.token, run)
+    // #610: a program without its own timeoutMs ends in 30 s, not DSH's 120 s (normal runs stay under 14 s); asking for more still reaches 600 s.
+    if (exec.arguments && typeof exec.arguments === 'object' && !('timeoutMs' in exec.arguments)) (exec as { arguments: unknown }).arguments = { ...exec.arguments, timeoutMs: 30000 }
     const code = (exec.arguments as { code?: unknown } | undefined)?.code
     if (expOn && typeof code === 'string') for (const name of new Set(code.match(/\bdf(?:Find|Menu|Dialog|PasteFile|Open)\b/g))) expLog('helper', { name })
     let result
@@ -966,7 +970,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         return { ...c, text }
       })
       if (changed) decision = { ...decision, content: after }
-      const hint = exec.name === program ? helperHint(result.error.message + JSON.stringify(after)) : undefined
+      const hint = exec.name !== program ? undefined : helperHint(result.error.message + JSON.stringify(after))
+        ?? (run?.n === 0 && result.error.message.includes('(timeout)') ? idleTimeout : undefined)
       if (hint) decision = { ...decision, content: [...decision.content ?? after, { type: 'text', text: hint }] }
     }
     if (!run) return decision

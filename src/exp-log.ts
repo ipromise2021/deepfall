@@ -91,7 +91,9 @@ export function installExpLog(ctx: Context, submit: (text: string) => void) {
       const mode = (exec.arguments as { sandbox_permissions?: unknown } | undefined)?.sandbox_permissions
       const bash = exec.name === 'bash' ? { escalate: mode === undefined ? undefined : mode === 'workspace-write' || mode === 'danger-full-access' ? mode : 'other',
         denied: result.content.some(c => c.type === 'text' && c.text.includes('[sandbox: file access denied')) } : {}
-      expLog('tool', { name: exec.name, ms, programError: result.isError, errorCode: code, ...bash })
+      // The failure's enum word from DSH's own prefix (timeout, exception, abort…), never its text.
+      const failKind = result.isError ? /^code run failed \(([a-z-]+)\)/.exec(String((result as any).error?.message))?.[1] : undefined
+      expLog('tool', { name: exec.name, ms, programError: result.isError, errorCode: code, failKind, ...bash })
       return
     }
     if (exec.name !== 'cua') return
