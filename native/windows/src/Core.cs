@@ -39,6 +39,12 @@ namespace Deepfall
         public string Appearance = "bluebell";
         public bool MascotAnimate = true;
         public PetPlace MascotPos = new PetPlace();
+        // The sizes chosen in settings (#618), the same values as on the Mac: the pet "small", "standard" or "large" (蓝铃 96, 128
+        // or 168 DIP) and the panel "compact", "standard" or "large"; missing in older files, or anything else, is standard.
+        public string MascotSize = "standard", BarSize = "standard";
+        public static readonly Dictionary<string, double> PetSizes = new Dictionary<string, double> { ["small"] = 0.75, ["standard"] = 1, ["large"] = 1.3125 },
+            BarSizes = new Dictionary<string, double> { ["compact"] = 0.88, ["standard"] = 1, ["large"] = 1.18 };
+        public static double Zoom(Dictionary<string, double> sizes, string? size) => size != null && sizes.TryGetValue(size, out var z) ? z : 1;
         // Start at sign-in as the user last chose in the installed app: on from the first start, off only by its switch.
         // Kept through an uninstall, which removes the Run entry, so an install again puts it back. Unknown in older files.
         public bool? StartAtSignIn;

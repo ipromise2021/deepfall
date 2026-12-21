@@ -41,6 +41,8 @@ done
 # A failure after the hosts were swapped puts the old one back.
 fail() { [ -z "${old_host:-}" ] || [ ! -d "$old_host" ] || { rm -rf "$DEEPFALL_HOST"; mv "$old_host" "$DEEPFALL_HOST"; }; echo "安装中止：$*" >&2; exit 1; }
 progress() { [ "$from_app" = no ] || echo "DEEPFALL_PROGRESS:$1:$2"; }
+# Once this release's Node is the one the host runs on, earlier node-v* folders beside it go; any other Node, never.
+prune() { [ "$node" = "$runtime/bin/node" ] || return 0; for d in "$root"/node-v*; do [ "$d" = "$runtime" ] || [ ! -d "$d" ] || rm -rf "$d" || true; done; }
 
 progress 5 "检查系统"
 
@@ -188,6 +190,8 @@ if [ "$from_app" = yes ]; then
   have() { [ "$(plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist" 2>/dev/null)" = "$v" ]; }
   have /Applications/Deepfall.app || have "$apps/Deepfall.app" ||
     { mkdir -p "$apps" && rm -rf "$apps/Deepfall.app" && ditto "$pkg/lib/panel-bundle" "$apps/Deepfall.app"; }
+  # The running host stopped above and the app starts it again on this Node.
+  prune
   echo "DEEPFALL_NODE:$DEEPFALL_NODE_DIR"
   progress 100 "后台已就绪"
   return 0
@@ -220,6 +224,7 @@ ditto "$pkg/lib/panel-bundle" "$apps/Deepfall.app"
 codesign --verify --deep --strict "$apps/Deepfall.app" 2>/dev/null || fail "Deepfall.app 签名校验不通过：$apps/Deepfall.app"
 "$pkg/bin/deepfall" install
 "$pkg/bin/deepfall" start
+prune
 echo "安装完成。也可以双击“应用程序”里的 Deepfall 呼出小窗；首次使用请在顶部菜单栏点“检查系统授权”。"
 }
 main "$@"

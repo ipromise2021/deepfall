@@ -22,6 +22,8 @@ final class Entry: NSTextView {
     var cancel: () -> Void = {}
     var changed: () -> Void = {}
     var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
+    // The bar's size (#618), for the notice drawn in the empty box.
+    var zoom: CGFloat = 1
     // This session's sent lines, in memory only and newest last. ↑ on the first line starts
     // walking them, keeping an unsent draft; ↓ back past the newest returns that draft.
     var history = [String](), walk: Int?, draft = ""
@@ -49,9 +51,9 @@ final class Entry: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
-            ((placeholder.isEmpty ? "想让我帮你做什么？" : placeholder) as NSString).draw(at: NSPoint(x: 11, y: placeholder.isEmpty ? 0 : 1), withAttributes: [
+            ((placeholder.isEmpty ? "想让我帮你做什么？" : placeholder) as NSString).draw(at: NSPoint(x: 11 * zoom, y: placeholder.isEmpty ? 0 : zoom), withAttributes: [
                 .foregroundColor: ink(placeholder.isEmpty ? 0.5 : 0.8),
-                .font: placeholder.isEmpty ? font ?? NSFont.systemFont(ofSize: 13) : NSFont.systemFont(ofSize: 11)])
+                .font: placeholder.isEmpty ? font ?? NSFont.systemFont(ofSize: 13 * zoom) : NSFont.systemFont(ofSize: 11 * zoom)])
         }
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true; changed() }
@@ -484,12 +486,10 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             } else {
                 b.title = label
                 b.wantsLayer = true
-                b.layer?.cornerRadius = 12
             }
             if b === closeButton { surface.addSubview(b) } else { glass.addSubview(b) }
         }
         button(title, "waveform", "输入指令", #selector(edit), blue)
-        title.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
         if let url = Bundle.main.url(forResource: "Whale", withExtension: "svg") {
             whale.image = NSImage(contentsOf: url)
         }
@@ -505,9 +505,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         surface.hover = { [weak self] inside in self?.closeButton.isHidden = !inside; self?.bubble.hover(inside) }
         bubble.fire = { [weak self] in self?.closeReply() }
         button(send, "arrow.up.circle.fill", "发送，换行用 ⇧ 回车", #selector(submit), blue)
-        send.symbolConfiguration = .init(pointSize: 17, weight: .medium)
         button(mic, "mic", "开启连续语音", #selector(toggleVoice), blue)
-        mic.symbolConfiguration = .init(pointSize: 14, weight: .medium)
         for (scroll, text) in [(box, input as NSTextView), (transcript, caption), (drawer, log)] {
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
@@ -521,21 +519,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             text.textContainer?.widthTracksTextView = true
             text.drawsBackground = false
             text.textColor = ink()
-            text.font = .systemFont(ofSize: 13)
-            text.textContainerInset = NSSize(width: 5, height: 4)
             scroll.documentView = text
             if scroll !== drawer { glass.addSubview(scroll) }
         }
         caption.isEditable = false
         caption.isSelectable = false
         log.isEditable = false
-        log.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        // No vertical inset inside the scrolling log: a top inset lives only above the first
-        // line, so once scrolled to the end it would expose half of the line above. The strip's
-        // top and bottom padding sits on the drawer's frame instead.
-        log.textContainerInset = NSSize(width: 6, height: 0)
-        // Same for the input once it scrolls past four lines: the visible area is whole lines.
-        input.textContainerInset = NSSize(width: 5, height: 0)
         for w in [drawerWin, cards.win] {
             w.level = panel.level
             w.collectionBehavior = panel.collectionBehavior
@@ -547,7 +536,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             w.isReleasedWhenClosed = false
         }
         strip.wantsLayer = true
-        strip.layer?.cornerRadius = 12
         strip.layer?.cornerCurve = .continuous
         strip.layer?.borderWidth = 1
         strip.addSubview(drawer)
@@ -565,8 +553,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         // Esc (once the input method has its turn) takes a frame down first.
         input.cancel = { [weak self] in if self?.guide.shown == true { self?.guide.clear() } else { self?.finishEditing(); self?.render() } }
         input.changed = { [weak self] in self?.render() }
-        // Painted now, before the panel first shows; then the system's own switches (the theme, or the Mac's look
-        // while following it) reach here; see `paint`.
+        // Sized and painted now, before the panel first shows; then the system's own switches (the theme, or the Mac's
+        // look while following it) reach here; see `paint`.
+        restyle()
         paint()
         looks = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.paint() } }
 
@@ -1068,6 +1057,38 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "mascot.motion"); mascot?.refresh(); settings.changed() }
     }
     func setLook(_ to: String) { UserDefaults.standard.set(to, forKey: "appearance"); dress(); settings.changed() }
+    // The sizes chosen in settings (#618), the same values as on Windows: the pet 小 / 标准 / 大 (蓝铃 96, 128 or 168 points)
+    // and the bar 紧凑 / 标准 / 宽大; nothing chosen yet, or anything else, is 标准. Either takes effect at once.
+    static let petSizes: [String: CGFloat] = ["small": 0.75, "standard": 1, "large": 1.3125]
+    static let barSizes: [String: CGFloat] = ["compact": 0.88, "standard": 1, "large": 1.18]
+    var petSize: String {
+        get { UserDefaults.standard.string(forKey: "mascot.size").flatMap { Deepfall.petSizes[$0] == nil ? nil : $0 } ?? "standard" }
+        set { UserDefaults.standard.set(newValue, forKey: "mascot.size"); mascot?.zoom = Deepfall.petSizes[newValue] ?? 1; settings.changed() }
+    }
+    var barSize: String {
+        get { UserDefaults.standard.string(forKey: "bar.size").flatMap { Deepfall.barSizes[$0] == nil ? nil : $0 } ?? "standard" }
+        set { UserDefaults.standard.set(newValue, forKey: "bar.size"); restyle(); render(); settings.changed() }
+    }
+    var zoom: CGFloat { Deepfall.barSizes[barSize] ?? 1 }
+    // What the bar's size scales and render() does not set each time: type, icons, insets and corners.
+    func restyle() {
+        let z = zoom
+        for b in [stop, unmark] { b.font = .systemFont(ofSize: 12 * z, weight: .medium); b.layer?.cornerRadius = 12 * z }
+        title.symbolConfiguration = .init(pointSize: 13 * z, weight: .semibold)
+        send.symbolConfiguration = .init(pointSize: 17 * z, weight: .medium)
+        mic.symbolConfiguration = .init(pointSize: 14 * z, weight: .medium)
+        (input.font, caption.font, input.zoom) = (.systemFont(ofSize: 13 * z), .systemFont(ofSize: 13 * z), z)
+        caption.textContainerInset = NSSize(width: 5 * z, height: 4 * z)
+        log.font = .monospacedSystemFont(ofSize: 11.5 * z, weight: .regular)
+        // No vertical inset inside the scrolling log: a top inset lives only above the first
+        // line, so once scrolled to the end it would expose half of the line above. The strip's
+        // top and bottom padding sits on the drawer's frame instead.
+        log.textContainerInset = NSSize(width: 6 * z, height: 0)
+        // Same for the input once it scrolls past four lines: the visible area is whole lines.
+        input.textContainerInset = NSSize(width: 5 * z, height: 0)
+        strip.layer?.cornerRadius = 12 * z
+        input.needsDisplay = true
+    }
     // The theme (Theme, in Onboarding.swift); every change of the app's look, chosen or the Mac's own while following it, repaints the layers.
     var looks: NSKeyValueObservation?
     func setTheme(_ to: String) { UserDefaults.standard.set(to, forKey: "theme"); NSApp.appearance = Theme.appearance(to); settings.changed() }
@@ -1092,6 +1113,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         guard let dir = lookDir(look) else { mascot = nil; return render() }
         guard mascot?.dir != dir else { return }
         let pet = Mascot(dir)
+        pet.zoom = Deepfall.petSizes[petSize] ?? 1
         pet.clicked = { [weak self] in self?.poke() }
         pet.moved = { [weak self] in if self?.hidden == false { self?.render() } }
         pet.menu = { [weak self] e, v in if let menu = self?.trayMenu() { NSMenu.popUpContextMenu(menu, with: e, for: v) } }
@@ -1670,10 +1692,14 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         // Open during a task, and after it while its reply or receipt is on screen.
         let tracing = traceOn && !editing && (running || (showReply || finished) && !log.string.isEmpty)
         let marking = guide.shown && !running
+        // The layout below is in the standard bar's points; the bar's size (#618) scales each frame as it is set (`at`),
+        // and what is measured in real points is divided back. At 标准 nothing changes.
+        let z = zoom
+        func at(_ r: NSRect) -> NSRect { z == 1 ? r : NSRect(x: round(r.minX * z), y: round(r.minY * z), width: round(r.width * z), height: round(r.height * z)) }
         let compact: CGFloat = (editing ? (running ? 270 : 232) : (running ? (beating ? 400 : 256) : 188)) + (marking ? 64 : 0)
         // A notice or the handoff line is shown whole: the bar widens for it instead of cutting it off.
         let aside = yieldId != nil ? idleLabel : notice
-        let said = ceil((aside as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width)
+        let said = ceil((aside as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11 * z, weight: .medium)]).width / z)
         let width: CGFloat = max(tracing ? 400 : 0, showText ? 306 : aside.isEmpty ? compact
             : min(520, max(yieldId != nil ? 276 : 292, said + (beating ? 275 : running ? 215 : 160))))
         let maxHeight: CGFloat = 104
@@ -1681,49 +1707,51 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let changed = showText && caption.string != text
         var contentHeight: CGFloat = 0
         if showText, let layout = caption.layoutManager, let container = caption.textContainer {
-            caption.setFrameSize(NSSize(width: textWidth + 20, height: caption.frame.height))
+            caption.setFrameSize(NSSize(width: (textWidth + 20) * z, height: caption.frame.height))
             if changed { caption.string = text }
             caption.textColor = error ? warm : ink()
             layout.ensureLayout(for: container)
-            contentHeight = ceil(layout.usedRect(for: container).height) + 12
+            contentHeight = ceil(layout.usedRect(for: container).height / z) + 12
         }
         let captionHeight = showText ? max(30, min(maxHeight, contentHeight)) : 0
         let footer: CGFloat = 6
         let extra: CGFloat = showText ? captionHeight + footer : 0
         var drawerHeight: CGFloat = 0
         if tracing, let layout = log.layoutManager, let container = log.textContainer {
-            log.setFrameSize(NSSize(width: width - 12, height: log.frame.height))
+            log.setFrameSize(NSSize(width: (width - 12) * z, height: log.frame.height))
             layout.ensureLayout(for: container)
             // Up to three of the latest whole lines, kept scrolled to the end: a strip,
             // not a pane. The visible area is exactly whole lines; padding is outside the scroll view.
             let line = layout.defaultLineHeight(for: log.font!)
             let lines = min(3, max(1, (layout.usedRect(for: container).height / line).rounded()))
-            drawerHeight = ceil(lines * line)
+            drawerHeight = ceil(lines * line) / z
         }
-        // The input grows downward with its text, one to four lines; beyond that it scrolls.
+        // The input grows downward with its text, one to four lines; beyond that it scrolls. Both in real points.
         var inputExtra: CGFloat = 0, inputLine: CGFloat = 16
         if editing, let layout = input.layoutManager, let container = input.textContainer {
-            input.setFrameSize(NSSize(width: width - (running ? 81 : 36) - 30 - (whale.image == nil ? 12 : 26), height: input.frame.height))
+            input.setFrameSize(NSSize(width: (width - (running ? 81 : 36) - 30 - (whale.image == nil ? 12 : 26)) * z, height: input.frame.height))
             layout.ensureLayout(for: container)
             let line = layout.defaultLineHeight(for: input.font!)
             inputLine = line
             inputExtra = (min(4, max(1, (layout.usedRect(for: container).height / line).rounded())) - 1) * line
         }
-        let height = 34 + inputExtra + extra
+        let height = 34 + inputExtra / z + extra
         let safeTop = min(screen.frame.maxY - screen.safeAreaInsets.top, screen.visibleFrame.maxY)
-        var frame = NSRect(x: round(screen.frame.midX - width / 2) - 7, y: safeTop - 8 - height, width: width + 14, height: height + 7)
-        let padY: CGFloat = 8
+        let face = at(NSRect(x: 7, y: 0, width: width, height: height))
+        var frame = NSRect(origin: NSPoint(x: round(screen.frame.midX - face.width / 2) - face.minX, y: safeTop - 8 - face.height),
+                           size: at(NSRect(x: 0, y: 0, width: width + 14, height: height + 7)).size)
+        let padY: CGFloat = 8, band = at(NSRect(x: 7, y: 0, width: width, height: drawerHeight + 2 * padY)), cardWidth = max(face.width, 300)
         // Beside the pet instead: the bar with its strip and card, above or below it, whole on its screen and clear of it.
         if let pet {
-            let stack = frame.height + (tracing ? 6 + drawerHeight + 2 * padY : 0) + (card.map { 6 + cards.height($0, width: max(width, 300)) } ?? 0)
+            let stack = frame.height + (tracing ? 6 + band.height : 0) + (card.map { 6 + cards.height($0, width: cardWidth) } ?? 0)
             let top = Mascot.anchor(width: frame.width, stack: stack, pet: pet, in: screen.visibleFrame)
             frame.origin = NSPoint(x: round(top.x), y: round(top.y - frame.height))
         }
         let toggled = tracing != drawerWas
         drawerWas = tracing
         if frame != panel.frame { panel.setFrame(frame, display: toggled, animate: toggled) }
-        glass.frame = NSRect(x: 7, y: 0, width: width, height: height)
-        glass.layer?.cornerRadius = 17
+        glass.frame = face
+        glass.layer?.cornerRadius = 17 * z
         let listening = voice != nil
         let status = ["active": "在忙", "stopping": "正在停", "blocked": "要你看下", "paused": "歇会儿"]
         let state = finished ? "已完成" : beating ? beat : status[phase] ?? (teach ? "只教我" : "Deepfall")
@@ -1747,25 +1775,26 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let right = (peeking ? micX - 24 : micX) - (marking ? 64 : 0)
         unmark.isHidden = !marking
         // The step's own line is cut at its end so the step and time beside it stay whole.
-        let bold: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: ink()]
-        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: ink(0.83)]
+        let bold: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12 * z, weight: .semibold), .foregroundColor: ink()]
+        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11 * z, weight: .medium), .foregroundColor: ink(0.83)]
         var shown = state
-        let room = right - 55 - ("   " + label as NSString).size(withAttributes: small).width
-        while beating, shown.count > 2, ("  " + shown as NSString).size(withAttributes: bold).width > room { shown = String(shown.dropLast(2)) + "…" }
+        let room = right - 55 - ("   " + label as NSString).size(withAttributes: small).width / z
+        while beating, shown.count > 2, ("  " + shown as NSString).size(withAttributes: bold).width / z > room { shown = String(shown.dropLast(2)) + "…" }
         title.lineBreakMode = .byTruncatingTail
         let heading = NSMutableAttributedString(string: "  " + shown, attributes: bold)
         heading.append(NSAttributedString(string: "   " + label, attributes: small))
         title.attributedTitle = heading
-        unmark.frame = NSRect(x: right + 2, y: y + 2, width: 60, height: 24)
-        title.frame = NSRect(x: 14, y: y, width: right - 15, height: 28)
+        unmark.frame = at(NSRect(x: right + 2, y: y + 2, width: 60, height: 24))
+        title.frame = at(NSRect(x: 14, y: y, width: right - 15, height: 28))
         title.isHidden = editing
         // The bar's title is hidden while typing, so a notice shows in the empty box instead.
         input.placeholder = editing ? notice.isEmpty && teach ? "只教我：想学哪一步？我圈出来你自己点" : notice : ""
-        closeButton.frame = NSRect(x: 1, y: height - 16, width: 22, height: 22)
+        closeButton.frame = at(NSRect(x: 1, y: height - 16, width: 22, height: 22))
         stop.isHidden = !running
-        stop.frame = NSRect(x: width - 49, y: y + 2, width: 42, height: 24)
+        stop.frame = at(NSRect(x: width - 49, y: y + 2, width: 42, height: 24))
         whale.isHidden = !editing
-        whale.frame = NSRect(x: 14, y: y + 8, width: 16, height: 12)
+        let mark = NSRect(x: 14, y: y + 8, width: 16, height: 12)
+        whale.frame = at(mark)
         box.isHidden = !editing
         send.isHidden = !editing
         let micLabel = listening || awaitingPermission ? "关闭麦克风" : "开启连续语音"
@@ -1773,40 +1802,40 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         mic.setAccessibilityLabel(micLabel)
         mic.toolTip = micLabel
         mic.contentTintColor = listening ? .systemRed : blue
-        mic.frame = NSRect(x: micX, y: y, width: 28, height: 28)
+        mic.frame = at(NSRect(x: micX, y: y, width: 28, height: 28))
         peek.isHidden = !peeking
-        peek.frame = NSRect(x: micX - 24, y: y + 3, width: 22, height: 22)
+        peek.frame = at(NSRect(x: micX - 24, y: y + 3, width: 22, height: 22))
         peek.image = NSImage(systemSymbolName: tracing ? "chevron.up.circle" : "chevron.down.circle", accessibilityDescription: "实时查看操作与代码")
         drawer.isHidden = !tracing
         if editing {
-            let left: CGFloat = whale.image == nil ? 12 : whale.frame.maxX - 4
-            // The box shows exactly one to four whole lines; its top and bottom padding is outside it.
-            let visible = ceil(inputLine + inputExtra)
-            box.frame = NSRect(x: left, y: y + 23 - visible, width: right - 30 - left, height: visible)
+            let left: CGFloat = whale.image == nil ? 12 : mark.maxX - 4
+            // The box shows exactly one to four whole lines, in real points; its top and bottom padding is outside it.
+            let visible = ceil(inputLine + inputExtra), line = at(NSRect(x: left, y: y + 23, width: right - 30 - left, height: 0))
+            box.frame = NSRect(x: line.minX, y: line.minY - visible, width: line.width, height: visible)
             input.minSize = box.contentSize
             input.setFrameSize(NSSize(width: box.contentSize.width, height: max(input.frame.height, box.contentSize.height)))
             input.scrollRangeToVisible(input.selectedRange())
-            send.frame = NSRect(x: right - 29, y: y, width: 28, height: 28)
+            send.frame = at(NSRect(x: right - 29, y: y, width: 28, height: 28))
         }
         transcript.isHidden = !showText
         if showText {
-            transcript.frame = NSRect(x: 10, y: footer, width: textWidth + 20, height: captionHeight)
+            transcript.frame = at(NSRect(x: 10, y: footer, width: textWidth + 20, height: captionHeight))
             caption.minSize = transcript.contentSize
-            caption.setFrameSize(NSSize(width: transcript.contentSize.width, height: max(contentHeight, captionHeight)))
+            caption.setFrameSize(NSSize(width: transcript.contentSize.width, height: max(contentHeight, captionHeight) * z))
             if changed {
-                caption.scroll(NSPoint(x: 0, y: max(0, contentHeight - captionHeight)))
+                caption.scroll(NSPoint(x: 0, y: max(0, contentHeight - captionHeight) * z))
             }
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
         // Synthetic clicks land on the app below while a task runs; otherwise the log scrolls and selects.
         drawerWin.ignoresMouseEvents = running
-        showDrawer(tracing ? NSRect(x: frame.minX + 7, y: frame.minY - 6 - drawerHeight - 2 * padY, width: width, height: drawerHeight + 2 * padY) : nil)
+        showDrawer(tracing ? NSRect(x: frame.minX + band.minX, y: frame.minY - 6 - band.height, width: band.width, height: band.height) : nil)
         if tracing {
-            drawer.frame = NSRect(x: 6, y: padY, width: width - 12, height: drawerHeight)
+            drawer.frame = at(NSRect(x: 6, y: padY, width: width - 12, height: drawerHeight))
             log.minSize = drawer.contentSize
             if toggled || running { log.scrollToEndOfDocument(nil) }
         }
-        cards.show(card, under: NSPoint(x: frame.minX + 7, y: (drawerWin.isVisible ? drawerWin.frame : panel.frame).minY), width: max(width, 300), parent: panel)
+        cards.show(card, under: NSPoint(x: frame.minX + face.minX, y: (drawerWin.isVisible ? drawerWin.frame : panel.frame).minY), width: cardWidth, parent: panel)
     }
     func showDrawer(_ frame: NSRect?) {
         guard let frame else {
