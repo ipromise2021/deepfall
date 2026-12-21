@@ -97,6 +97,9 @@ type Control = {
   // Window rectangles as last listed or read, by app handle and window id; aim: the window the last operation addressed.
   bounds?: Map<string, Bounds>
   aim?: string
+  // This task's steps so far (a top-level tool call each) and the model's own line for the current one, shown as the bar's progress.
+  steps?: number
+  said?: string
   helpers?: boolean
   memoSent?: boolean
   // Set for a teaching session (受理时锁定), which only looks.
@@ -200,7 +203,7 @@ const scrubHost = (text: string) => text.replace(hostPath, '[host]').replace(hos
 // of the window being worked in, so it fades only over that window. Panels that do not know them ignore them.
 export type ActionKind = 'type' | 'point' | 'code' | 'draw' | 'web' | 'carry' | 'error'
 export type Bounds = { x: number, y: number, w: number, h: number }
-export type Trace = { beat?: string, kind?: 'code' | 'step', text?: string, reset?: true, actionKind?: ActionKind, targetBounds?: Bounds }
+export type Trace = { beat?: string, kind?: 'code' | 'step', text?: string, reset?: true, step?: number, actionKind?: ActionKind, targetBounds?: Bounds }
 // Streamed tool arguments are JSON: a small scanner emits only the text of the
 // top-level "code" or "command" string, decoding escapes as they arrive, and
 // stops at that string's closing quote, so no later key ever reaches the drawer.
@@ -533,7 +536,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       s.userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text : undefined
       if (!s.needsRead) {
         s.goal = fresh.id === s.redirectId ? [s.goal, s.userText].filter(Boolean).join('\n改口：') || undefined : s.userText
-        if (fresh.id !== s.redirectId) trace(agent, { reset: true })
+        if (fresh.id !== s.redirectId) { trace(agent, { reset: true }); s.steps = 0; delete s.said }
         delete s.yields
       }
       // A teaching session reads the window with frames before every instruction and never takes the local open shortcut.
@@ -752,7 +755,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
               flush(true)
               callId = chunk.id
               scan = argText()
-              trace(s.agent, { beat: chunk.name === shell ? '正在写命令…' : '正在写操作代码…', kind: 'step', text: '▶ ' + (chunk.name ?? '操作'), ...pet(s, 'code') })
+              // The last step's own line stays up while the next one is written.
+              trace(s.agent, { ...!s.said && { beat: chunk.name === shell ? '正在写命令…' : '正在写操作代码…' }, kind: 'step', text: '▶ ' + (chunk.name ?? '操作'), ...pet(s, 'code') })
             }
             text += scan(chunk.argumentsDelta)
             flush()
@@ -795,7 +799,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         : '▷ ' + exec.name + ' ' + String(args?.command ?? args?.path ?? '').slice(0, 160)
       const op = exec.name === 'cua' ? (exec.arguments as { params?: { appHandle?: unknown, windowId?: unknown } }).params : undefined
       if (typeof op?.appHandle === 'string' && typeof op.windowId === 'string') s.aim = op.appHandle + '\n' + op.windowId
-      trace(s.agent, { beat: beat ?? (exec.name === 'cua' ? '正在操作…' : '正在处理…'), kind: 'step', text: scrubHost(what), ...pet(s, actionKind) })
+      // A top-level call is the next step; its description (DSH's line "shown in the UI") is the progress until the next one.
+      if (!exec.parent) {
+        s.steps = (s.steps ?? 0) + 1
+        s.said = typeof args?.description === 'string' ? args.description.replace(/\s+/g, ' ').trim() || undefined : undefined
+      }
+      trace(s.agent, { beat: s.said ?? beat ?? (exec.name === 'cua' ? '正在操作…' : '正在处理…'), step: s.steps, kind: 'step', text: scrubHost(what), ...pet(s, actionKind) })
     }
     return next()
   })
@@ -805,7 +814,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const args = exec.arguments as { timeoutMs?: unknown, run_in_background?: unknown } | undefined
     if (!s || exec.agent !== s.agent || exec.parent) return next()
     const fused = exec.name === shell && args?.timeoutMs === undefined && args?.run_in_background !== true
-    const touched = /^(?:read|read_image|bash|document_\w+)$/.test(exec.name) ? foldersOf(args) : []
+    const touched = /^(?:read|read_image|bash|cua_run_code|document_\w+)$/.test(exec.name) ? foldersOf(args) : []
     const watch = touched.length > 0
     if (!fused && !watch) return next()
     // Same contract as dsh-tool-call-timeout-policy: swap the signal for the

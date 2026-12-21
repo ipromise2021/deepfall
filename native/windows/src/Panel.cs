@@ -73,6 +73,10 @@ namespace Deepfall
         Native.Rect? spot;
         readonly HashSet<string> unreadable = new HashSet<string>();
         readonly DispatcherTimer finished = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        // While a task runs: its step and start, and a once-a-second redraw of the time in the input's hint; stopped when idle.
+        readonly DispatcherTimer tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        int steps;
+        double? started;
 
         public PanelWindow(EventWaitHandle showSignal)
         {
@@ -126,6 +130,7 @@ namespace Deepfall
             SizeChanged += (_, __) => Anchor();
             Deactivated += (_, __) => Render();
             finished.Tick += (_, __) => { finished.Stop(); if (notice == "已完成") { notice = null; Render(); } };
+            tick.Tick += (_, __) => Render();
             host.Message += OnMessage;
             host.Failed += text => { hostUp = false; phase = "off"; Say(text + " 可在托盘菜单里点「重启后台」。", true); Prep = text; settings?.Prep(); };
             host.Progress += text => { Say(text); Prep = text; settings?.Prep(); };
@@ -299,6 +304,7 @@ namespace Deepfall
                     if (id != yieldId) { yieldId = id; lastActivity = clock.Elapsed.TotalSeconds; }
                     phase = (string?)m["phase"] ?? phase; detail = (string?)m["detail"] ?? detail; target = (string?)m["target"] ?? target; yields = (int?)m["yields"] ?? 0;
                     if (!Working) target = null;
+                    if (phase != "active") { tick.Stop(); started = null; } else if (!tick.IsEnabled) { started ??= clock.Elapsed.TotalSeconds; tick.Start(); }
                     notice = null;
                     if (pet != null && Working && !wasWorking) Pop();
                     wasWorking = Working;
@@ -326,7 +332,8 @@ namespace Deepfall
                 case "trace":
                     var beat = (string?)m["beat"];
                     var was = spot;
-                    if (m["reset"]?.Value<bool>() == true) spot = null;
+                    if (m["reset"]?.Value<bool>() == true) { spot = null; steps = 0; started = clock.Elapsed.TotalSeconds; }
+                    steps = (int?)m["step"] ?? steps;
                     if (Pet.Bounds(m["targetBounds"]) is Native.Rect bounds) spot = bounds;
                     // For the pet (#586): the step's kind.
                     if ((string?)m["kind"] == "step" || m["actionKind"] != null) pet?.Step((string?)m["actionKind"]);
@@ -352,7 +359,9 @@ namespace Deepfall
             var listening = pending != null ? "识别中" : voice == null ? null : !voice.Ready ? "准备中…" : voice.Gate.Speaking ? "在听你说…" : "正在听";
             var aside = yieldId != null ? (yields >= 4 ? "等你忙完，在托盘点「继续任务」" : "你先忙，停手几秒我接着弄") : null;
             var busy = Working || phase == "paused";
-            hint.Text = "点击打字，或按 " + prefs.Hotkey + " 说话";
+            var t = (int)(clock.Elapsed.TotalSeconds - (started ?? 0));
+            hint.Text = phase == "active" && started != null ? (steps > 0 ? "第 " + steps + " 步 · " : "") + "已用 " + (t < 60 ? t + " 秒" : t / 60 + " 分 " + (t % 60).ToString("00") + " 秒")
+                : "点击打字，或按 " + prefs.Hotkey + " 说话";
             status.Text = listening ?? aside ?? notice ?? (busy ? detail : "");
             // The dot speaks the Mac's language: cyan listening, blue breathing at work, amber aside, warm on a problem.
             var warn = listening == null && aside == null && notice != null && warned;

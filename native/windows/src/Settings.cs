@@ -296,6 +296,7 @@ namespace Deepfall
             officeAct.Appearance = officeStop == null && !installed ? Ui.ControlAppearance.Primary : Ui.ControlAppearance.Secondary;
             if (officeStop == null) officeTick.Stop(); else officeTick.Start();
             guideNote.Text = officeStop != null || officeLine != "" ? officeLine : installed ? "已就绪，不用再装" : panel.Prep != null ? "运行环境还在准备，好了就能点装" : "";
+            guideNote.Visibility = guideNote.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             guideAct.Content = officeStop != null ? "取消" : "顺手安装";
             guideAct.IsEnabled = officeStop != null || panel.Prep == null;
             guideAct.Visibility = installed && officeStop == null ? Visibility.Collapsed : Visibility.Visible;

@@ -115,6 +115,8 @@ final class Voice {
         try gate.prepare()
         active = true
         watch.silent = { [weak self] in self?.restart(after: 0) }
+        // Still nothing 3 s after the one rebuild: close the microphone and say so, as on Windows.
+        watch.gone = { [weak self] in self?.stop(); self?.gate.failure(.silent) }
         do { try run() } catch { stop(); throw error }
     }
     private func run() throws {
@@ -181,8 +183,8 @@ final class SpeechGate: NSObject, SNResultsObserving {
     private let work = DispatchQueue(label: "app.deepfall.speech")
     private var pcm = Data()
     private var frames: Int64 = 0, lastSpeech: Int64 = 0, lastCandidate: Int64 = -16000
-    // A failed analysis, or the microphone gone for good (an unplugged headset with no other input).
-    enum Failure { case analysis, device }
+    // A failed analysis, the microphone gone for good (an unplugged headset with no other input), or only silence after a rebuild.
+    enum Failure { case analysis, device, silent }
     private(set) var speaking = false { didSet { if speaking != oldValue { speakingChanged(speaking) } } }
     var utterance: (Data) -> Void = { _ in }
     var failure: (Failure) -> Void = { _ in }
@@ -246,10 +248,10 @@ final class SpeechGate: NSObject, SNResultsObserving {
 
 // Whether audio has really arrived since the engine last (re)started: a Bluetooth headset switching to its
 // call profile delivers nothing for a second or two. No audio within `wait` seconds asks for one rebuild,
-// and one more only after audio came through again.
+// and one more only after audio came through again; none `wait` seconds after the rebuild either gives up.
 final class AudioWatch {
     var changed: (Bool) -> Void = { _ in }
-    var silent: () -> Void = {}
+    var silent: () -> Void = {}, gone: () -> Void = {}
     private(set) var ready = false
     private var timer: DispatchWorkItem?, rebuilt = false
     let wait: Double
@@ -257,7 +259,8 @@ final class AudioWatch {
     func arm() {
         lost()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.ready, !self.rebuilt else { return }
+            guard let self, !self.ready else { return }
+            if self.rebuilt { return self.gone() }
             self.rebuilt = true
             self.silent()
         }
@@ -364,6 +367,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var logStep = false
     let drawerWin = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var beat = "", drawerWas = false
+    // While a task runs: its step and start, and a once-a-second redraw of the time beside the title; none when idle.
+    var steps = 0, started: Date?, ticker: Timer?
     var traceOn = UserDefaults.standard.bool(forKey: "trace.open") { didSet { settings.changed() } }
     var phase = "ready", detail = "", reply = ""
     var shortcut = "" { didSet { onboarding.setup.hotkey = shortcut } }
@@ -989,7 +994,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         session.gate.failure = { [weak self, weak session] reason in
             guard let self, let session, self.voice === session else { return }
             self.cancelVoice()
-            self.say(reason == .device ? "耳机或麦克风断开了，我先关麦，接好再按一次快捷键" : "声音断了，我先关麦，你再说一次")
+            self.say(reason == .device ? "耳机或麦克风断开了，我先关麦，接好再按一次快捷键"
+                : reason == .silent ? "麦克风没有声音，我先关麦了：看看耳机开没开，或在系统声音设置里换个默认麦克风，也可以直接打字。" : "声音断了，我先关麦，你再说一次", seconds: reason == .silent ? 8 : 5)
         }
         // 准备中 until audio really arrives, 在听你说 while speech is heard.
         let changed: (Bool) -> Void = { [weak self, weak session] _ in
@@ -1459,6 +1465,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             target = data["target"] as? String
             trackInput(data["yieldId"] as? String)
             keepAwake(phase == "active")
+            if phase != "active" { ticker?.invalidate(); ticker = nil; started = nil }
+            else if ticker == nil { started = started ?? Date(); ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.render() } }
             if wasYielding != (yieldId != nil) {
                 tray.length = yieldId == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
                 tray.button?.imagePosition = .imageLeading
@@ -1497,7 +1505,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
                 self?.render()
             }
         case "trace":
-            if data["reset"] as? Bool == true { log.string = ""; beat = ""; logStep = false; spot = nil }
+            if data["reset"] as? Bool == true { log.string = ""; beat = ""; logStep = false; spot = nil; steps = 0; started = Date() }
+            if let n = data["step"] as? Int { steps = n }
             if let next = data["beat"] as? String, phase == "active" { beat = next }
             // For the pet (#586): the step's kind, and the window being worked in while it is known.
             if let b = data["targetBounds"] as? [String: Double], let x = b["x"], let y = b["y"], let w = b["w"], let h = b["h"] { spot = CGRect(x: x, y: y, width: w, height: h) }
@@ -1661,7 +1670,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         // Open during a task, and after it while its reply or receipt is on screen.
         let tracing = traceOn && !editing && (running || (showReply || finished) && !log.string.isEmpty)
         let marking = guide.shown && !running
-        let compact: CGFloat = (editing ? (running ? 270 : 232) : (running ? (beating ? 300 : 256) : 188)) + (marking ? 64 : 0)
+        let compact: CGFloat = (editing ? (running ? 270 : 232) : (running ? (beating ? 400 : 256) : 188)) + (marking ? 64 : 0)
         // A notice or the handoff line is shown whole: the bar widens for it instead of cutting it off.
         let aside = yieldId != nil ? idleLabel : notice
         let said = ceil((aside as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width)
@@ -1718,19 +1727,17 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let listening = voice != nil
         let status = ["active": "在忙", "stopping": "正在停", "blocked": "要你看下", "paused": "歇会儿"]
         let state = finished ? "已完成" : beating ? beat : status[phase] ?? (teach ? "只教我" : "Deepfall")
-        let prompt = pending != nil ? "识别中" : voice.map { !$0.watch.ready ? "准备中…" : $0.gate.speaking ? "在听你说…" : "正在听" } ?? "点击打字"
+        let clock = started.map { (date: Date) -> String in
+            let t = Int(-date.timeIntervalSinceNow), used = t < 60 ? "\(t) 秒" : String(format: "%d 分 %02d 秒", t / 60, t % 60)
+            return (steps > 0 ? "第 \(steps) 步 · 已用 " : "已用 ") + used
+        }
+        let prompt = pending != nil ? "识别中" : voice.map { !$0.watch.ready ? "准备中…" : $0.gate.speaking ? "在听你说…" : "正在听" } ?? (phase == "active" ? clock : nil) ?? "点击打字"
         let label = yieldId != nil ? idleLabel : notice.isEmpty ? prompt : notice
         if !finished && !running && !listening, let logo = whale.image {
             title.image = logo
         } else {
             title.image = NSImage(systemSymbolName: finished ? "checkmark.circle.fill" : "waveform", accessibilityDescription: nil)
         }
-        title.lineBreakMode = .byTruncatingTail
-        let heading = NSMutableAttributedString(string: "  " + state, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: ink()])
-        heading.append(NSAttributedString(string: "   " + label, attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: ink(0.83)]))
-        title.attributedTitle = heading
         title.setAccessibilityLabel(state + "，" + label)
         title.toolTip = !notice.isEmpty ? notice : detail.isEmpty ? "输入指令" : detail
         let y = height - 31
@@ -1739,6 +1746,16 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let peeking = !editing && (running || tracing || (showReply || finished) && !log.string.isEmpty)
         let right = (peeking ? micX - 24 : micX) - (marking ? 64 : 0)
         unmark.isHidden = !marking
+        // The step's own line is cut at its end so the step and time beside it stay whole.
+        let bold: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: ink()]
+        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: ink(0.83)]
+        var shown = state
+        let room = right - 55 - ("   " + label as NSString).size(withAttributes: small).width
+        while beating, shown.count > 2, ("  " + shown as NSString).size(withAttributes: bold).width > room { shown = String(shown.dropLast(2)) + "…" }
+        title.lineBreakMode = .byTruncatingTail
+        let heading = NSMutableAttributedString(string: "  " + shown, attributes: bold)
+        heading.append(NSAttributedString(string: "   " + label, attributes: small))
+        title.attributedTitle = heading
         unmark.frame = NSRect(x: right + 2, y: y + 2, width: 60, height: 24)
         title.frame = NSRect(x: 14, y: y, width: right - 15, height: 28)
         title.isHidden = editing

@@ -337,6 +337,8 @@ struct OnboardingView: View {
     @ObservedObject var flow: Onboarding
     @ObservedObject var setup: Setup
     @State private var keyText = ""
+    // The optional folder row: nil until clicked, then 授权中… and the tally. Never asked unless clicked.
+    @State private var folders: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -501,7 +503,28 @@ struct OnboardingView: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(r.3 ? Color.green.opacity(0.08) : Color.secondary.opacity(i == first ? 0.1 : 0.05)))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(r.3 ? Color.green.opacity(0.4) : i == first ? whaleBlue.opacity(0.7) : .clear))
             }
+            HStack(spacing: 12) {
+                Image(systemName: "folder").font(.title2).foregroundStyle(Color.secondary).frame(width: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("桌面、文稿、下载文件夹（可选）").font(.headline)
+                    Text(folders.map { $0 == "授权中…" ? "系统会依次问三次，点允许就行。" : $0 } ?? "不点也能直接用，以后第一次用到时系统会各问一次。").font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(folders == "授权中…" ? "授权中…" : "顺手一次授权") { grantFolders() }.buttonStyle(.bordered).disabled(folders == "授权中…")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
             Text("已允许 \(rows.filter { $0.3 }.count)/3").font(.callout).foregroundStyle(.secondary).padding(.top, 6)
+        }
+    }
+
+    // One read-only listing of each folder, off the main thread: the system asks once per folder, in turn.
+    func grantFolders() {
+        folders = "授权中…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let n = ["Desktop", "Documents", "Downloads"].filter { (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent($0).path)) != nil }.count
+            DispatchQueue.main.async { folders = n == 3 ? "已授权 3/3" : "已授权 \(n)/3，未授的以后用到时系统会再问" }
         }
     }
 

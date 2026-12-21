@@ -45,6 +45,10 @@ namespace Deepfall
             // The same lockfile with a newer animator in the app: only the animator is copied again.
             Animate(animator, dsh);
             if (Missing(dsh, animator).Count > 0) await InstallDsh(node, source, animator, dsh, root, say, stop);
+            // Both ready: an engine update's earlier node-* and dsh-* go aside and away, best effort; one still locked stays for next time.
+            foreach (var d in Directory.GetDirectories(root, "node-*").Concat(Directory.GetDirectories(root, "dsh-*")))
+                if (!string.Equals(d, node, StringComparison.OrdinalIgnoreCase) && !string.Equals(d, dsh, StringComparison.OrdinalIgnoreCase))
+                    try { var aside = Path.Combine(root, ".x-" + Id()); Directory.Move(d, aside); Remove(aside); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             return new[] { Path.Combine(node, "node.exe"), dsh };
         }
 
