@@ -57,7 +57,7 @@ namespace Deepfall
     // The profile's plugin install, which pnpm rebuilds from scratch whenever the plugin has to go in again: a
     // different or missing version, a node_modules linked from another pnpm store (pnpm records that store in
     // node_modules\.modules.yaml, JSON since pnpm 9, and refuses to link from another: ERR_PNPM_UNEXPECTED_STORE),
-    // or a dependency on a local package that is gone. An upgrade replaces the folder holding the old .tgz while
+    // or a dependency on a local package that is gone, or a copy without its entry. An upgrade replaces the folder holding the old .tgz while
     // package.json and pnpm-lock.yaml still name it, and pnpm resolves those first and fails with ENOENT. So the
     // node_modules, the lockfile and those dependencies go before the new package is added; the rest of
     // package.json, and the profile's settings, block list, notebook, logs and key, stay.
@@ -70,7 +70,7 @@ namespace Deepfall
         public static bool Prepare(string profile, string store, string version)
         {
             var modules = Path.Combine(profile, "node_modules");
-            if (Installed(modules) == version && !FromOtherStore(modules, store) && Stale(profile, false).Count == 0) return false;
+            if (Installed(modules) == version && File.Exists(Path.Combine(modules, Plugin, "lib", "index.js")) && !FromOtherStore(modules, store) && Stale(profile, false).Count == 0) return false;
             if (Directory.Exists(modules)) Directory.Delete(modules, true);
             var lockfile = Path.Combine(profile, "pnpm-lock.yaml");
             if (File.Exists(lockfile)) File.Delete(lockfile);

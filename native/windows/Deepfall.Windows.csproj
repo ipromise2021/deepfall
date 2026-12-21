@@ -23,6 +23,8 @@
     <Compile Remove="tests/**" />
     <AssemblyMetadata Include="Feed" Value="$(DeepfallFeed)" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Drawing" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="NAudio.Core" Version="2.2.1" />

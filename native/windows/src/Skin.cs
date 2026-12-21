@@ -1,5 +1,5 @@
 // 桌宠 on Windows, the plain part (no window; the offline tests compile it): a skin is data only, skin.json and PNG
-// pictures, read here and checked; which action plays is decided from the panel's own state (Pet.Mood), as on the
+// pictures (the built-in 蓝铃's animated WebP as it ships), read here and checked; which action plays is decided from the panel's own state (Pet.Mood), as on the
 // Mac (native/Mascot.swift). Places are in screen pixels, y down.
 using System;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ namespace Deepfall
     public sealed class Refusal : Exception { public Refusal(string why) : base(why) { } }
 
     // One action: a PNG grid read left to right, top to bottom, with one time for every frame or one per frame, or
-    // (no columns) a single still PNG.
+    // (no columns) a single still PNG; the built-in WebP is decoded into such a grid of six columns.
     public sealed class Clip
     {
         public string File = "";
@@ -47,13 +47,13 @@ namespace Deepfall
         public static JObject? Manifest(string dir) => Json(Path.Combine(dir, "skin.json"));
 
         // Every named action is checked; a missing or broken one plays idle, and without a readable idle there is no skin.
-        public static Skin? Load(string dir)
+        public static Skin? Load(string dir, bool builtin = false)
         {
             if (!(Manifest(dir) is JObject m) || !(m["states"] is JObject states)) return null;
             var clips = new Dictionary<string, Clip>();
             foreach (var act in Acts)
                 if (states[act] is JObject s && s["file"]?.Type == JTokenType.String)
-                    try { clips[act] = Read(dir, (string)s["file"]!, s); } catch (Refusal) { }
+                    try { clips[act] = Read(dir, (string)s["file"]!, s, builtin); } catch (Refusal) { }
             if (!clips.ContainsKey("idle")) return null;
             var scale = m["scale"]?.Type == JTokenType.Float || m["scale"]?.Type == JTokenType.Integer ? (double)m["scale"]! : 2;
             return new Skin(clips, Math.Max(1, Math.Min(4, scale)));
@@ -93,12 +93,15 @@ namespace Deepfall
         }
 
         // A real PNG: a still picture up to 512 × 512, or a grid up to 2048 × 2048 of at most 240 cells up to 512 × 512 each.
-        public static Clip Read(string dir, string path, JObject s)
+        // Built in only: an animated WebP, its canvas and frame times as the build read them from the file.
+        public static Clip Read(string dir, string path, JObject s, bool builtin = false)
         {
-            var file = File(dir, path);
-            if (!(Png(file) is (int w, int h)) || w <= 0 || h <= 0) throw new Refusal("「" + path + "」不是可读的 PNG");
+            var file = builtin ? File(dir, path, "png", "webp") : File(dir, path);
             int? Int(JToken? t) => t?.Type == JTokenType.Integer ? (int?)(long)t : null;
-            var columns = Int(s["columns"]) ?? 0;
+            var webp = file.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
+            var (w, h) = webp ? (Int(s["width"]) ?? 0, Int(s["height"]) ?? 0) : Png(file) ?? (0, 0);
+            if (w <= 0 || h <= 0) throw new Refusal("「" + path + "」不是可读的 PNG");
+            var columns = webp ? 6 : Int(s["columns"]) ?? 0;
             if (columns <= 0)
             {
                 if (w > 512 || h > 512) throw new Refusal("「" + path + "」超过 512×512");
@@ -106,8 +109,8 @@ namespace Deepfall
             }
             var count = Int(s["count"]) ?? columns;
             var ms = s["ms"] is JArray a ? a.Select(Int).ToArray() : Enumerable.Repeat(Int(s["ms"]) ?? (int?)100, Math.Max(0, Math.Min(count, 240))).ToArray();
-            if (w > 2048 || h > 2048 || count < 1 || count > 240 || ms.Length != count || ms.Any(x => x == null)) throw new Refusal("「" + path + "」的网格帧数不对");
-            int rows = (count + columns - 1) / columns, cw = w / columns, ch = h / rows;
+            if (!webp && (w > 2048 || h > 2048) || count < 1 || count > 240 || ms.Length != count || ms.Any(x => x == null)) throw new Refusal("「" + path + "」的网格帧数不对");
+            int rows = (count + columns - 1) / columns, cw = webp ? w : w / columns, ch = webp ? h : h / rows;
             if (cw < 1 || cw > 512 || ch < 1 || ch > 512) throw new Refusal("「" + path + "」的网格格子超过 512×512");
             return new Clip { File = file, Columns = columns, Width = cw, Height = ch, Delays = ms.Select(x => Math.Max(x!.Value, 40) / 1000.0).ToArray() };
         }
@@ -219,7 +222,7 @@ namespace Deepfall
         }
     }
 
-    // The looks: "bluebell" (built in, PNG grids made from the plugin's WebP at build time, beside Deepfall.exe),
+    // The looks: "bluebell" (built in, the repository's WebP beside Deepfall.exe),
     // "capsule", or "skin:<id>" for a folder imported into the data folder's skins.
     public static class Shelf
     {

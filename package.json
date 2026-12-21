@@ -31,6 +31,8 @@
     "third-party/LICENSE.Peekaboo",
     "third-party/LICENSE.Cua",
     "native",
+    "packaging/runtime/package.json",
+    "packaging/runtime/package-lock.json",
     "!native/AppIcon.icns",
     "!native/windows"
   ],

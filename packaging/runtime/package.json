@@ -1,0 +1,9 @@
+{
+  "name": "deepfall-runtime",
+  "private": true,
+  "description": "The DSH host Deepfall runs on, at the versions this release was tested with.",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.3",
+    "pnpm": "11.25.0"
+  }
+}

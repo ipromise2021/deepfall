@@ -22,8 +22,9 @@ namespace Deepfall
         [STAThread]
         static void Main()
         {
-            // Uninstall removes the install folder only; the data folder stays, as the Mac keeps the user's choices.
-            VelopackApp.Build().OnBeforeUninstallFastCallback(_ => Autostart.Set(false)).Run();
+            // Uninstall removes the install folder and this install's sign-in entry only; the data folder stays, as the Mac keeps the
+            // user's choices, and so does the runtime another copy may share (the settings say where it is).
+            VelopackApp.Build().OnBeforeUninstallFastCallback(_ => Autostart.Release()).Run();
             using var single = new Mutex(true, @"Local\Deepfall.Panel", out var first);
             using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Deepfall.Show");
             if (!first) { show.Set(); return; }
@@ -41,6 +42,9 @@ namespace Deepfall
         const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
         static string Exe => Assembly.GetEntryAssembly()!.Location;
         public static bool On { get { using var k = Registry.CurrentUser.OpenSubKey(Key); return k?.GetValue("Deepfall") is string; } }
+        // Velopack's install; a portable copy, run from wherever it was unpacked, never adds itself to sign-in.
+        public static bool Installed => Paths.Inside(Exe, Paths.InstallRoot);
+        public static void Release() { using var k = Registry.CurrentUser.CreateSubKey(Key); if (k.GetValue("Deepfall") as string == "\"" + Exe + "\"") k.DeleteValue("Deepfall", false); }
         public static void Set(bool on)
         {
             using var k = Registry.CurrentUser.CreateSubKey(Key);

@@ -129,9 +129,11 @@ The installer checks the release package, installs a Node.js runtime used only b
 
 Windows 10 and Windows 11 on 64-bit (x64) PCs. It installs for the current user, with no administrator rights and no Node.js or DSH to install first.
 
-1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download **`Deepfall-Setup-win-x64.exe`** (about 243 MB, with everything it needs inside).
+1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download **`Deepfall-Setup-win-x64.exe`** (about 20 MB).
 2. Double-click it. The installer is an open-source build without a commercial Windows code-signing certificate for now, so the first run may show “Windows protected your PC”: click **More info → Run anyway**.
 3. A Deepfall icon appears in the notification area and Bluebell on the desktop. Press <kbd>Alt</kbd> + <kbd>Space</kbd> or click Bluebell to talk or type. The tray icon and a right click on Bluebell open the same menu: show or hide the panel, what am I up to (看看我在忙啥), continue, stop the task, switch to the capsule, settings, restart the background, quit.
+
+The first time it opens, it fetches about 173 MB over the network: the Node.js runtime and DeepSeek's official background engine, at the versions this release was tested with, usually in a few minutes. The DeepSeek account page in settings shows the progress and can cancel it; after a dropped connection, press **重试** (Retry) to carry on where it stopped. Saving your key meanwhile does not interrupt it. Both live in `%LOCALAPPDATA%\Deepfall\Runtime`, so upgrading Deepfall downloads nothing again. Uninstalling Deepfall leaves that folder; delete it by hand (about 600 MB) if you no longer need it. The portable `DeepfallApp-win-Portable.zip` shares the same runtime and never adds itself to startup.
 
 How it differs from the Mac: this first version has no office document conversion engine (you can still work in WPS or Office through their windows), the command line is PowerShell, and the DeepSeek key is kept in Windows Credential Manager.
 
@@ -235,7 +237,7 @@ Deepfall is free and open source. Model calls run on your own DeepSeek account o
 No. Open the `.dmg` and the onboarding installs everything it needs, even on a brand-new Mac.
 
 **The first install is very slow (for example in mainland China).**
-The first install downloads the background service from npm, which takes 1–5 minutes depending on your network. If the default npm registry is slow where you are, add a line such as `registry=https://registry.npmmirror.com` to `~/.npmrc`, then press **重试** (Retry) in the onboarding or open Deepfall again; npm reads that file by itself. This only speeds up the npm step. When Node.js is missing, it is still downloaded from nodejs.org.
+The first install downloads the background service, which takes 1–5 minutes depending on your network. On the Mac and on Windows it first tries the official sources and the public npmmirror mirror for a few seconds each, downloads from the faster one and switches to the other if it stalls, with no proxy and no `~/.npmrc` change needed. Every package is checked against the locked list, so it is byte for byte what the official registry serves. To pick which source goes first, set `DEEPFALL_MIRROR=npmmirror` or `DEEPFALL_MIRROR=official` before opening; the other still backs it up. A background service that is already installed is kept on the next open with nothing downloaded, and if a new one does not install completely, the old one keeps working.
 
 **Will it clash with the plugins or patches in my everyday DSH?**
 No. It is a different process with a different data folder, and it loads none of your plugins, hooks or patches.

@@ -9,9 +9,9 @@ on:
         required: false
         default: ''
   push:
-    paths: [native/windows/**, src/**, packaging/build-windows.ps1, package.json, package-lock.json, cua.patch.yml, cordis.patch.yml, .github/workflows/windows-build.yml]
+    paths: [native/windows/**, src/**, packaging/build-windows.ps1, packaging/runtime/**, package.json, package-lock.json, cua.patch.yml, cordis.patch.yml, .github/workflows/windows-build.yml]
   pull_request:
-    paths: [native/windows/**, src/**, packaging/build-windows.ps1, package.json, package-lock.json, cua.patch.yml, cordis.patch.yml, .github/workflows/windows-build.yml]
+    paths: [native/windows/**, src/**, packaging/build-windows.ps1, packaging/runtime/**, package.json, package-lock.json, cua.patch.yml, cordis.patch.yml, .github/workflows/windows-build.yml]
 permissions:
   contents: read
 concurrency:
@@ -49,7 +49,7 @@ jobs:
         shell: pwsh
         env: { FEED_URL: '${{ inputs.feed-url }}' }
         run: pwsh packaging/build-windows.ps1 -Out dist/windows -FeedUrl "$env:FEED_URL"
-      # After the installer, so the pet's tests also decode the 21 grids it ships.
+      # After the installer, so the pet's tests also decode the 21 WebP it ships with the libwebp it links.
       - name: Panel offline tests (net48 and net10.0)
         run: dotnet test native/windows/tests/Deepfall.Windows.Tests.csproj -c Release
       - name: Offline plugin upgrade over a replaced install, and merged config on Windows
@@ -57,12 +57,14 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $stage = (Resolve-Path dist/windows/stage).Path
+          # The engine the build fetched with the panel's own first-start code (Runtime.Ensure), outside the package.
+          $node = (Resolve-Path dist/windows/runtime/node-*/node.exe).Path
+          $dsh = (Resolve-Path dist/windows/runtime/dsh-*).Path
           # The panel's own environment (Host.Run): its home, pnpm store and cache inside one data folder.
           $data = Join-Path $env:RUNNER_TEMP 'df-data'
           $env:DSH_HOME = "$data\home"; $env:DSH_AGENTS_HOME = "$data\home\agents"; $env:PNPM_HOME = "$data\pnpm"; $env:pnpm_config_cache_dir = "$data\pnpm\cache"
-          $env:PATH = "$stage\node;$stage\host\node_modules\.bin;$env:PATH"
-          $node = "$stage\node\node.exe"
-          $bin = "$stage\host\node_modules\@deepseek-ai\dsh\lib\bin.js"
+          $env:PATH = "$(Split-Path $node);$dsh\node_modules\.bin;$env:PATH"
+          $bin = "$dsh\node_modules\@deepseek-ai\dsh\lib\bin.js"
           $tgz = (Get-ChildItem "$stage\plugin\dsh-flash-control-*.tgz").FullName
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $prof = "$env:DSH_HOME\profiles\deepfall"

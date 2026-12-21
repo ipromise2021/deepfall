@@ -63,6 +63,8 @@ namespace Deepfall
         public JObject State = new JObject();
         public JArray Blocked = new JArray();
         public bool Animations = true;
+        // The runtime's preparation or a failure to start, until the host answers: shown with cancel and retry on the account page.
+        public string? Prep;
         bool Working => phase == "active" || phase == "stopping" || phase == "blocked" || yieldId != null;
         // The pet, when the look is not the capsule; a line sent with no answer yet; whether the panel had nothing to show.
         Mascot? pet;
@@ -125,14 +127,16 @@ namespace Deepfall
             Deactivated += (_, __) => Render();
             finished.Tick += (_, __) => { finished.Stop(); if (notice == "已完成") { notice = null; Render(); } };
             host.Message += OnMessage;
-            host.Failed += text => { hostUp = false; phase = "off"; Say(text + " 可在托盘菜单里点「重启后台」。", true); };
+            host.Failed += text => { hostUp = false; phase = "off"; Say(text + " 可在托盘菜单里点「重启后台」。", true); Prep = text; settings?.Prep(); };
+            host.Progress += text => { Say(text); Prep = text; settings?.Prep(); };
             hotkey.Pressed += OnHotkey;
             // Locking the screen pauses a running task, as on the Mac.
             SystemEvents.SessionSwitch += (_, e) => { if (e.Reason == SessionSwitchReason.SessionLock && Working) host.Send(new { action = "pause" }); };
             // Following Windows: its light or dark switch for apps arrives as a general preference change.
             SystemEvents.UserPreferenceChanged += (_, e) => { if (e.Category == UserPreferenceCategory.General) Dispatcher.BeginInvoke(new Action(ApplyTheme)); };
             new DispatcherTimer(TimeSpan.FromMilliseconds(80), DispatcherPriority.Background, (_, __) => WatchInput(), Dispatcher).Start();
-            new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Background, (_, __) => { if (Updates.Pending && !Working && !IsVisible) Updates.Apply(host); }, Dispatcher).Start();
+            // Not while the runtime or the plugin is being prepared.
+            new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Background, (_, __) => { if (Updates.Pending && hostUp && !Working && !IsVisible) Updates.Apply(host); }, Dispatcher).Start();
         }
 
         public void Boot()
@@ -142,11 +146,11 @@ namespace Deepfall
             if (!hotkey.Register(prefs.Hotkey)) Say("快捷键 " + prefs.Hotkey + " 被别的程序占用了，在设置里换一个。", true);
             var signal = new Thread(() => { while (true) { showSignal.WaitOne(); Dispatcher.BeginInvoke(new Action(() => Toggle(true))); } }) { IsBackground = true };
             signal.Start();
-            Say("准备中…（第一次启动要装好后台，大约半分钟）");
+            Say("准备中…"); Prep = "准备中…";
             host.Start();
             Toggle(true);
             // The first start: connect the account, then the shortcut.
-            if (!prefs.Onboarded) { prefs.Onboarded = true; prefs.Save(); Autostart.Set(true); OpenSettings("account"); }
+            if (!prefs.Onboarded) { prefs.Onboarded = true; prefs.Save(); if (Autostart.Installed) Autostart.Set(true); OpenSettings("account"); }
             var later = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
             later.Tick += async (_, __) => { later.Interval = TimeSpan.FromHours(6); try { await Updates.Check(); } catch { } };
             later.Start();
@@ -282,6 +286,7 @@ namespace Deepfall
             {
                 case "status":
                     hostUp = true;
+                    if (Prep != null) { Prep = null; settings?.Prep(); }
                     waiting = false;
                     var id = (string?)m["yieldId"];
                     if (id != yieldId) { yieldId = id; lastActivity = clock.Elapsed.TotalSeconds; }
@@ -306,7 +311,7 @@ namespace Deepfall
                     else { Submit(text, true); Say("已听清：" + text); }
                     TranscribeNext();
                     break;
-                case "state": State = m; hostUp = true; settings?.Refresh(); break;
+                case "state": State = m; hostUp = true; Prep = null; settings?.Refresh(); break;
                 case "blocklist": Blocked = m["apps"] as JArray ?? new JArray(); settings?.Refresh(); break;
                 case "found": settings?.Found(m["items"] as JArray ?? new JArray()); break;
                 case "animations": Animations = m["on"]?.Value<bool>() ?? true; settings?.Refresh(); break;
@@ -367,7 +372,7 @@ namespace Deepfall
             if (pet != null && pet.Dir == dir) return;
             pet?.Dispose();
             pet = null;
-            var skin = dir == null ? null : Skin.Load(dir);
+            var skin = dir == null ? null : Skin.Load(dir, dir == Shelf.Builtin);
             if (dir != null && skin == null) Unreadable(dir);
             else if (skin != null)
             {
@@ -476,6 +481,7 @@ namespace Deepfall
         }
         public string HotkeyText => prefs.Hotkey;
         public void RestartHost() { hostUp = false; phase = "off"; Say("正在重启后台…"); host.Restart(); }
+        public void CancelPrepare() => host.Cancel();
         public void Quit()
         {
             pet?.Dispose();

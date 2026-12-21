@@ -593,14 +593,14 @@ public class PetTests
         Directory.Delete(six, true);
     }
 
-    // The installer's own 21 grids (made by packaging/build-windows.ps1 before these tests run in CI), each read on a
-    // worker thread and every frame cut on a UI thread, with its colours and soft edges as the WebP decoded.
+    // The installer's own 21 WebP and their metadata (staged by packaging/build-windows.ps1 before these tests run in CI), each
+    // decoded by the shipped libwebp on a worker thread and every frame cut on a UI thread, with its colours and soft edges.
     [Fact]
     public void TheShippedTwentyOneGridsDecodeAndPlay()
     {
         var dir = Path.Combine(Repo(), "dist", "windows", "stage", "skins", "bluebell");
         if (!Directory.Exists(dir)) { Assert.Null(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")); return; }
-        var skin = Skin.Load(dir)!;
+        var skin = Skin.Load(dir, true)!;
         Assert.Equal(Skin.Acts.OrderBy(a => a), skin.Clips.Keys.OrderBy(a => a));
         Assert.Equal(435, skin.Clips.Values.Sum(c => c.Count));
         var grids = skin.Clips.ToDictionary(p => p.Key, p => System.Threading.Tasks.Task.Run(() => Mascot.Decode(p.Value)).Result);

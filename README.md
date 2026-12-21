@@ -129,9 +129,11 @@ curl -fsSL https://github.com/kingcharleslzy-ai/deepfall/releases/latest/downloa
 
 支持 Windows 10 和 Windows 11 的 64 位（x64）电脑，装在当前用户下，不需要管理员权限，也不用另装 Node.js 或 DSH。
 
-1. 打开 [最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)，下载 **`Deepfall-Setup-win-x64.exe`**（约 243 MB，运行所需的一切都在里面）。
+1. 打开 [最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)，下载 **`Deepfall-Setup-win-x64.exe`**（约 20 MB）。
 2. 双击安装。安装包是开源构建，暂时没有 Windows 商业代码签名，第一次运行如果出现“Windows 已保护你的电脑”，点 **「更多信息 → 仍要运行」** 即可。
 3. 装好后右下角托盘出现 Deepfall 图标，桌面上是蓝铃。按 <kbd>Alt</kbd> + <kbd>空格</kbd> 或点蓝铃开始说话、打字；托盘图标和右键蓝铃是同一份菜单：显示或收起小窗、看看我在忙啥、继续任务、停止当前任务、切回极简胶囊、设置…、重启后台、退出 Deepfall。
+
+第一次打开要联网准备约 173 MB：Node.js 运行环境和 DeepSeek 官方后台引擎，按发布时测过的版本装好，一般几分钟。设置窗“DeepSeek 账号”页能看到进度，可以取消，断网后点「重试」从断点接着来；这期间填好密钥也不会打断它。它们放在 `%LOCALAPPDATA%\Deepfall\Runtime`，升级 Deepfall 不用重下；卸载 Deepfall 不会删它，不用了可以手动删掉这个文件夹（约 600 MB）。便携版 `DeepfallApp-win-Portable.zip` 和安装版共用这份运行环境，也不会添加开机自启。
 
 和 Mac 版的不同：首版不带办公文档转换引擎（仍可以直接在 WPS、Office 的界面里操作），命令行用 PowerShell，DeepSeek 密钥存在 Windows 凭据管理器里。
 
@@ -235,7 +237,7 @@ Deepfall 免费开源。模型调用走你自己的 DeepSeek 账号或 API Key�
 不用。下载 `.dmg` 打开后，新手引导会装好它自己需要的一切，新 Mac 也能直接用。
 
 **第一次装后台特别慢（比如在国内网络）？**
-第一次安装要从 npm 下载后台组件，视网络 1～5 分钟。国内下载慢，可以先在 `~/.npmrc` 里写一行 `registry=https://registry.npmmirror.com`，再点引导里的“重试”或重新打开 Deepfall；npm 会自己读这个文件。这只加快 npm 这一步，缺 Node.js 时仍要从 nodejs.org 下载。
+第一次安装要下载后台组件，视网络 1～5 分钟。Mac 和 Windows 都会先各试几秒官方源和国内公开镜像（npmmirror），从快的那个下，下不动自动换另一个，不用开代理，也不用改 `~/.npmrc`。装的版本都按锁定清单逐个校验，和官方源一字不差。想固定先用哪个，打开前设环境变量 `DEEPFALL_MIRROR=npmmirror` 或 `DEEPFALL_MIRROR=official`，另一个仍会兜底。已经装好的后台再次打开时直接沿用，不重新下载；新的没装全，旧的照常用。
 
 **会和我日常 DSH 里的插件、补丁冲突吗？**
 不会。它是另一个进程、另一个数据目录，不加载你那边的任何插件、钩子和补丁。

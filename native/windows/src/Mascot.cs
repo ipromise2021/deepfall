@@ -231,7 +231,7 @@ namespace Deepfall
             // The action's grid, read off the UI thread; the one before is let go at once.
             (atlas, atlasFile) = (null, null);
             var g = gen;
-            Task.Run(() => Decode(c)).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() =>
+            Task.Run(() => Decode(c, () => g != gen)).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (closed || g != gen) return;
                 if (t.Status != TaskStatus.RanToCompletion) { Failed(); return; }
@@ -399,9 +399,10 @@ namespace Deepfall
         // The grid, checked to hold every cell, read on a worker thread and shown on the UI thread. A decoder's frame,
         // even frozen, still asks its decoder (bound to the worker thread) whenever it is frozen into a cut frame, so
         // only its pixels leave here: copied once, in the premultiplied BGRA the screen draws, into a frozen bitmap of
-        // their own.
-        public static BitmapSource Decode(Clip c)
+        // their own. The built-in WebP goes through libwebp into the same kind of grid; a newer action stops it between frames.
+        public static BitmapSource Decode(Clip c, Func<bool>? stale = null)
         {
+            if (c.File.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)) return WebP.Grid(c, stale);
             using var f = File.OpenRead(c.File);
             var b = new PngBitmapDecoder(f, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
             var (x, y, w, h) = c.Cell(c.Count - 1);

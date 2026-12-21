@@ -123,8 +123,9 @@ public class CoreTests
             Path.Combine(data, "home", "logs", "host.log"), Path.Combine(data, "panel.json"), Path.Combine(data, "memo.json") };
         void Installed(string version, string? storeDir, bool gone = true)
         {
-            Directory.CreateDirectory(Path.Combine(modules, "dsh-flash-control"));
+            Directory.CreateDirectory(Path.Combine(modules, "dsh-flash-control", "lib"));
             File.WriteAllText(Path.Combine(modules, "dsh-flash-control", "package.json"), "{\"version\":\"" + version + "\"}");
+            File.WriteAllText(Path.Combine(modules, "dsh-flash-control", "lib", "index.js"), "");
             File.WriteAllText(Path.Combine(modules, ".modules.yaml"), storeDir == null ? "storeDir: [unreadable" : new Newtonsoft.Json.Linq.JObject { ["layoutVersion"] = 5, ["storeDir"] = storeDir, ["virtualStoreDir"] = ".pnpm" }.ToString());
             File.WriteAllText(lockfile, "lockfileVersion: '9.0'\n");
             var dependencies = new Newtonsoft.Json.Linq.JObject { ["dsh-flash-control"] = "file:" + oldTgz, ["left-pad"] = "^1.3.0" };

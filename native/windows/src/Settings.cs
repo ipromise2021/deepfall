@@ -29,6 +29,9 @@ namespace Deepfall
         readonly Ui.InfoBar welcome = new Ui.InfoBar { Title = "欢迎使用 Deepfall", Message = "先连上 DeepSeek：填好 API Key 点「验证并保存」，之后按唤醒快捷键呼出小窗，说话或打字都行。",
             IsOpen = true, IsClosable = false, Severity = Ui.InfoBarSeverity.Informational, Margin = new Thickness(0, 0, 0, 12) };
         readonly Ui.PasswordBox key = new Ui.PasswordBox { PlaceholderText = "sk-…", Margin = new Thickness(0, 12, 0, 12) };
+        // The runtime's preparation (or a failure to start) as the status line has it, with cancel and retry.
+        readonly TextBlock prep = Note("");
+        readonly Ui.CardControl prepCard;
         readonly StackPanel blocked = new StackPanel(), found = new StackPanel();
         readonly Ui.TextBox search = new Ui.TextBox { PlaceholderText = "输入应用名，如 计算器、记事本", Icon = Look.Icon(Ui.SymbolRegular.Search24), Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
         readonly Ui.InfoBar note = new Ui.InfoBar { IsOpen = false, IsClosable = true, Severity = Ui.InfoBarSeverity.Informational, Margin = new Thickness(28, 0, 28, 16) };
@@ -80,7 +83,10 @@ namespace Deepfall
                 Row(Act("验证并保存", async () => await SaveKey(), true),
                     Act("删除密钥", () => { Native.DeleteSecret(Native.KeyTarget); Say("密钥已删除。"); panel.RestartHost(); }),
                     new Ui.HyperlinkButton { Content = "去 DeepSeek 开放平台拿 Key", NavigateUri = "https://platform.deepseek.com/api_keys" })) };
-            Page("account", "DeepSeek 账号", Ui.SymbolRegular.PersonCircle24, welcome, Card(Ui.SymbolRegular.PlugConnected24, "连接状态", null, account), keyCard);
+            prepCard = Card(Ui.SymbolRegular.ArrowDownload24, "运行环境与后台", "第一次打开要联网下载约 173 MB（运行环境和 DeepSeek 官方后台引擎），装好后长期复用；下载时可以先填 Key",
+                Row(Act("取消", panel.CancelPrepare), Act("重试", panel.RestartHost)));
+            ((StackPanel)prepCard.Header!).Children.Add(prep);
+            Page("account", "DeepSeek 账号", Ui.SymbolRegular.PersonCircle24, welcome, prepCard, Card(Ui.SymbolRegular.PlugConnected24, "连接状态", null, account), keyCard);
             var find = Act("查找", Find, true);
             find.Height = 36;
             find.Margin = new Thickness(8, 0, 0, 0);
@@ -105,7 +111,7 @@ namespace Deepfall
             Page("about", "关于", Ui.SymbolRegular.Info24, about,
                 Card(Ui.SymbolRegular.ArrowSync24, "检查更新", null, Act("检查更新", async () => { Say("正在检查…"); try { Say(await Updates.Check()); } catch (Exception e) { Say("没检查成：" + e.Message); } })),
                 Card(Ui.SymbolRegular.Folder24, "数据文件夹", "设置、禁止名单和小本子都在这里", Act("打开", () => Open(Paths.Data))),
-                Card(Ui.SymbolRegular.Delete24, "卸载", "卸载只删程序，你的设置、禁止名单、小本子和导入的皮肤留在数据文件夹里；要彻底清除，卸载后删掉这个文件夹", Act("卸载…", () => Open("ms-settings:appsfeatures"))));
+                Card(Ui.SymbolRegular.Delete24, "卸载", "卸载只删程序，你的设置、禁止名单、小本子和导入的皮肤留在数据文件夹里，运行环境（约 600 MB，便携版也共用）留在它旁边的 Runtime 文件夹里；要彻底清除，卸载后删掉这两个文件夹", Act("卸载…", () => Open("ms-settings:appsfeatures"))));
 
             nav.SelectionChanged += (_, __) => { if (nav.SelectedItem is ListBoxItem { Tag: UIElement p }) { page.Content = p; Say(""); } };
             var side = new DockPanel();
@@ -142,8 +148,11 @@ namespace Deepfall
             Activate();
         }
 
+        public void Prep() { prep.Text = panel.Prep ?? ""; prepCard.Visibility = panel.Prep == null ? Visibility.Collapsed : Visibility.Visible; }
+
         public void Refresh()
         {
+            Prep();
             hotkey.Text = panel.HotkeyText;
             autostart.IsChecked = Autostart.On;
             animations.IsChecked = panel.Animations;

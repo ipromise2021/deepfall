@@ -17,17 +17,23 @@ namespace Deepfall
     sealed class Host : IDisposable
     {
         static readonly string App = AppDomain.CurrentDomain.BaseDirectory;
-        static string Node => Path.Combine(App, "node", "node.exe");
-        static string Dsh => Path.Combine(App, "host", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
+        // Node and the DSH folder in the runtime (Runtime.Ensure), known once it is ready.
+        string nodeExe = "", dshDir = "";
+        string Dsh => Path.Combine(dshDir, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
         readonly IntPtr job = Native.CreateKillOnCloseJob();
         readonly SynchronizationContext ui;
         readonly object gate = new object();
+        readonly SemaphoreSlim installing = new SemaphoreSlim(1);
+        Task<string[]>? preparing;
+        CancellationTokenSource cancel = new CancellationTokenSource();
         Process? node;
         NamedPipeServerStream? pipe;
         StreamWriter? writer;
         int generation;
         public event Action<JObject>? Message;
         public event Action<string>? Failed;
+        // The runtime's preparation, step by step, for the status line and the account page.
+        public event Action<string>? Progress;
 
         public Host(SynchronizationContext ui) { this.ui = ui; }
 
@@ -38,7 +44,7 @@ namespace Deepfall
             Task.Run(async () =>
             {
                 try { await Launch(mine); }
-                catch (Exception e) { if (mine == generation) ui.Post(_ => Failed?.Invoke(e.Message), null); }
+                catch (Exception e) { if (mine == generation) ui.Post(_ => Failed?.Invoke(e is OperationCanceledException ? "已取消，点「重试」从断点接着准备。" : e.Message), null); }
             });
         }
 
@@ -46,7 +52,11 @@ namespace Deepfall
         {
             Directory.CreateDirectory(Path.Combine(Paths.Home, "logs"));
             Directory.CreateDirectory(Path.Combine(Paths.Home, "agents"));
-            await InstallPlugin();
+            var ready = await Prepare();
+            if (mine != generation) return;
+            (nodeExe, dshDir) = (ready[0], ready[1]);
+            await InstallPlugin(mine);
+            if (mine != generation) return;
             var name = Lines.PipeName();
             var security = new PipeSecurity();
             security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Allow));
@@ -69,24 +79,40 @@ namespace Deepfall
             if (mine == generation) ui.Post(_ => Failed?.Invoke("后台已退出。"), null);
         }
 
-        // DSH's own plugin install, offline from the package this release carries, only when it has to go in again.
-        async Task InstallPlugin()
+        // One preparation for the whole panel: a restart while it runs (a key saved or deleted) waits for the same one, and
+        // the host started after it reads the newest key anyway. A finished one runs again, which takes a moment when all is there.
+        Task<string[]> Prepare()
         {
-            var tgz = Directory.GetFiles(Path.Combine(App, "plugin"), "dsh-flash-control-*.tgz").Single();
-            var version = Path.GetFileNameWithoutExtension(tgz).Substring("dsh-flash-control-".Length);
-            if (!Modules.Prepare(Path.Combine(Paths.Home, "profiles", "deepfall"), Paths.Pnpm, version)) return;
-            var add = Run(new[] { Dsh, "plugin", "--profile", "deepfall", "add", tgz, "--config.update-notifier=false" }, null);
-            await Task.Run(() => add.WaitForExit(300_000));
-            if (!add.HasExited || add.ExitCode != 0) { Kill(add); throw new Exception("Deepfall 插件没装上，看一眼日志：" + Paths.Log); }
+            lock (gate)
+            {
+                if (preparing != null && !preparing.IsCompleted) return preparing;
+                if (cancel.IsCancellationRequested) cancel = new CancellationTokenSource();
+                var token = cancel.Token;
+                return preparing = Task.Run(() => Runtime.Ensure(App, Runtime.Root, text => ui.Post(_ => Progress?.Invoke(text), null), token));
+            }
+        }
+        public void Cancel() { lock (gate) cancel.Cancel(); }
+
+        // DSH's own plugin install, offline from the package this release carries, only when it has to go in again; one at a time.
+        async Task InstallPlugin(int mine)
+        {
+            await installing.WaitAsync();
+            try
+            {
+                var tgz = Directory.GetFiles(Path.Combine(App, "plugin"), "dsh-flash-control-*.tgz").Single();
+                var version = Path.GetFileNameWithoutExtension(tgz).Substring("dsh-flash-control-".Length);
+                if (mine != generation || !Modules.Prepare(Path.Combine(Paths.Home, "profiles", "deepfall"), Paths.Pnpm, version)) return;
+                ui.Post(_ => Progress?.Invoke("准备中 3/3：启用 Deepfall 插件…"), null);
+                var add = Run(new[] { Dsh, "plugin", "--profile", "deepfall", "add", tgz, "--config.update-notifier=false" }, null);
+                await Task.Run(() => add.WaitForExit(300_000));
+                if (!add.HasExited || add.ExitCode != 0) { Kill(add); throw new Exception("Deepfall 插件没装上，看一眼日志：" + Paths.Log); }
+            }
+            finally { installing.Release(); }
         }
 
         Process Run(string[] args, string? pipeName)
         {
-            var start = new ProcessStartInfo(Node, string.Join(" ", args.Select(Quote)))
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                WorkingDirectory = Paths.Data, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            };
+            var start = new ProcessStartInfo(nodeExe, string.Join(" ", args.Select(Quote))) { WorkingDirectory = Paths.Data };
             var env = start.EnvironmentVariables;
             env["DSH_HOME"] = Paths.Home;
             env["DSH_AGENTS_HOME"] = Path.Combine(Paths.Home, "agents");
@@ -95,12 +121,21 @@ namespace Deepfall
             // both inside the data folder, not the shared %LOCALAPPDATA%\pnpm and pnpm-cache.
             env["PNPM_HOME"] = Paths.Pnpm;
             env["pnpm_config_cache_dir"] = Path.Combine(Paths.Pnpm, "cache");
-            env["PATH"] = Path.Combine(App, "node") + ";" + Path.Combine(App, "host", "node_modules", ".bin") + ";" + env["PATH"];
+            env["PATH"] = Path.GetDirectoryName(nodeExe) + ";" + Path.Combine(dshDir, "node_modules", ".bin") + ";" + env["PATH"];
             env.Remove("DEEPSEEK_API_KEY");
             // The key goes from Credential Manager into this one child's environment, never an argument or a file.
             var key = Native.ReadSecret(Native.KeyTarget);
             if (!string.IsNullOrEmpty(key)) env["DEEPSEEK_API_KEY"] = key;
             if (pipeName != null) env["DEEPFALL_PANEL_PIPE"] = @"\\.\pipe\" + pipeName;
+            return Spawn(start, job);
+        }
+
+        // Hidden, its output in the host log, inside the given job.
+        internal static Process Spawn(ProcessStartInfo start, IntPtr job)
+        {
+            (start.UseShellExecute, start.CreateNoWindow, start.RedirectStandardOutput, start.RedirectStandardError) = (false, true, true, true);
+            (start.StandardOutputEncoding, start.StandardErrorEncoding) = (Encoding.UTF8, Encoding.UTF8);
+            Directory.CreateDirectory(Path.GetDirectoryName(Paths.Log)!);
             var process = new Process { StartInfo = start };
             var log = TextWriter.Synchronized(new StreamWriter(new FileStream(Paths.Log, FileMode.Append, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false)) { AutoFlush = true });
             process.OutputDataReceived += (_, e) => { if (e.Data != null) log.WriteLine(e.Data); };
@@ -113,7 +148,7 @@ namespace Deepfall
             return process;
         }
 
-        static string Quote(string arg) => arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0 ? arg : "\"" + arg.Replace("\"", "\\\"") + "\"";
+        internal static string Quote(string arg) => arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0 ? arg : "\"" + arg.Replace("\"", "\\\"") + "\"";
 
         public void Send(object message) { lock (gate) Send(message, generation); }
         void Send(object message, int mine)
