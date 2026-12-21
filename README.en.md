@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/Download%20Deepfall-latest%20.dmg%20for%20macOS-0A84FF?style=for-the-badge&logo=apple&logoColor=white" height="56" alt="Download the latest Deepfall (.dmg)"></a>
   <br>
-  <sub>About 8.9 MB · open the release page and pick the <code>.dmg</code> file</sub>
+  <sub>About 9.2 MB · open the release page and pick the <code>.dmg</code> file</sub>
   <br>
   <sub>Windows 10/11 (x64): <code>Deepfall-Setup-win-x64.exe</code> on the same release page; see <a href="#windows">Windows</a>. If the first run shows “Windows protected your PC”, click More info → Run anyway</sub>
 </p>
@@ -27,7 +27,7 @@
 </p>
 
 - **Notarized by Apple: double-click and it opens.** The installer is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click. No terminal and no administrator rights.
-- **Apple Silicon and Intel.** One universal installer of about 8.9 MB for any Mac on macOS 15.4 or later.
+- **Apple Silicon and Intel.** One universal installer of about 9.2 MB for any Mac on macOS 15.4 or later.
 - **Tuned for DeepSeek Flash.** Built around this one model: accurate clicks, fast runs, and it lets go the moment you step in. The interface is Chinese first; instructions in English are understood.
 - **Windows 10/11 too.** From 0.20.0 there is a Windows (x64) installer as well, with the same desktop control, voice and Bluebell.
 
@@ -51,7 +51,7 @@ Say any of these, or paste one into the panel:
 
 Changed your mind midway? Say “Make it Qingdao and keep that photo.” Deepfall stops cleanly, rereads the window and continues with the change. Saying 停, 停下 or 取消 stops the task.
 
-**Latest: 0.20.0.** Deepfall comes to Windows. On the Mac and on Windows, Bluebell has 21 moves: she types, works the mouse, chalks on a blackboard, paints, surfs in sunglasses, carries folders and sweats over a book step by step, kicks when picked up, scatters flowers when you rub her head, peeks round the edge she hides at, sleeps after 3 quiet minutes using no power and lights a lamp late at night. She fades only over the window being worked in, every click goes through her, and she steps out of the way of anything full screen. On the Mac the input bar is one piece of frosted glass and the menu is down to the everyday rows. An app Deepfall opens shows itself once while apps already open keep working in the background, and a follow-up carries on in the window the last line used. A short line naming one app has it opened and its window read on the computer in one step, so it comes to the front about 2 seconds sooner, and “What am I up to?” is one click away. [Full changelog →](CHANGELOG.en.md)
+**Latest: 0.21.0.** The Windows installer shrinks from about 243 MB to about 20 MB and the portable build to about 12 MB, over 91% smaller, with the runtime fetched the first time it opens. On the Mac and on Windows it now installs fine in mainland China without a proxy: it picks the faster of the official registry and a public mirror in China, and switches over if one stalls. Settings and onboarding can install or remove the optional “office documents in place (Word / Excel / PPT)” extension in one click. The engine moves to DSH 0.3.0-rc.4, Node 26.15.1 and pnpm 11.29.1, with Python 3.14.11 for the office extension. A piece of action code now stops after 30 seconds by default instead of hanging. The title bar shows, live, what the model says this step is doing, with “step N · X s”. On the Mac, restarting the background works again, voice that hears nothing for 6 seconds closes the microphone with a hint, and onboarding can ask for the Desktop, Documents and Downloads folders in one optional click. [Full changelog →](CHANGELOG.en.md)
 
 <p align="center">
   <img src="assets/v019-bluebell-light.png" width="48%" alt="Light theme: Bluebell, a small blue-haired pet in a maid dress with a fish tail, sits on the desktop; above her a frosted white input bar reads 想让我帮你做什么？ (What can I do for you?), with send and microphone buttons">
@@ -64,7 +64,7 @@ Changed your mind midway? Say “Make it Qingdao and keep that photo.” Deepfal
 
 - **Just say it.** Press the shortcut and talk, or click the panel to type. Deepfall clicks, types and checks the result in Chrome, WPS, Finder and any other desktop app.
 - **It never fights you for the mouse.** Move, scroll or type in other apps and it keeps working. Touch the app it is operating and it lets go at once. After you have been idle for 3 seconds it rereads the window and carries on.
-- **Download and go, and your setup stays as it is.** A `.dmg` of about 8.9 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
+- **Download and go, and your setup stays as it is.** A `.dmg` of about 9.2 MB: drag it into Applications, open it, and the onboarding installs the background service. Its own background process, its own data folder, no listening ports, and none of the plugins, hooks or patches from your everyday DSH.
 
 <p align="center">
   <img src="assets/09-hero-workspace.png" width="100%" alt="Deepfall at work: the panel at the top of the screen shows 执行中 (working) with a red stop button while a browser below searches the web by itself">
@@ -107,9 +107,9 @@ The Mac version needs macOS 15.4 or later, on Apple Silicon or Intel. No adminis
 
 ### Option 1 (recommended, no terminal): download the `.dmg`
 
-1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download the **`.dmg` installer** there (named `Deepfall-<version>.dmg`, about 8.9 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
+1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download the **`.dmg` installer** there (named `Deepfall-<version>.dmg`, about 9.2 MB, universal for Apple Silicon and Intel). It is signed with an Apple Developer ID and notarized by Apple, so Gatekeeper opens it without a warning.
 2. Open the `.dmg`, drag `Deepfall` into Applications and double-click it.
-3. On a first install, follow the five-step onboarding. It installs the dedicated background service over the network (on a new Mac without DSH or Node.js too, in 1–5 minutes depending on your network, without touching your everyday DSH), connects DeepSeek, walks you through the permissions, lets you pick the wake shortcut and ends with a test run. Upgrading from an earlier version only needs the new app opened once; see [Upgrading from an earlier version](#upgrading-from-an-earlier-version) below.
+3. On a first install, follow the six-step onboarding. It installs the dedicated background service over the network (on a new Mac without DSH or Node.js too, in 1–5 minutes depending on your network, picking the faster source by itself in mainland China without a proxy, and without touching your everyday DSH), connects DeepSeek, walks you through the permissions (with an optional one-click ask for the Desktop, Documents and Downloads folders), lets you pick the wake shortcut, offers the optional office documents extension and ends with a test run. Upgrading from an earlier version only needs the new app opened once; see [Upgrading from an earlier version](#upgrading-from-an-earlier-version) below.
 
 <p align="center">
   <img src="assets/v014-onboarding-welcome.png" width="32%" alt="Onboarding Welcome step: the whale icon, Deepfall and three key points">
@@ -129,13 +129,13 @@ The installer checks the release package, installs a Node.js runtime used only b
 
 Windows 10 and Windows 11 on 64-bit (x64) PCs. It installs for the current user, with no administrator rights and no Node.js or DSH to install first.
 
-1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download **`Deepfall-Setup-win-x64.exe`** (about 20 MB).
+1. Open the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest) and download **`Deepfall-Setup-win-x64.exe`** (about 20 MB). If you would rather not install, the portable `DeepfallApp-win-Portable.zip` is about 12 MB: unzip it and run the `Deepfall.exe` inside.
 2. Double-click it. The installer is an open-source build without a commercial Windows code-signing certificate for now, so the first run may show “Windows protected your PC”: click **More info → Run anyway**.
 3. A Deepfall icon appears in the notification area and Bluebell on the desktop. Press <kbd>Alt</kbd> + <kbd>Space</kbd> or click Bluebell to talk or type. The tray icon and a right click on Bluebell open the same menu: show or hide the panel, what am I up to (看看我在忙啥), continue, stop the task, switch to the capsule, settings, restart the background, quit.
 
-The first time it opens, it fetches about 173 MB over the network: the Node.js runtime and DeepSeek's official background engine, at the versions this release was tested with, usually in a few minutes. The DeepSeek account page in settings shows the progress and can cancel it; after a dropped connection, press **重试** (Retry) to carry on where it stopped. Saving your key meanwhile does not interrupt it. Both live in `%LOCALAPPDATA%\Deepfall\Runtime`, so upgrading Deepfall downloads nothing again. Uninstalling Deepfall leaves that folder; delete it by hand (about 600 MB) if you no longer need it. The portable `DeepfallApp-win-Portable.zip` shares the same runtime and never adds itself to startup.
+The first time it opens, it fetches about 173 MB over the network: the Node.js runtime and DeepSeek's official background engine, at the versions this release was tested with, usually in a few minutes. No proxy is needed in mainland China: it tries the official registry and a public mirror in China (npmmirror) for a few seconds each, downloads from the faster one, switches over if it stalls, and checks every file against the locked list. The DeepSeek account page in settings shows the progress and can cancel it; after a dropped connection, press **重试** (Retry) to carry on where it stopped. Saving your key meanwhile does not interrupt it. Both live in `%LOCALAPPDATA%\Deepfall\Runtime`. Upgrading Deepfall downloads nothing again while the engine stays the same; when the engine moves on, the new one is installed first and the old set is then removed by itself. Uninstalling Deepfall leaves that folder; delete it by hand (about 600 MB) if you no longer need it. The portable `DeepfallApp-win-Portable.zip` shares the same runtime and never adds itself to startup.
 
-How it differs from the Mac: this first version has no office document conversion engine (you can still work in WPS or Office through their windows), the command line is PowerShell, and the DeepSeek key is kept in Windows Credential Manager.
+How it differs from the Mac: there is no office document conversion engine (the office documents extension still installs in one click, and you can always work in WPS or Office through their windows), the command line is PowerShell, and the DeepSeek key is kept in Windows Credential Manager.
 
 ### Connect DeepSeek
 
@@ -160,7 +160,7 @@ On 0.16.x or earlier there is no built-in updater, so upgrade by hand this once.
 <details>
 <summary><strong>Manual install, building from source and other paths</strong></summary>
 
-- **Manual download**　From the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-<version>.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-<version>.tgz` (put the version you downloaded in place of `<version>`, for example `0.20.0`). The script checks the package against `SHA256SUMS` first.
+- **Manual download**　From the [latest release page](https://github.com/kingcharleslzy-ai/deepfall/releases/latest), download `install.sh`, `SHA256SUMS` and `dsh-flash-control-<version>.tgz` into one directory and run `sh install.sh --tgz dsh-flash-control-<version>.tgz` (put the version you downloaded in place of `<version>`, for example `0.21.0`). The script checks the package against `SHA256SUMS` first.
 - **A specific version**　`DEEPFALL_VERSION=x.y.z sh install.sh` installs one release. Without it, the latest release is installed.
 - **Build from source**　You need an Xcode toolchain with a macOS 15.4 or newer SDK. In the source directory run `npm ci && npm run build && npm pack`, which writes `dsh-flash-control-<version>.tgz`, then `sh packaging/install.sh --tgz dsh-flash-control-<version>.tgz`. To build your own `.dmg`, run `sh packaging/build-dmg.sh`.
 - **Other paths**　`DEEPFALL_HOME`, `DEEPFALL_HOST`, `DAILY_DSH_HOME` and `DEEPFALL_NODE_DIR` override the data directory, the host directory, the everyday DSH directory and the directory that holds node.
@@ -220,7 +220,7 @@ macOS (`launchd`) keeps Deepfall's background process, started through the signe
 - **One consent.** Once macOS grants Accessibility and Screen Recording, Deepfall may read and control any app without asking app by app. Put apps you want left alone on the block list.
 - **What goes to DeepSeek.** Your instructions, text from app controls and screenshots of target windows. With voice, also the recordings of spoken segments. Keep passwords and verification codes out of the panel.
 - **What it will not do for you.** Passwords, verification codes, sign-ins and system permission prompts are yours alone. Deleting, paying, sending or installing happens only when your own words say so. It never force quits a desktop app you are using.
-- **Desktop, Downloads and Documents.** The first time it needs a file in one of these folders, macOS asks once on behalf of **Deepfall** and shows why. After a refusal, the System Permissions pane leads you to System Settings to turn it back on. It only reads the file you named or the folder you asked it to tidy, and never looks through other folders to test access.
+- **Desktop, Downloads and Documents.** The first time it needs a file in one of these folders, macOS asks once on behalf of **Deepfall** and shows why. You can also click the optional Desktop, Documents and Downloads button on the onboarding permissions page to be asked for all three at once. After a refusal, the System Permissions pane leads you to System Settings to turn it back on. It only reads the file you named or the folder you asked it to tidy, and never looks through other folders to test access.
 - **Calendar and Reminders.** The first time it creates a reminder or an event, macOS asks once for Reminders and once for Calendar, on behalf of the **Deepfall** panel. After a refusal it does not ask again; you can change it in System Settings at any time.
 - **Two touchpoints with your everyday DSH.** Sign-in: when you choose to reuse it, Deepfall reads the sign-in your everyday DSH has saved in order to reach DeepSeek. With its own API key stored, it uses only that. System permissions: Accessibility and Screen Recording are granted to the official DSH Computer Use helper. Beyond these, the two are unrelated.
 - **Update checks.** Only a signed version list is downloaded and nothing about you is sent. With **启动时自动检查更新** (check for updates on launch) off, it does not go online to check on its own.
