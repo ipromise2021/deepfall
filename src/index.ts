@@ -229,6 +229,8 @@ export function apply(ctx: Context) {
     name: 'flash-control:desktop', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE') + 1,
     text: ({ agent }) => agent && enabled(agent) ? teach && session?.agent === agent ? teachRules : rules : '',
   })
+  // Every shell the model runs inherits the host's environment: importing dfoffice leaves no __pycache__ in the plugin.
+  if (office) process.env.PYTHONDONTWRITEBYTECODE = '1'
   if (office) ctx.inject(['shellEnv'], scope => void scope.shellEnv.register({
     name: 'deepfall-office', variables: { DSH_OFFICE_PYTHON: { description: 'Python with python-docx, openpyxl, python-pptx and lxml for editing office files' },
       DSH_OFFICE_LIB: { description: 'Folder with dfoffice.py helpers' } },

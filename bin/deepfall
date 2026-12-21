@@ -55,6 +55,9 @@ env_row() { [ -n "$2" ] && printf '  <key>%s</key><string>%s</string>\n' "$1" "$
 # failure; a new item starts on.
 boot() {
   off=no; [ "$1" = keep ] && launchctl print-disabled "$domain" | grep -q "\"$label\" => disabled" && off=yes
+  # bootout returns before launchd lets go of the job (the host allows itself 5 s to quit), and a bootstrap
+  # meanwhile fails with 37 or 5: wait for the old job to be gone, as Homebrew's `brew services stop` does.
+  i=0; while loaded && [ $i -lt 40 ]; do sleep 0.2; i=$((i + 1)); done
   launchctl enable "$domain/$label" && launchctl bootstrap "$domain" "$plist"; ok=$?
   [ $off = no ] || launchctl disable "$domain/$label"
   return $ok
@@ -111,9 +114,11 @@ EOF
 </dict></plist>
 EOF
   } >"$plist" || exit 1
-  launchctl bootout "$domain/$label" 2>/dev/null
-  # Rewriting an existing item keeps Settings' "start at login" switch.
-  boot $keep || { echo "开机自启项没有加载成功：$plist" >&2; exit 1; }
+  # Unloading stops the running host and every process of its group: in a group of its own, immune to the hangup, the
+  # reload goes through even when this script runs under that host. Rewriting an existing item keeps Settings' "start
+  # at login" switch.
+  set -m; ( trap '' HUP TERM; launchctl bootout "$domain/$label" 2>/dev/null; boot $keep ) & wait $! ||
+    { echo "开机自启项没有加载成功：$plist" >&2; exit 1; }
   echo "已安装开机自启，Deepfall 由系统在后台托管，关掉终端也不会退出。"
   ;;
 start)
