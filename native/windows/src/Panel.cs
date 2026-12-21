@@ -438,7 +438,10 @@ namespace Deepfall
             var z = Prefs.Zoom(Prefs.BarSizes, prefs.BarSize);
             // The margin sits outside the transform, so it is scaled here with the window, as the anchor's inset is.
             (shell.LayoutTransform, shell.Margin) = (z == 1 ? Transform.Identity : new ScaleTransform(z, z), new Thickness(18 * z));
-            Width = (520 + 2 * 18) * z;
+            // The capsule on screen keeps its centre, wherever it was put; beside the pet, Anchor places it again.
+            var w = (520 + 2 * 18) * z;
+            if (pet == null && IsVisible) Left -= (w - Width) / 2;
+            Width = w;
         }
         // 看看我在忙啥 from the menu: sent as a typed line would be, leaving any draft in the box.
         public void Glance() => Submit(Pet.GlanceLine, true);
