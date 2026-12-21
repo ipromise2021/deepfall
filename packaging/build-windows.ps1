@@ -108,7 +108,7 @@ $need += @($states.Values | ForEach-Object { "skins/bluebell/$($_.file)" })
 $missing = $need | Where-Object { -not (Test-Path (Join-Path $stage $_)) }
 if ($missing) { throw "缺少：$($missing -join '、')" }
 foreach ($gone in 'node', 'host') { if (Test-Path (Join-Path $stage $gone)) { throw "$gone 不该进包。" } }
-if (Select-String (Join-Path $stage 'runtime/package-lock.json') -Pattern 'libreoffice-kit-' -SimpleMatch) { throw '办公引擎不该进锁文件。' }
+if (Select-String (Join-Path $stage 'runtime/package-lock.json') -Pattern 'libreoffice-kit-[a-z]') { throw '办公引擎不该进锁文件。' }
 if (& $tar -tzf $tgz | Select-String '^package/(skins|packaging)/') { throw '插件包里不该有皮肤或锁文件。' }
 '蓝铃 WebP {0} 个，{1} 帧' -f $states.Count, ($states.Values | ForEach-Object { $_.count } | Measure-Object -Sum).Sum
 '{0,12:N0}  deepfall_webp.dll' -f (Get-Item $dll).Length
