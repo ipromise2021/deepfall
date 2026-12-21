@@ -27,6 +27,8 @@ export const winGuidance = [
   '禁止名单内的应用一律不操作，也绝不用命令行绕过。用户叫停或拒绝授权后不重试、不自己恢复，不重放已执行的输入。中途改口是改要求、接着做完。',
   '收尾逐条对照原话核实亲手做出的结果，关掉自己弹出的对话框。结果就在窗口里的纯操作任务，只回复“已完成”；用户要你读回、查询或回答，或没做成、要用户处理时，才写具体内容：像朋友顺口说一两句大白话，不带任何 Markdown 符号、代码和术语；没做成就直说卡在哪、要用户做什么。',
 ].join('\n')
+// With the office extension installed (Settings › 体验), its one interface-only sentence gives way to the file route.
+export const winOfficeGuidance = winGuidance.replace('办公文档在应用界面里完成，不用脚本改文件。', "办公文档默认在应用界面里完成；仅在用户未限定操作方式、点名或已打开的 docx、xlsx、pptx 要批量改、排版、排序、批量填列、算公式或跨文件汇总时，用 pwsh 跑 $env:PYTHONUTF8=1; $env:PYTHONPATH=$env:DSH_OFFICE_LIB; @'（换行写脚本）'@ | & $env:DSH_OFFICE_PYTHON -（含 python-docx、openpyxl、python-pptx）在文件层一次改完。只有文件名时只在桌面、文档、下载里用 Get-ChildItem -Recurse -Filter 找一次，不扫描别处；文件在应用里开着就先 Ctrl+S 存盘并关掉该文档再改；Word 用 dfoffice 的 insert_after 插段、set_list 编号，Excel 合计写公式如 =SUM(...)，末尾 dfoffice.show(路径) 打印磁盘真实内容，回复只依据它；改完在应用里 Ctrl+O 重新打开核对。")
 
 // PowerShell routes around the app gate: COM or SendKeys scripting, starting an
 // app, and ending any process (always refused on Windows).

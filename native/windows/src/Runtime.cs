@@ -28,7 +28,7 @@ namespace Deepfall
         public static string Root => Path.Combine(Paths.Local, "Deepfall", "Runtime");
         static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         // npm and its install scripts, in a job of their own: restarting the host does not end them, quitting does.
-        static readonly IntPtr job = Native.CreateKillOnCloseJob();
+        static readonly IntPtr job = Native.CreateKillOnCloseJob(), officeJob = Native.CreateKillOnCloseJob();
         static Runtime() => ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 
         // node.exe and the DSH folder, ready; `app` holds runtime\package.json, package-lock.json and the animator CI built.
@@ -115,6 +115,78 @@ namespace Deepfall
             Remove(cache);
         }
 
+        // The optional office extension (Settings › 体验): its own Python 3.13 from python-build-standalone, checked against
+        // the SHA-256 that project publishes, and the packages pinned in the plugin's src/office.txt, each checked by pip
+        // against PyPI's; wheels only. Beside Runtime, shared by the installed and the portable app; uninstalling the app keeps it.
+        public static string Office => Environment.GetEnvironmentVariable("DEEPFALL_OFFICE_VENV") is string v && v != "" ? v : Path.Combine(Paths.Local, "Deepfall", "office-venv");
+        const string Python = "20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz";
+        const string PythonSha = "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932";
+        static readonly string[] PythonSources = { "https://github.com/astral-sh/python-build-standalone/releases/download/",
+            "https://registry.npmmirror.com/-/binary/python-build-standalone/", "https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/" };
+        static readonly string[] Indexes = { "https://pypi.org/simple/", "https://pypi.tuna.tsinghua.edu.cn/simple/", "https://mirrors.ustc.edu.cn/pypi/simple/" };
+
+        public static async Task InstallOffice(string requirements, Action<string> say, CancellationToken stop)
+        {
+            var part = Office + ".part";
+            Remove(part);
+            Directory.CreateDirectory(part);
+            try
+            {
+                var clock = Stopwatch.StartNew();
+                var tgz = Path.Combine(part, "python.tar.gz");
+                var why = "";
+                foreach (var s in await Order(PythonSources, Python, stop))
+                {
+                    try { await Fetch(s + Python, tgz, got => say($"安装中：下载 Python 3.13（{new Uri(s).Host}），已下 {got / 1e6:0.0} / 22.4 MB，已用 {clock.Elapsed.TotalSeconds:0} 秒"), stop); }
+                    catch (Exception e) when (!stop.IsCancellationRequested) { why = e.Message; continue; }
+                    if (Sha256(tgz) == PythonSha) { why = ""; break; }
+                    File.Delete(tgz);
+                    why = "校验不通过";
+                }
+                if (why != "") throw new Exception("Python 没下载下来（" + why + "），官方源和国内镜像都没成功");
+                say("安装中：解压 Python…");
+                if (await Exec(Path.Combine(Environment.SystemDirectory, "tar.exe"), new[] { "-xzf", tgz, "-C", part }, () => { }, stop) != 0) throw new Exception("Python 解压失败");
+                var python = Path.Combine(part, "python", "python.exe");
+                why = "官方源和国内镜像都没成功";
+                foreach (var index in await Order(Indexes, "lxml/", stop))
+                    if (await Exec(python, new[] { "-I", "-m", "pip", "--isolated", "install", "--disable-pip-version-check", "--no-input", "--only-binary", ":all:", "--require-hashes",
+                        "--no-warn-script-location", "--progress-bar", "off", "--timeout", "15", "--retries", "1", "--cache-dir", Path.Combine(part, "cache"), "-i", index, "-r", requirements },
+                        () => say($"安装中：Word、Excel、PPT 组件（{new Uri(index).Host}），已用 {clock.Elapsed.TotalSeconds:0} 秒"), stop) == 0) { why = ""; break; }
+                if (why != "") throw new Exception("组件没装上，" + why);
+                if (await Exec(python, new[] { "-I", "-c", "import docx, openpyxl, pptx, lxml" }, () => { }, stop) != 0) throw new Exception("装好的组件打不开");
+                Swap(Path.Combine(part, "python"), Office);
+            }
+            finally { Remove(part); }
+        }
+
+        // Removed through a rename, so a host starting meanwhile never sees half of it; false while its files are in use.
+        public static bool RemoveOffice()
+        {
+            var aside = Office + ".x";
+            Remove(aside);
+            try { if (Directory.Exists(Office)) Directory.Move(Office, aside); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
+            Remove(aside);
+            return true;
+        }
+
+        // A child of a job of its own (cancelling ends it and its children, never the engine's npm), without the key, its output in the host log.
+        static async Task<int> Exec(string exe, string[] args, Action tick, CancellationToken stop)
+        {
+            var start = new ProcessStartInfo(exe, string.Join(" ", args.Select(Host.Quote))) { WorkingDirectory = Path.GetDirectoryName(exe)! };
+            start.EnvironmentVariables.Remove("DEEPSEEK_API_KEY");
+            return await Exec(start, officeJob, tick, stop);
+        }
+        static async Task<int> Exec(ProcessStartInfo start, IntPtr job, Action tick, CancellationToken stop)
+        {
+            using var p = Host.Spawn(start, job);
+            using (stop.Register(() => Native.TerminateJobObject(job, 1)))
+                while (!p.WaitForExit(0)) { tick(); await Task.Delay(1000); }
+            p.WaitForExit();
+            stop.ThrowIfCancellationRequested();
+            return p.ExitCode;
+        }
+
         static async Task<int> Npm(string node, string registry, string stage, string cache, string root, Action tick, CancellationToken stop)
         {
             var args = new[] { Path.Combine(node, @"node_modules\npm\bin\npm-cli.js"), "ci", "--prefix", stage, "--cache", cache, "--registry", registry,
@@ -130,12 +202,7 @@ namespace Deepfall
             var proxy = WebRequest.GetSystemWebProxy().GetProxy(target);
             if (!new[] { "HTTPS_PROXY", "npm_config_https_proxy", "npm_config_proxy" }.Any(k => !string.IsNullOrEmpty(env[k])) && proxy != null && proxy != target)
                 env["npm_config_https_proxy"] = env["npm_config_proxy"] = proxy.ToString();
-            using var p = Host.Spawn(start, job);
-            using (stop.Register(() => Native.TerminateJobObject(job, 1)))
-                while (!p.WaitForExit(0)) { tick(); await Task.Delay(1000); }
-            p.WaitForExit();
-            stop.ThrowIfCancellationRequested();
-            return p.ExitCode;
+            return await Exec(start, job, tick, stop);
         }
 
         // The source that starts sending the first 64 KB of a real file first; neither within 4 s keeps the given order.
@@ -224,7 +291,7 @@ namespace Deepfall
             if (Directory.Exists(to)) { var aside = Path.Combine(Path.GetDirectoryName(to)!, ".x-" + Id()); Directory.Move(to, aside); Remove(aside); }
             Directory.Move(from, to);
         }
-        static long Size(string dir)
+        internal static long Size(string dir)
         {
             try { return Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0; }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return 0; }   // a file npm moved meanwhile: the next second counts it

@@ -25,7 +25,7 @@ import { nativeControl, probeFrame } from './frame.ts'
 import { expLog, installExpLog } from './exp-log.ts'
 import { hear } from './voice.ts'
 import { teachRules } from './teach.ts'
-import { win, winGuidance } from './win.ts'
+import { win, winGuidance, winOfficeGuidance } from './win.ts'
 
 export const name = 'flash-control'
 export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
@@ -36,9 +36,10 @@ const stopping = (text?: string) => stopPhrase.test((text ?? '').normalize('NFKC
 type Action = 'submit' | 'start' | 'stop' | 'pause' | 'redirect' | 'resume' | 'disable'
 type Input = { action: Action; text?: string; at?: number; only?: boolean }
 
-// Optional local venv with python-docx, openpyxl, python-pptx and lxml; without it
-// nothing is registered and the rules keep the interface route.
-const officePython = process.env.DEEPFALL_OFFICE_PYTHON || join(homedir(), '.local/share/deepfall/office-venv/bin/python')
+// The optional office extension Settings installs (bin/deepfall office, Runtime.cs): its own Python with python-docx,
+// openpyxl, python-pptx and lxml. Without it nothing is registered and the rules keep the interface route.
+const officeHome = process.env.DEEPFALL_OFFICE_VENV || (win ? join(process.env.LOCALAPPDATA || '.', 'Deepfall', 'office-venv') : join(homedir(), '.local/share/deepfall/office-venv'))
+const officePython = process.env.DEEPFALL_OFFICE_PYTHON || join(officeHome, win ? 'python.exe' : 'bin/python')
 // dfoffice.py ships in src; at run time this file is lib/index.js.
 const officeLib = fileURLToPath(new URL('../src', import.meta.url))
 const pluginVersion: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
@@ -222,8 +223,8 @@ export function apply(ctx: Context) {
     return { enabled: true as const, accessibility: result.accessibility, screenRecording: result.screenRecording }
   }
 
-  const office = !win && existsSync(officePython)
-  const rules = win ? winGuidance : guidance(office)
+  const office = existsSync(officePython)
+  const rules = win ? office ? winOfficeGuidance : winGuidance : guidance(office)
   ctx.systemPrompt.section({
     name: 'flash-control:desktop', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE') + 1,
     text: ({ agent }) => agent && enabled(agent) ? teach && session?.agent === agent ? teachRules : rules : '',

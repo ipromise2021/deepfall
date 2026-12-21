@@ -213,7 +213,7 @@ Deepfall 的后台由系统（`launchd`）托管，经已签名的 `Deepfall` �
 
 **卸载**　最省事的是设置窗“关于与卸载” › “一键完全卸载…”：停后台、移登录项、删 Deepfall 数据和专用钥匙串条目，再把应用移到废纸篓。命令行用 `deepfall uninstall --all`，再把 `Deepfall.app` 拖进废纸篓。
 
-**批量改办公文件（可选）**　要批量改点名的 docx、xlsx、pptx 时，如果本机准备了独立的办公 Python 环境 `~/.local/share/deepfall/office-venv`（装好 python-docx、openpyxl、python-pptx、lxml），Flash 会直接在文件层一次改完；没有就在应用界面里操作。也可用 `DEEPFALL_OFFICE_PYTHON` 指向别的 Python。
+**批量改办公文件（可选）**　在「设置 › 体验 › 可选扩展」点「办公文档直编」的「一键安装」（Mac 和 Windows 都有，国内网络自动走公开镜像，下载约 40 MB，随时可卸载），要批量改点名的 docx、xlsx、pptx 时 Flash 会直接在文件层一次改完；没装就在应用界面里操作。它装在独立的办公 Python 环境里（Mac 是 `~/.local/share/deepfall/office-venv`，Windows 是 `%LOCALAPPDATA%\Deepfall\office-venv`），不碰系统 Python；也可用 `DEEPFALL_OFFICE_PYTHON` 指向别的 Python。
 
 ## 权限和隐私
 

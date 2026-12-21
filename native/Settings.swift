@@ -82,6 +82,7 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
         login = FileManager.default.fileExists(atPath: Settings.plist) && !Setup.loginDisabled
         helper = Setup.run("/usr/bin/pgrep", ["-qx", "dsh-cua-native"]) == 0
         skins = Mascot.shelved()
+        if officeJob == nil { officeSize() }
         setup.refresh()
     }
     // Off leaves the running host alone and only skips the next login; on
@@ -103,9 +104,9 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     }
     // The host closes its session first and answers `restart`; writing the login
     // item then restarts it with the chosen account, and the new panel reopens here.
-    func restart() {
+    func restart(_ pane: Pane = .account) {
         busy = "正在重启后台…"
-        UserDefaults.standard.set(Pane.account.rawValue, forKey: "settings.reopen")
+        UserDefaults.standard.set(pane.rawValue, forKey: "settings.reopen")
         app.emit("restart")
     }
     func relaunch() {
@@ -116,6 +117,59 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
             self?.busy = "后台没有重启成功，请重试。"
             self?.app.say("后台没有重启成功，请重试")
         }
+    }
+
+    // The optional office extension: the plugin's script installs or removes its own Python (bin/deepfall office), then
+    // the host restarts to take it up or drop it. A run goes on while this window is closed; 取消 ends it and its downloads.
+    static let officeDir = ProcessInfo.processInfo.environment["DEEPFALL_OFFICE_VENV"] ?? NSHomeDirectory() + "/.local/share/deepfall/office-venv"
+    @Published var officeNote = ""
+    @Published var officeSeconds = 0
+    @Published var officeMB: Int?
+    @Published private(set) var officeJob: Process?
+    private var officeClock: Timer?
+    var officeLine: String {
+        if officeJob != nil { return officeNote + "，已用 \(officeSeconds) 秒" }
+        if let mb = officeMB { return "已安装，约 \(mb) MB" }
+        return officeNote.isEmpty ? "未安装" : officeNote
+    }
+    func officeSize() {
+        officeMB = FileManager.default.fileExists(atPath: Settings.officeDir + "/bin/python")
+            ? Int(Settings.output("/usr/bin/du", ["-sm", Settings.officeDir]).split(separator: "\t").first ?? "") ?? 0 : nil
+    }
+    func office(_ verb: String) {
+        guard officeJob == nil else { return }
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: Setup.tool)
+        p.arguments = ["office", verb]
+        p.environment = ProcessInfo.processInfo.environment.merging(Setup.agent) { $1 }.filter { $0.key != "DEEPSEEK_API_KEY" }
+        p.standardOutput = out
+        p.standardError = out
+        var last = ""
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let lines = String(decoding: h.availableData, as: UTF8.self).split(separator: "\n").map(String.init)
+            DispatchQueue.main.async {
+                for line in lines {
+                    if line.hasPrefix("DEEPFALL_PROGRESS:") { self?.officeNote = "安装中：" + line.split(separator: ":", maxSplits: 2).last! } else { last = line }
+                }
+            }
+        }
+        p.terminationHandler = { [weak self] p in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                out.fileHandleForReading.readabilityHandler = nil
+                guard let self else { return }
+                self.officeJob = nil
+                self.officeClock?.invalidate()
+                self.officeSize()
+                self.officeNote = p.terminationStatus == 0 ? "" : last.isEmpty ? "没装好，请重试。" : last
+                // Installed or removed: the host picks the change up at its next start.
+                if p.terminationStatus == 0, !self.host.isEmpty { self.setup.keepAccount = true; self.restart(.experience) }
+            }
+        }
+        officeNote = verb == "install" ? "安装中：选下载来源" : "正在卸载"
+        officeSeconds = 0
+        officeClock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.officeSeconds += 1 }
+        officeJob = p
+        if (try? p.run()) == nil { officeJob = nil; officeClock?.invalidate(); officeNote = "无法启动安装程序。" }
     }
 
     var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "未知" }
@@ -458,6 +512,15 @@ struct SettingsView: View {
                 Text("关闭").tag("off"); Text("低").tag("low"); Text("中").tag("medium"); Text("高").tag("high")
             }.pickerStyle(.segmented).disabled(model.host.isEmpty)
         } footer: { caption("默认关闭最快；复杂跨软件任务可调低、中或高，切换会开启新对话。") }
+        Section {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) { Text("办公文档直编（Word / Excel / PPT）"); caption(model.officeLine) }
+                Spacer()
+                if let job = model.officeJob { Button("取消") { job.terminate() } }
+                else if model.officeMB != nil { Button("卸载") { model.office("uninstall") } }
+                else { Button("一键安装") { model.office("install") }.buttonStyle(.borderedProminent).tint(whaleBlue) }
+            }
+        } header: { Text("可选扩展") } footer: { caption("装好后，你点名的 Word、表格和演示文稿可以直接在文件里批量修改，一次改完更准。下载约 40 MB，占用约 120 MB，只放在它自己的文件夹里，不碰系统 Python，随时可卸载；装好或卸载后自动重启后台生效。") }
     }
 
     // The plugin's own panel, or an app outside an Applications folder: a look at the release page only.

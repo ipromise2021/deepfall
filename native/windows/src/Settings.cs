@@ -45,6 +45,12 @@ namespace Deepfall
         readonly TextBlock source = new TextBlock { FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 12, 0) };
         readonly Ui.Button drop;
         bool importing, filling;
+        // The office extension's card. An install runs on when this window closes, one per panel; the timer redraws it.
+        readonly TextBlock officeNote = Note("");
+        readonly Ui.Button officeAct;
+        readonly System.Windows.Threading.DispatcherTimer officeTick = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        static System.Threading.CancellationTokenSource? officeStop;
+        static string officeLine = "";
 
         public Settings(PanelWindow panel)
         {
@@ -71,6 +77,11 @@ namespace Deepfall
             looks.SelectionChanged += (_, __) => { if (!filling && looks.SelectedItem is ComboBoxItem { Tag: string look } && look != panel.Appearance) panel.SetLook(look); };
             motion.Click += (_, __) => panel.Motion = motion.IsChecked == true;
             drop = Act("删除这个皮肤", DropSkin);
+            officeAct = Act("一键安装", Office, true);
+            officeTick.Tick += (_, __) => OfficeState();
+            Closed += (_, __) => officeTick.Stop();
+            var officeCard = Card(Ui.SymbolRegular.DocumentEdit24, "办公文档直编（Word / Excel / PPT）", "可选扩展：装好后，你点名的 Word、表格和演示文稿可以直接在文件里批量修改，一次改完更准。下载约 35 MB，占用约 110 MB，安装版和便携版共用，卸载 Deepfall 时保留，只在这里卸载", officeAct);
+            ((StackPanel)officeCard.Header!).Children.Add(officeNote);
             foreach (var (choice, button) in themes) button.Checked += (_, __) => { if (choice != panel.ThemeChoice) panel.SetTheme(choice); };
             var track = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(3), BorderThickness = new Thickness(1), Child = Row(themes.Select(t => (UIElement)t.button).ToArray()) };
             track.SetResourceReference(Border.BackgroundProperty, "ControlFillColorDefaultBrush");
@@ -105,7 +116,7 @@ namespace Deepfall
                     Margin = new Thickness(0, 0, 0, 4), Padding = new Thickness(16, 14, 16, 14) },
                 Card(Ui.SymbolRegular.DarkTheme24, "外观主题", "跟随系统时随 Windows 自动切换", track),
                 Card(Ui.SymbolRegular.CursorClick24, "操作时显示窗口边框和光标动画", "操作软件时窗口边缘亮起边框、光标飞到要点的地方；关掉后只静态标出位置", animations),
-                Card(Ui.SymbolRegular.Mic24, "语音", "点麦克风或按唤醒快捷键开始连续听，停顿约 1.5 秒自动发送；没有麦克风时直接打字", null));
+                Card(Ui.SymbolRegular.Mic24, "语音", "点麦克风或按唤醒快捷键开始连续听，停顿约 1.5 秒自动发送；没有麦克风时直接打字", null), officeCard);
             var about = new Ui.Card { Margin = new Thickness(0, 0, 0, 4), Content = Row(Look.Whale(28), Stack(
                 new TextBlock { Text = "Deepfall " + Updates.Version + " for Windows", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(14, 0, 0, 2) },
                 new TextBlock { Text = "用 DeepSeek Flash 操作你眼前的电脑", Opacity = 0.7, Margin = new Thickness(14, 0, 0, 0) })) };
@@ -172,6 +183,7 @@ namespace Deepfall
             source.Text = m == null ? "极简胶囊不读任何图片。可导入含 skin.json、社区 pet.json 或一张 PNG 的文件夹，只读图片，不运行任何东西"
                 : "来源：" + ((string?)m["author"] ?? "未提供") + "　许可：" + ((string?)m["license"] ?? "未提供");
             drop.Visibility = panel.Appearance.StartsWith("skin:") ? Visibility.Visible : Visibility.Collapsed;
+            OfficeState();
             Apps(blocked, panel.Blocked, "移出", a => panel.Send(new { action = "unblock", text = a.ToString() }), "名单是空的：除了 Deepfall 自己，所有应用都可以操作。");
             Rows();
         }
@@ -243,6 +255,37 @@ namespace Deepfall
             panel.SetLook("capsule");
             try { System.IO.Directory.Delete(dir, true); Say("已删除。"); } catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException) { Say("没删掉，过一会儿再试。"); }
             Refresh();
+        }
+
+        // Install, cancel or remove; either way the host restarts to take the extension up or drop it. Not while the engine
+        // is still being prepared: the plugin carries the list of packages, and the two would download at once.
+        static string OfficePython => System.IO.Path.Combine(Runtime.Office, "python.exe");
+        async Task Office()
+        {
+            if (officeStop != null) { officeStop.Cancel(); return; }
+            if (System.IO.File.Exists(OfficePython))
+            {
+                panel.RestartHost();   // its commands, which may hold the files, end with it
+                officeLine = Runtime.RemoveOffice() ? "" : "有文件还在用，没卸载掉，稍后再点一次。";
+                OfficeState();
+                return;
+            }
+            var list = System.IO.Path.Combine(Paths.Home, "profiles", "deepfall", "node_modules", Modules.Plugin, "src", "office.txt");
+            if (panel.Prep != null || !System.IO.File.Exists(list)) { Say("后台还在准备运行环境，等它准备好再装办公扩展。"); return; }
+            var stop = officeStop = new System.Threading.CancellationTokenSource();
+            officeLine = "安装中：选下载来源…";
+            OfficeState();
+            try { await Task.Run(() => Runtime.InstallOffice(list, t => officeLine = t, stop.Token)); officeLine = ""; Say("办公文档直编装好了，后台正在重启生效。"); panel.RestartHost(); }
+            catch (Exception e) { officeLine = stop.IsCancellationRequested ? "已取消。" : "没装好：" + e.Message + "。日志：" + Paths.Log; }
+            finally { officeStop = null; stop.Dispose(); OfficeState(); }
+        }
+        void OfficeState()
+        {
+            var installed = System.IO.File.Exists(OfficePython);
+            officeNote.Text = officeStop != null || officeLine != "" ? officeLine : installed ? $"已安装，约 {Runtime.Size(Runtime.Office) / 1e6:0} MB" : "未安装";
+            officeAct.Content = officeStop != null ? "取消" : installed ? "卸载" : "一键安装";
+            officeAct.Appearance = officeStop == null && !installed ? Ui.ControlAppearance.Primary : Ui.ControlAppearance.Secondary;
+            if (officeStop == null) officeTick.Stop(); else officeTick.Start();
         }
 
         // A free model-list call checks the key before it is stored, as the Mac does.

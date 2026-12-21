@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deepfall's own headless DSH host: run | install | start | stop | uninstall [--all] | status.
+# Deepfall's own headless DSH host: run | install | start | stop | uninstall [--all] | status, and office install | uninstall.
 # install.sh also calls `animator <Deepfall.app>`. Every path can be overridden from the environment.
 home="${DEEPFALL_HOME:-$HOME/Library/Application Support/Deepfall/home}"
 host="${DEEPFALL_HOST:-$HOME/Library/Application Support/Deepfall/host}"
@@ -42,6 +42,11 @@ animator() {
       mv -f "$d/.dsh-cua-animator" "$d/dsh-cua-animator" || return 1
   done
 }
+# Without Xcode's command line tools, /usr/bin/python3, git and the like are
+# stubs that pop an install dialog mid-task. With DEVELOPER_DIR set they never
+# request the install and just fail ("missing DEVELOPER_DIR path"); naming the
+# tools' usual home keeps that error readable and works once they are installed.
+devdir() { /usr/bin/xcode-select -p >/dev/null 2>&1 || echo /Library/Developer/CommandLineTools; }
 # One login item owns the host; the terminal, the login and Deepfall.app all start that job.
 loaded() { launchctl print "$domain/$label" >/dev/null 2>&1; }
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
@@ -66,11 +71,7 @@ run)
   # Foreground, for launchd. Clean environment first: no Node runs before this
   # line. The model key is read from the keychain after the wipe and never
   # appears in an argument.
-  # Without Xcode's command line tools, /usr/bin/python3, git and the like are
-  # stubs that pop an install dialog mid-task. With DEVELOPER_DIR set they never
-  # request the install and just fail ("missing DEVELOPER_DIR path"); naming the
-  # tools' usual home keeps that error readable and works once they are installed.
-  dev=; /usr/bin/xcode-select -p >/dev/null 2>&1 || dev=/Library/Developer/CommandLineTools
+  dev=$(devdir)
   exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" TMPDIR="$TMPDIR" LANG=zh_CN.UTF-8 \
     ${dev:+DEVELOPER_DIR=$dev} PATH="$node:/usr/bin:/bin:/usr/sbin:/sbin" \
     DSH_HOME="$home" DSH_AGENTS_HOME="$home/agents" DEEPFALL_CREDENTIALS_PATH="$credentials" \
@@ -165,6 +166,55 @@ uninstall)
   pids >/dev/null && echo "还有从终端启动的 Deepfall 在运行，可用 deepfall stop 停止。"
   exit 0
   ;;
+office)
+  # The optional office extension Settings installs: its own Python 3.13 from python-build-standalone, checked against
+  # the SHA-256 that project publishes, and the packages pinned in src/office.txt, each checked by pip against PyPI's;
+  # wheels only, so nothing compiles and the system's /usr/bin/python3 never runs. Each download comes from whichever of
+  # the official source and the public domestic mirrors first sends 64 KB, the next on failure. No key reaches it.
+  venv="${DEEPFALL_OFFICE_VENV:-$HOME/.local/share/deepfall/office-venv}"; part="$venv.part"; olog="$home/logs/office.log"
+  case "$2" in
+  uninstall) rm -rf "$venv" "$part" && echo "已卸载办公文档直编。"; exit ;;
+  install) ;;
+  *) echo "用法：deepfall office install | uninstall" >&2; exit 2 ;;
+  esac
+  unset DEEPSEEK_API_KEY
+  dev=$(devdir); [ -z "$dev" ] || export DEVELOPER_DIR="$dev"
+  fail() { echo "没装好：$1。日志：$olog"; rm -rf "$part"; exit 1; }
+  mkdir -p "$home/logs" && rm -rf "$part" && mkdir -p "$part/py" || fail "建不了文件夹 $part"
+  : >"$olog"; pid=
+  trap '[ -z "$pid" ] || kill $pid 2>/dev/null; rm -rf "$part"; echo "已取消。"; exit 1' INT TERM
+  # The sources by who answered first, then the rest in the given order.
+  order() { p=$1; shift; : >"$part/won"; for s; do { curl -fsL -r 0-65535 --max-time 4 -o /dev/null "$s$p" && echo "$s" >>"$part/won"; } & done; wait
+    { cat "$part/won"; printf '%s\n' "$@"; } | awk '!seen[$0]++'; }
+  step() { echo "DEEPFALL_PROGRESS:$1:$2（$(echo "$3" | cut -d/ -f3)）"; }
+  case $(uname -m) in
+    arm64) f=aarch64; sha=d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8 ;;
+    *) f=x86_64; sha=f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0 ;;
+  esac
+  f="/20261215/cpython-3.13.18%2B20261215-$f-apple-darwin-install_only_stripped.tar.gz"; got=no
+  for s in $(order "$f" https://github.com/astral-sh/python-build-standalone/releases/download \
+      https://registry.npmmirror.com/-/binary/python-build-standalone https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone); do
+    step 20 "下载 Python 3.13，约 23 MB" "$s"
+    curl -fsSL --connect-timeout 15 --speed-limit 51200 --speed-time 20 -C - "$s$f" -o "$part/py.tgz" 2>>"$olog" & pid=$!
+    wait $pid || { [ $? -ne 33 ] || rm -f "$part/py.tgz"; continue; }
+    [ "$(shasum -a 256 "$part/py.tgz" | cut -d' ' -f1)" = $sha ] && { got=yes; break; }
+    rm -f "$part/py.tgz"; echo "校验不通过：$s" >>"$olog"
+  done
+  [ $got = yes ] || fail "Python 没下载下来，官方源和国内镜像都没成功"
+  tar -xzf "$part/py.tgz" --strip-components 1 -C "$part/py" 2>>"$olog" || fail "Python 解压失败"
+  got=no
+  for s in $(order /lxml/ https://pypi.org/simple https://pypi.tuna.tsinghua.edu.cn/simple https://mirrors.ustc.edu.cn/pypi/simple); do
+    step 50 "安装 Word、Excel、PPT 组件，约 15 MB" "$s"
+    "$part/py/bin/python3" -I -m pip --isolated install --disable-pip-version-check --no-input --only-binary :all: --require-hashes \
+      --no-warn-script-location --progress-bar off --timeout 15 --retries 1 --cache-dir "$part/cache" -i "$s/" -r "${self%/bin/*}/src/office.txt" >>"$olog" 2>&1 & pid=$!
+    wait $pid && { got=yes; break; }
+  done
+  [ $got = yes ] || fail "组件没装上，官方源和国内镜像都没成功"
+  echo "DEEPFALL_PROGRESS:90:核对能否打开 Word、Excel、PPT"
+  "$part/py/bin/python3" -I -c 'import docx, openpyxl, pptx, lxml' 2>>"$olog" || fail "装好的组件打不开"
+  rm -rf "$venv" && mkdir -p "$(dirname "$venv")" && mv "$part/py" "$venv" && rm -rf "$part" || fail "放不进 $venv"
+  echo "已装好办公文档直编。"
+  ;;
 animator) [ -n "$2" ] && animator "$2" ;;
 status)
   if loaded; then echo "托管：已交给系统托管（开机自启）"
@@ -175,5 +225,5 @@ status)
   pgrep -qf '/Contents/MacOS/Deepfall$' && echo "小窗：运行中" || echo "小窗：未运行"
   pgrep -qx dsh-cua-native && echo "电脑操作辅助进程：运行中" || echo "电脑操作辅助进程：未运行"
   ;;
-*) echo "用法：deepfall run | install | start | stop | uninstall [--all] | status" >&2; exit 2 ;;
+*) echo "用法：deepfall run | install | start | stop | uninstall [--all] | status | office install|uninstall" >&2; exit 2 ;;
 esac

@@ -51,9 +51,13 @@ def set_list(doc, pars, ordered=True):
 
 
 def show(path):
-    """Print what is on disk now: docx paragraphs with 粗/编号 marks, or xlsx rows with formula values."""
+    """Print what is on disk now: docx paragraphs with 粗/编号 marks, pptx slide texts, or xlsx rows with formula values."""
     path = str(path)
-    if path.endswith('.docx'):
+    if path.lower().endswith('.pptx'):
+        import pptx
+        for i, slide in enumerate(pptx.Presentation(path).slides, 1):
+            print(i, [s.text_frame.text for s in slide.shapes if s.has_text_frame and s.text_frame.text.strip()])
+    elif path.lower().endswith('.docx'):
         import docx
         for i, p in enumerate(docx.Document(path).paragraphs):
             listed = p._p.find('.//' + qn('w:numId')) is not None or p.style.element.find('.//' + qn('w:numId')) is not None

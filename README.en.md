@@ -213,7 +213,7 @@ macOS (`launchd`) keeps Deepfall's background process, started through the signe
 
 **Uninstall**　The easiest way is About & Uninstall › **一键完全卸载…** in the settings window: it stops the background process, removes the login item, Deepfall's data and its own keychain item, and moves the app to the Trash. From the command line, run `deepfall uninstall --all`, then drag `Deepfall.app` to the Trash.
 
-**Batch edits to office files (optional)**　For batch edits to a named docx, xlsx or pptx, set up a separate office Python environment at `~/.local/share/deepfall/office-venv` with python-docx, openpyxl, python-pptx and lxml. Flash then edits the file directly in one pass. Without it, Deepfall works in the app window. Set `DEEPFALL_OFFICE_PYTHON` to use another Python.
+**Batch edits to office files (optional)**　Click Install on the Office documents card under Settings › Experience › Optional extensions (Mac and Windows; it falls back to public mirrors in mainland China, downloads about 40 MB and can be removed any time). Flash then edits a named docx, xlsx or pptx directly in the file in one pass; without it, Deepfall works in the app window. It lives in its own office Python environment (`~/.local/share/deepfall/office-venv` on the Mac, `%LOCALAPPDATA%\Deepfall\office-venv` on Windows) and never touches the system Python. Set `DEEPFALL_OFFICE_PYTHON` to use another Python.
 
 ## Permissions and privacy
 
