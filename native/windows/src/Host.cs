@@ -101,11 +101,14 @@ namespace Deepfall
             {
                 var tgz = Directory.GetFiles(Path.Combine(App, "plugin"), "dsh-flash-control-*.tgz").Single();
                 var version = Path.GetFileNameWithoutExtension(tgz).Substring("dsh-flash-control-".Length);
-                if (mine != generation || !Modules.Prepare(Path.Combine(Paths.Home, "profiles", "deepfall"), Paths.Pnpm, version)) return;
+                var profile = Path.Combine(Paths.Home, "profiles", "deepfall");
+                var sha = Runtime.Sha256(tgz).Substring(0, 16);
+                if (mine != generation || !Modules.Prepare(profile, Paths.Pnpm, version, sha)) return;
                 ui.Post(_ => Progress?.Invoke("准备中 3/3：启用 Deepfall 插件…"), null);
                 var add = Run(new[] { Dsh, "plugin", "--profile", "deepfall", "add", tgz, "--config.update-notifier=false" }, null);
                 await Task.Run(() => add.WaitForExit(300_000));
                 if (!add.HasExited || add.ExitCode != 0) { Kill(add); throw new Exception("Deepfall 插件没装上，看一眼日志：" + Paths.Log); }
+                File.WriteAllText(Path.Combine(profile, "node_modules", Modules.Stamp), sha);
             }
             finally { installing.Release(); }
         }

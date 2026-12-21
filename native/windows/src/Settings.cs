@@ -64,7 +64,8 @@ namespace Deepfall
                 Say(Hotkey.Valid(gesture) && panel.SetHotkey(gesture) ? "唤醒快捷键改成了 " + gesture + "。" : gesture + " 用不了（要带 Ctrl 或 Alt，且没被别的程序占用）。");
                 hotkey.Text = panel.HotkeyText;
             };
-            autostart.Click += (_, __) => Autostart.Set(autostart.IsChecked == true);
+            autostart.Click += (_, __) => panel.SetAutostart(autostart.IsChecked == true);
+            autostart.IsEnabled = Autostart.Installed;   // the Run entry is the installed app's: a portable copy never writes it
             animations.Click += (_, __) => panel.Send(new { action = animations.IsChecked == true ? "animations-on" : "animations-off" });
             search.KeyDown += (_, e) => { if (e.Key == Key.Enter) Find(); };
             looks.SelectionChanged += (_, __) => { if (!filling && looks.SelectedItem is ComboBoxItem { Tag: string look } && look != panel.Appearance) panel.SetLook(look); };
@@ -77,7 +78,7 @@ namespace Deepfall
 
             Page("general", "常规", Ui.SymbolRegular.Settings24,
                 Card(Ui.SymbolRegular.Keyboard24, "唤醒快捷键", "点一下右边的框，再按新组合，要带 Ctrl 或 Alt", hotkey),
-                Card(Ui.SymbolRegular.Power24, "登录 Windows 时自动启动", "开机后 Deepfall 在托盘待命，按快捷键就能叫出小窗", autostart));
+                Card(Ui.SymbolRegular.Power24, "登录 Windows 时自动启动", Autostart.Installed ? "开机后 Deepfall 在托盘待命，按快捷键就能叫出小窗" : "便携版不写入开机启动项，要开机自启请用安装版", autostart));
             var keyCard = new Ui.Card { Margin = new Thickness(0, 0, 0, 4), Content = Stack(
                 Header("API Key", "只存进 Windows 凭据管理器，不写文件"), key,
                 Row(Act("验证并保存", async () => await SaveKey(), true),
@@ -154,7 +155,7 @@ namespace Deepfall
         {
             Prep();
             hotkey.Text = panel.HotkeyText;
-            autostart.IsChecked = Autostart.On;
+            autostart.IsChecked = Autostart.Installed && Autostart.On;
             animations.IsChecked = panel.Animations;
             foreach (var (choice, button) in themes) button.IsChecked = choice == panel.ThemeChoice;
             var stored = Native.ReadSecret(Native.KeyTarget) != null;

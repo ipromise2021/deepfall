@@ -78,7 +78,7 @@ namespace Deepfall
                 File.Delete(part);
                 why = "校验不通过";
             }
-            if (why != "") throw new Exception("运行环境 Node.js 没下载下来（" + why + "），检查网络后点「重试」。");
+            if (why != "") throw new Exception("运行环境 Node.js 没下载下来（" + why + "），检查网络后点「重试」。日志：" + Paths.Log);
             say?.Invoke("准备中 1/3：解压运行环境…");
             var stage = Path.Combine(root, ".s-" + Id());
             ZipFile.ExtractToDirectory(part, stage);
@@ -98,11 +98,12 @@ namespace Deepfall
             var cache = Path.Combine(root, "npm-cache");
             var clock = Stopwatch.StartNew();
             var why = "";
+            long seen = 0;   // what npm's cache holds so far, the downloaded part kept across retries; never shown going back
             // Each source once, with one short retry; the second reuses from the cache what the first downloaded, by its sha512.
             foreach (var registry in await Order(Registries, "pnpm/-/pnpm-11.25.0.tgz", stop))
             {
                 var mirror = registry == Registries[0] ? "" : "（国内镜像）";
-                var code = await Npm(node, registry, stage, cache, root, () => say?.Invoke($"准备中 2/3：安装 DeepSeek 官方后台引擎{mirror}，约 132 MB，已用 {clock.Elapsed.TotalSeconds:0} 秒"), stop);
+                var code = await Npm(node, registry, stage, cache, root, () => say?.Invoke($"准备中 2/3：安装 DeepSeek 官方后台引擎{mirror}，已下载 {(seen = Math.Max(seen, Size(cache))) / 1e6:0} MB / 约 132 MB，已用 {clock.Elapsed.TotalSeconds:0} 秒"), stop);
                 Animate(animator, stage);
                 var lacking = Missing(stage, animator);
                 if (code == 0 && lacking.Count == 0) { why = ""; break; }
@@ -223,9 +224,14 @@ namespace Deepfall
             if (Directory.Exists(to)) { var aside = Path.Combine(Path.GetDirectoryName(to)!, ".x-" + Id()); Directory.Move(to, aside); Remove(aside); }
             Directory.Move(from, to);
         }
+        static long Size(string dir)
+        {
+            try { return Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return 0; }   // a file npm moved meanwhile: the next second counts it
+        }
         static void Remove(string dir) { try { Directory.Delete(dir, true); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } }
         static string Id() => Guid.NewGuid().ToString("N").Substring(0, 8);
-        static string Sha256(string file)
+        public static string Sha256(string file)
         {
             using var f = File.OpenRead(file);
             using var sha = SHA256.Create();

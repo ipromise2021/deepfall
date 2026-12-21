@@ -39,6 +39,9 @@ namespace Deepfall
         public string Appearance = "bluebell";
         public bool MascotAnimate = true;
         public PetPlace MascotPos = new PetPlace();
+        // Start at sign-in as the user last chose in the installed app: on from the first start, off only by its switch.
+        // Kept through an uninstall, which removes the Run entry, so an install again puts it back. Unknown in older files.
+        public bool? StartAtSignIn;
         public static Prefs Load(string? path = null) { try { return JsonConvert.DeserializeObject<Prefs>(File.ReadAllText(path ?? Paths.Prefs)) ?? new Prefs(); } catch { return new Prefs(); } }
         public void Save(string? path = null) { try { File.WriteAllText(path ?? Paths.Prefs, JsonConvert.SerializeObject(this, Formatting.Indented)); } catch (IOException) { } }
     }
@@ -66,11 +69,16 @@ namespace Deepfall
         public const string Plugin = "dsh-flash-control";
         static readonly string[] Sections = { "dependencies", "devDependencies", "optionalDependencies" };
 
+        // The package's SHA-256 (first 16), written beside the install once it is in: a repair at the same version
+        // with a changed package reinstalls too. Gone with node_modules whenever that is cleared.
+        public const string Stamp = ".deepfall-plugin.sha";
+
         // True when the plugin has to be installed, with the way already cleared.
-        public static bool Prepare(string profile, string store, string version)
+        public static bool Prepare(string profile, string store, string version, string? sha = null)
         {
             var modules = Path.Combine(profile, "node_modules");
-            if (Installed(modules) == version && File.Exists(Path.Combine(modules, Plugin, "lib", "index.js")) && !FromOtherStore(modules, store) && Stale(profile, false).Count == 0) return false;
+            var stamp = Path.Combine(modules, Stamp);
+            if (Installed(modules) == version && (sha == null || File.Exists(stamp) && File.ReadAllText(stamp) == sha) && File.Exists(Path.Combine(modules, Plugin, "lib", "index.js")) && !FromOtherStore(modules, store) && Stale(profile, false).Count == 0) return false;
             if (Directory.Exists(modules)) Directory.Delete(modules, true);
             var lockfile = Path.Combine(profile, "pnpm-lock.yaml");
             if (File.Exists(lockfile)) File.Delete(lockfile);

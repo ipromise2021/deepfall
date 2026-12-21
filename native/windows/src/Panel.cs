@@ -149,8 +149,15 @@ namespace Deepfall
             Say("准备中…"); Prep = "准备中…";
             host.Start();
             Toggle(true);
+            // Start at sign-in in the installed app as last chosen; a file from before the choice was kept takes what is set now.
+            if (Autostart.Installed)
+            {
+                prefs.StartAtSignIn ??= !prefs.Onboarded || Autostart.On;
+                if (prefs.StartAtSignIn == true && !Autostart.On) Autostart.Set(true);
+            }
             // The first start: connect the account, then the shortcut.
-            if (!prefs.Onboarded) { prefs.Onboarded = true; prefs.Save(); if (Autostart.Installed) Autostart.Set(true); OpenSettings("account"); }
+            if (!prefs.Onboarded) { prefs.Onboarded = true; OpenSettings("account"); }
+            prefs.Save();
             var later = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
             later.Tick += async (_, __) => { later.Interval = TimeSpan.FromHours(6); try { await Updates.Check(); } catch { } };
             later.Start();
@@ -480,6 +487,7 @@ namespace Deepfall
             return true;
         }
         public string HotkeyText => prefs.Hotkey;
+        public void SetAutostart(bool on) { Autostart.Set(on); prefs.StartAtSignIn = on; prefs.Save(); }
         public void RestartHost() { hostUp = false; phase = "off"; Say("正在重启后台…"); host.Restart(); }
         public void CancelPrepare() => host.Cancel();
         public void Quit()
