@@ -1,9 +1,9 @@
 <h1 align="center">Deepfall</h1>
 
-<h3 align="center">专为 DeepSeek 优化的开源版 macOS Skydive</h3>
+<h3 align="center">专为 DeepSeek 打造的开源桌面 AI 助手 · Mac 和 Windows 双端</h3>
 
 <p align="center">
-  按一下 <kbd>⌥</kbd> + <kbd>空格</kbd>，说句话。DeepSeek Flash 看着你的屏幕，跨应用替你把事做完。
+  按一下 <kbd>⌥</kbd> + <kbd>空格</kbd>（Windows 是 <kbd>Alt</kbd> + <kbd>空格</kbd>），说句话或打几个字。DeepSeek Flash 看着你的屏幕，跨应用替你把事做完。
 </p>
 
 <p align="center">
@@ -15,21 +15,25 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Deepfall-macOS%20%E6%9C%80%E6%96%B0%E7%89%88%20.dmg-0A84FF?style=for-the-badge&logo=apple&logoColor=white" height="56" alt="下载最新版 Deepfall（.dmg）"></a>
+  <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-macOS%20.dmg%20%C2%B7%20%E7%BA%A6%209.2%20MB-0A84FF?style=for-the-badge&logo=apple&logoColor=white" height="48" alt="下载 Mac 版（.dmg，约 9.2 MB）"></a>
+  <a href="https://github.com/kingcharleslzy-ai/deepfall/releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows%20.exe%20%C2%B7%20%E7%BA%A6%2020%20MB-0078D4?style=for-the-badge" height="48" alt="下载 Windows 版（.exe，约 20 MB）"></a>
   <br>
-  <sub>约 9.2 MB · 打开发布页，点里面的 <code>.dmg</code> 文件</sub>
+  <sub>两个按钮都打开同一个发布页：Mac 点 <code>Deepfall-版本号.dmg</code>，Windows 点 <code>Deepfall-Setup-win-x64.exe</code>（另有约 12 MB 免安装便携版）</sub>
   <br>
-  <sub>Windows 10／11（x64）：同一发布页里的 <code>Deepfall-Setup-win-x64.exe</code>，见 <a href="#windows-版">Windows 版</a>；首次运行若提示“Windows 已保护你的电脑”，点「更多信息 → 仍要运行」</sub>
+  <sub>Windows 首次运行若提示“Windows 已保护你的电脑”，点「更多信息 → 仍要运行」，见 <a href="#windows-版">Windows 版</a></sub>
 </p>
 
 <p align="center">
   <a href="README.en.md"><strong>English</strong></a>　·　<a href="#安装">安装</a>　·　<a href="#权限和隐私">隐私</a>　·　<a href="#常见问题">常见问题</a>　·　<a href="CHANGELOG.md">更新记录</a>　·　<a href="https://github.com/kingcharleslzy-ai/deepfall/issues/new">反馈</a>
 </p>
 
-- **苹果官方公证，双击直开。** 安装包带 Apple Developer ID 签名并通过苹果公证，下载后双击就能打开，不用终端，也不用管理员权限。
-- **Apple 芯片和 Intel 都支持。** 一个约 9.2 MB 的通用安装包，macOS 15.4 及以上的 Mac 都能装。
+- **Mac 和 Windows 都是原生应用。** Mac 版是带 Apple Developer ID 签名、经苹果公证的 `.dmg`，约 9.2 MB，Apple 芯片和 Intel 通用；Windows 10／11（x64）安装包约 20 MB，也有约 12 MB 的免安装便携版。双击就装，不用终端，也不用管理员权限。
+- **国内不开代理也能装好。** 第一次准备后台、安装扩展时，它先各试几秒官方源和国内公共镜像（npmmirror），从快的那个下，下不动自动换，每个文件都按锁定清单校验。
 - **专为 DeepSeek Flash 调优的中文桌控。** 中文界面，直接说中文就行；只围着这一个模型打磨：点得准、跑得快，你一接手它就让。
-- **Windows 10／11 也能用。** 从 0.20.0 起同时提供 Windows 版（x64）安装包，同一套桌控、语音和桌宠蓝铃。
+- **干活过程看得见，随时能改口、能叫停。** 标题栏实时显示模型对这一步的说明和「第 N 步 · 已用 X 秒」；再说一句就按新要求接着做，说“停”或点“停止”就停。
+- **可选一键「办公文档直编」。** 在新手引导或设置里一键装上、一键卸掉，批量改点名的 Word、Excel、PPT 文件时直接在文件层改完；不装也照常在应用界面里操作，不占主安装包。
+- **桌宠蓝铃，或者极简胶囊。** 默认桌面上住着原创桌宠蓝铃：干活时跟着每一步换动作，在她头顶来回轻蹭会撸头撒花，拖到屏幕边会躲猫猫，3 分钟没动静就盖被子睡着、不再耗电；不想要就右键一键切回低调的极简胶囊。
+- **本机运行，克制透明。** 小窗和后台之间只走私有管道，不开任何监听端口；密钥存在 Mac 钥匙串或 Windows 凭据管理器里；不想让它碰的应用放进禁止名单；模型调用走你自己的 DeepSeek API Key，用多少付多少。
 
 <p align="center">
   <img src="assets/hero-demo.gif" width="800" alt="Deepfall 实拍动图：在屏幕顶部的小窗里让它设一个闹钟，它自己打开“时钟”，把时间改成上午 8:30、标签填“产品评审”，保存后在小窗里回报结果">
@@ -51,7 +55,7 @@
 
 做到一半想改主意？直接再说一句“换成青岛，保留这张图”，它会停稳、重新看窗口，按新要求接着做。说“停”“停下”“取消”就是叫停。
 
-**最新 0.21.0**：Windows 安装包从约 243 MB 瘦到约 20 MB，便携包约 12 MB，瘦身超 91%，运行环境改为第一次打开时再联网下载；Mac 和 Windows 在国内不开代理也能顺利装好，自动在官方源和国内公共镜像里挑快的那个，下不动自动换；设置页和新手引导里可以一键装上或卸掉「办公文档直编（Word / Excel / PPT）」扩展；后台引擎升到 DSH 0.3.0-rc.4、Node 26.15.1、pnpm 11.29.1，办公扩展用 Python 3.14.11；操作代码默认 30 秒超时，不再卡死；标题栏实时显示模型这一步在做什么和「第 N 步 · 已用 X 秒」；Mac 修好了重启后台，语音 6 秒没收到声音会收麦并提示，新手引导可以一键授权桌面、文稿、下载文件夹（可选）。[全部更新记录 →](CHANGELOG.md)
+**最新 0.21.0**：Windows 安装包从约 243 MB 瘦到约 20 MB（便携包约 12 MB，瘦身超 91%），运行环境改为第一次打开时再下载；Mac 和 Windows 国内不开代理都能装好；「办公文档直编（Word / Excel / PPT）」可在设置和新手引导里一键装卸；标题栏实时显示每一步在做什么和「第 N 步 · 已用 X 秒」；后台引擎升到 DSH 0.3.0-rc.4、Node 26.15.1；操作代码默认 30 秒超时，不再卡死；Mac 修好了重启后台，语音 6 秒没收到声音会关麦并提示，新手引导可以一键授权桌面、文稿、下载文件夹（可选）。[全部更新记录 →](CHANGELOG.md)
 
 <p align="center">
   <img src="assets/v019-bluebell-light.png" width="48%" alt="浅色主题：桌面上坐着蓝发女仆装、带鱼尾的小桌宠蓝铃，她头顶弹出白色磨砂玻璃输入条，里面写着“想让我帮你做什么？”，右边是发送和麦克风按钮">
@@ -64,7 +68,7 @@
 
 - **说人话就行。** 按快捷键直接开口，或点一下小窗打字。Chrome、WPS、Finder 和其他桌面应用，它自己点、自己输、自己核对。
 - **不跟你抢鼠标。** 你在别的应用里动鼠标、滚动、打字，它照常干活；你一碰它正在操作的那个应用，它立刻停手让给你，等你停手 3 秒，重新看一遍窗口再接着做。
-- **下载即用，不动你的环境。** 一个约 9.2 MB 的 `.dmg`，拖进“应用程序”双击打开，新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
+- **下载即用，不动你的环境。** Mac 是一个约 9.2 MB 的 `.dmg`，拖进“应用程序”双击打开；Windows 是一个约 20 MB 的安装包，双击装好。新手引导自动装好后台。独立后台、独立数据目录、零监听端口，日常 DSH 里的插件、钩子和补丁它一概不加载。
 
 <p align="center">
   <img src="assets/09-hero-workspace.png" width="100%" alt="Deepfall 实拍：屏幕顶部的小窗显示“执行中”和红色“停止”按钮，下方浏览器正在自动搜索资料">
@@ -103,7 +107,14 @@ Deepfall 自带一个无界面的专用 [DeepSeek Harness](https://github.com/de
 
 ## 安装
 
-Mac 版支持 macOS 15.4 及以上，Apple Silicon 和 Intel 双架构。无需管理员权限，无需先安装 DSH、Homebrew 或 Node.js。Windows 版见下面的 [Windows 版](#windows-版)。
+两端都无需管理员权限，无需先安装 DSH、Homebrew 或 Node.js。全部安装包都在同一个[最新发布页](https://github.com/kingcharleslzy-ai/deepfall/releases/latest)：
+
+| 你的电脑 | 下载这个 | 大小 |
+| --- | --- | --- |
+| Mac（macOS 15.4+，Apple 芯片或 Intel） | `Deepfall-版本号.dmg`，见[方式一](#方式一推荐零终端下载-dmg) | 约 9.2 MB |
+| Mac，习惯用终端 | 一行命令，见[方式二](#方式二命令行安装) | — |
+| Windows 10／11（x64） | `Deepfall-Setup-win-x64.exe`，见 [Windows 版](#windows-版) | 约 20 MB |
+| Windows，不想安装 | 便携版 `DeepfallApp-win-Portable.zip` | 约 12 MB |
 
 ### 方式一（推荐，零终端）：下载 `.dmg`
 
@@ -234,7 +245,7 @@ Deepfall 的后台由系统（`launchd`）托管，经已签名的 `Deepfall` �
 Deepfall 免费开源。模型调用走你自己的 DeepSeek 账号或 API Key，可能产生费用。
 
 **要先装 DSH、Node.js 或别的插件吗？**
-不用。下载 `.dmg` 打开后，新手引导会装好它自己需要的一切，新 Mac 也能直接用。
+不用。Mac 下载 `.dmg`、Windows 下载安装包，打开后新手引导会装好它自己需要的一切，新电脑也能直接用。
 
 **第一次装后台特别慢（比如在国内网络）？**
 第一次安装要下载后台组件，视网络 1～5 分钟。Mac 和 Windows 都会先各试几秒官方源和国内公开镜像（npmmirror），从快的那个下，下不动自动换另一个，不用开代理，也不用改 `~/.npmrc`。装的版本都按锁定清单逐个校验，和官方源一字不差。想固定先用哪个，打开前设环境变量 `DEEPFALL_MIRROR=npmmirror` 或 `DEEPFALL_MIRROR=official`，另一个仍会兜底。已经装好的后台再次打开时直接沿用，不重新下载；新的没装全，旧的照常用。

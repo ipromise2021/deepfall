@@ -5,7 +5,7 @@ This file is the engineering contract for contributors and coding agents. Read i
 
 ## 1. 定位与核心原则
 
-- **是什么**：Deepfall 是面向 macOS 的原生桌面控制应用（`Deepfall.app`）。它跑在一个独立、无界面的 DSH（DeepSeek Harness）进程里，用 DeepSeek Flash 操作用户眼前的应用，目标是接近实时桌面代理的速度和尽量简洁的体验。
+- **是什么**：Deepfall 是面向 macOS 和 Windows 的原生桌面控制应用（Mac 是 `Deepfall.app`，Windows 是 `native/windows` 下的托盘应用）。它跑在一个独立、无界面的 DSH（DeepSeek Harness）进程里，用 DeepSeek Flash 操作用户眼前的应用，目标是接近实时桌面代理的速度和尽量简洁的体验。
 - **先复用，后自写**：优先使用 DSH 官方内置能力（`dsh-base`、`dsh-cua`、`dsh-speech-to-text-deepseek`、`dsh-config-editor`、`dsh-tool-document` 等）和 macOS 原生框架。DSH 或系统已经提供的能力，不在本仓重造。
 - **不打单应用补丁**：不为某一个应用写特例分支。问题出在通用环节（读窗口、定位、输入、核对）就在通用环节修一次。
 - **授权模型**：默认且唯一的一次总授权，加一份由用户手动维护的禁止名单（`src/blocklist.ts`）。没有逐应用确认弹窗，不要加回来。Deepfall 自己的窗口永远排除在可操作范围之外。
