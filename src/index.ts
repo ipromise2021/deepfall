@@ -45,7 +45,7 @@ const officeLib = fileURLToPath(new URL('../src', import.meta.url))
 const pluginVersion: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const skinsDir = fileURLToPath(new URL('../skins/', import.meta.url))
 const officeRule = '默认在应用界面里完成。仅在用户未限定操作方式时，点名或已打开的 docx、xlsx、pptx 要批量改、排版（加粗、列表、样式）、排序、批量填列、算公式或跨文件汇总时，用 bash 跑 PYTHONPATH="$DSH_OFFICE_LIB" "$DSH_OFFICE_PYTHON"（含 python-docx、openpyxl、python-pptx、pypdf）在文件层一次改完；只在眼前文档末尾加一两行、可能中途改口或文档还没存盘时，留在界面里写并 ⌘S。'
-  + '文件层用原话或窗口标题里的文件名只经 mdfind -name 确认路径，不扫描用户文件夹；桌面、文稿、下载里的点名文件也直接处理，被系统拒绝就留在界面里完成；文件开着先 ⌘S 存盘再改；一段脚本改完：Word 用 dfoffice 的 insert_after 插段、set_list 编号，Excel 合计写公式如 =SUM(...)，末尾 dfoffice.show(路径) 打印磁盘真实内容，回复只依据它；改完用 dfOpen 让应用重新读入。已有 PDF 用 pypdf 读取、合并；新做的 PDF 文字要能选中、复制，不拿截图拼。'
+  + '文件层用原话或窗口标题里的文件名只经 mdfind -name 确认路径，不扫描用户文件夹；桌面、文稿、下载里的点名文件也直接处理，被系统拒绝就留在界面里完成；文件开着先 ⌘S 存盘再改；一段脚本改完：Word 用 dfoffice 的 insert_after 插段、set_list 编号，Excel 合计写公式如 =SUM(...)，末尾 dfoffice.show(路径) 打印磁盘真实内容，回复只依据它；改完用 dfOpen 让应用重新读入。'
 
 // DSH provides the platform API guidance. This private session adds its own
 // short rules instead of the full computer-use skill, whose foreground and
