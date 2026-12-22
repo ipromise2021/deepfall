@@ -24,6 +24,9 @@
     path: !!js process.env.DEEPFALL_CREDENTIALS_PATH || undefined
 - id: session-title-llm
   disabled: true
+# Deepfall's own settings never need DSH's live reload of hand-edited profile files, which can hold a stop during startup for 5 s.
+- id: hmr
+  disabled: true
 # Bound an idle model connection only; local actions and approvals are not timed.
 - id: llm-deepseek
   config:
