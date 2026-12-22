@@ -797,14 +797,16 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const args = exec.arguments as { method?: string, code?: unknown, description?: unknown, command?: unknown, path?: unknown } | undefined
       const step = exec.name === 'cua' ? String(args?.method) : exec.name
       const [beat, actionKind] = exec.name === program ? programBeat(String(args?.code ?? '')) : [beats[step], acts[step]]
-      const what = exec.name === 'cua' ? '  · ' + args?.method : exec.name === program ? '▷ ' + String(args?.description ?? '执行操作代码')
+      // Flash may still copy the English examples in DSH's tool descriptions, above all with thinking on: only a Chinese line is shown.
+      const said = typeof args?.description === 'string' && /\p{Script=Han}/u.test(args.description) ? args.description.replace(/\s+/g, ' ').trim() : undefined
+      const what = exec.name === 'cua' ? '  · ' + args?.method : exec.name === program ? '▷ ' + (said ?? '执行操作代码')
         : '▷ ' + exec.name + ' ' + String(args?.command ?? args?.path ?? '').slice(0, 160)
       const op = exec.name === 'cua' ? (exec.arguments as { params?: { appHandle?: unknown, windowId?: unknown } }).params : undefined
       if (typeof op?.appHandle === 'string' && typeof op.windowId === 'string') s.aim = op.appHandle + '\n' + op.windowId
       // A top-level call is the next step; its description (DSH's line "shown in the UI") is the progress until the next one.
       if (!exec.parent) {
         s.steps = (s.steps ?? 0) + 1
-        s.said = typeof args?.description === 'string' ? args.description.replace(/\s+/g, ' ').trim() || undefined : undefined
+        s.said = said
       }
       trace(s.agent, { beat: s.said ?? beat ?? (exec.name === 'cua' ? '正在操作…' : '正在处理…'), step: s.steps, kind: 'step', text: scrubHost(what), ...pet(s, actionKind) })
     }

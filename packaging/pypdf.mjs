@@ -22,3 +22,9 @@ for (const [name, version, sha, at] of [
   execFileSync(process.platform === 'win32' ? `${process.env.SystemRoot}\\System32\\tar.exe` : 'tar', ['-xf', whl, '-C', 'src'])
 }
 for (const f of globSync('src/reportlab/fonts/DarkGarden*')) rmSync(f)
+// reportlab's own start-up hook: its STSong-Light is never embedded, so another computer may show other glyphs; the system's Song font is.
+writeFileSync('src/reportlab/local_rl_mods.py', `import os
+from reportlab.pdfbase import cidfonts as c, ttfonts as t
+cid, song = c.UnicodeCIDFont, next(filter(lambda f: os.path.exists(f[0]), (('/System/Library/Fonts/Supplemental/Songti.ttc', 6), ('C:/Windows/Fonts/simsun.ttc', 0))), None)
+c.UnicodeCIDFont = lambda face, *a, **k: t.TTFont(face, song[0], subfontIndex=song[1]) if song and face == 'STSong-Light' else cid(face, *a, **k)
+`)
