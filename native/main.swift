@@ -2197,6 +2197,8 @@ var standardInput = stat()
 let app = NSApplication.shared
 // An installed app newer than the plugin upgrades it before waking anything.
 if fstat(0, &standardInput) != 0 || ![S_IFIFO, S_IFSOCK].contains(standardInput.st_mode & S_IFMT) {
+    // Asked for by a host that stopped before the pipes were joined: nobody opened this app, so wake nothing.
+    if CommandLine.arguments.contains("--deepfall-panel") { exit(0) }
     if Setup.upgradable {
         let delegate = Upgrade()
         app.setActivationPolicy(.accessory)

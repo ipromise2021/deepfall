@@ -64,8 +64,8 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
   let apps: Known[] = []
   let desk: Desk = { order: [] }
   const scans = new Map<string, (text?: string) => void>()
-  // The running panel's pipe folder, also removed when the host stops before the panel's close arrives.
-  let folder: string | undefined
+  // Releases the running panel's pipes, also when the host stops before the panel's close arrives.
+  let release: (() => void) | undefined
   function start() {
     if (process.platform !== 'darwin' && !win) throw Error('顶部悬浮窗仅适用于 Mac。')
     const bundle = win ? own : panelApp()
@@ -85,14 +85,14 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       // Launch Services starts Deepfall.app as its own responsible process, so the
       // microphone grant is Deepfall's, never node's or a terminal's. Two named
       // pipes in a private 0700 folder carry the JSON lines.
-      dir = folder = mkdtempSync(join(tmpdir(), 'deepfall-panel-')); pipes = [join(dir, 'in'), join(dir, 'out')]
+      dir = mkdtempSync(join(tmpdir(), 'deepfall-panel-')); pipes = [join(dir, 'in'), join(dir, 'out')]
       execFileSync('/usr/bin/mkfifo', ['-m', '600', ...pipes])
       const stdin = new Socket({ fd: openSync(pipes[0], constants.O_RDWR), readable: false, writable: true })
       // On macOS a large panel write can fill the FIFO before a socket read
       // event fires. Keep a file read pending so the writer can finish the line.
       const stdout = createReadStream(pipes[1])
       // Its own session: closing the terminal that started the host never hangs it up.
-      app = Object.assign(spawn('/usr/bin/open', ['-n', '-W', '-a', bundle, '--stdin', pipes[0], '--stdout', pipes[1]],
+      app = Object.assign(spawn('/usr/bin/open', ['-n', '-W', '-a', bundle, '--stdin', pipes[0], '--stdout', pipes[1], '--args', '--deepfall-panel'],
         { stdio: 'ignore', detached: true }), { stdin, stdout })
     } else {
       // A folder without the suffix is no app to Launch Services: run its executable on a socket pair.
@@ -131,7 +131,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
         if (child === app) send({ type: 'error', text: error instanceof Error ? error.message : '操作未完成。' })
       })
     })
-    app.once('close', () => {
+    const clean = () => {
       lines.close()
       stdin.destroy()
       // Unblock a pending FIFO open if Launch Services failed before a writer attached.
@@ -140,6 +140,11 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
       }
       stdout.destroy()
       if (dir) rmSync(dir, { recursive: true, force: true })
+      dir = undefined
+    }
+    if (dir) release = clean
+    app.once('close', () => {
+      clean()
       for (const done of scans.values()) done()
       if (app !== child) return
       child = undefined
@@ -198,7 +203,7 @@ export function installPanel(ctx: Context, receive: (message: Message) => Promis
     send({ type: 'quit' })
     child = undefined
     app?.stdin.end()
-    if (folder) rmSync(folder, { recursive: true, force: true })
+    release?.()
   }, 'deepfall: stop floating panel')
   return { send, names: (): ReadonlyMap<string, string> => names, apps: (): readonly Known[] => apps, context: (): Desk => desk, scan, clip, clipRestore, schedule, wallpaper }
 }
