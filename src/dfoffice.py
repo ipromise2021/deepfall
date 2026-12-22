@@ -1,4 +1,5 @@
-"""Deepfall office helpers for the two gaps python-docx leaves; import, don't run."""
+"""Deepfall office helpers for what python-docx and python-pptx leave out, and a bounded read-back; import, don't run."""
+import os, re
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.text.paragraph import Paragraph
@@ -50,22 +51,59 @@ def set_list(doc, pars, ordered=True):
         p_pr.insert(1 if p_pr.find(qn('w:pStyle')) is not None else 0, n)
 
 
-def show(path):
-    """Print what is on disk now: docx paragraphs with 粗/编号 marks, pptx slide texts, or xlsx rows with formula values."""
-    path = str(path)
-    if path.lower().endswith('.pptx'):
-        import pptx
-        for i, slide in enumerate(pptx.Presentation(path).slides, 1):
-            print(i, [s.text_frame.text for s in slide.shapes if s.has_text_frame and s.text_frame.text.strip()])
-    elif path.lower().endswith('.docx'):
-        import docx
-        for i, p in enumerate(docx.Document(path).paragraphs):
-            listed = p._p.find('.//' + qn('w:numId')) is not None or p.style.element.find('.//' + qn('w:numId')) is not None
-            runs = [r for r in p.runs if r.text.strip()]
-            bold = bool(runs) and all(r.bold or (r.bold is None and p.style.font.bold) for r in runs)
-            print(i, '[编号] ' * listed + '[粗] ' * bold + p.text)
-    else:
-        import openpyxl
-        f, v = (openpyxl.load_workbook(path, data_only=d).active for d in (False, True))
-        for row, vals in zip(f.iter_rows(), v.iter_rows(values_only=True)):
-            print(row[0].row, [c.value if not str(c.value).startswith('=') else f'{c.value}' + (f'（值 {x}）' if x is not None else '') for c, x in zip(row, vals)])
+def move_slide(prs, src, dst):
+    """Move slide `src` of python-pptx's `prs` to position `dst` (both from 1), keeping the slide and its links."""
+    ids = prs.slides._sldIdLst
+    if not (0 < src <= len(ids) and 0 < dst <= len(ids)): raise IndexError(f'幻灯片位置要在 1～{len(ids)}：{src} → {dst}')
+    if src != dst: el = ids[src - 1]; ids.remove(el); ids.insert(dst - 1, el)
+
+
+def replace(par, pattern, repl):
+    """Replace `pattern` (text or compiled regex) by `repl` across the runs of the one Word paragraph `par`, keeping what is
+    around each match; returns (count, skipped), skipping untouched a paragraph with a field, picture, link or revision."""
+    runs = par._p.findall(qn('w:r')); ts = [t for r in runs for t in r.findall(qn('w:t'))]; plain = 'pPr r proofErr bookmarkStart bookmarkEnd rPr t lastRenderedPageBreak'
+    if any(c.tag not in {qn('w:' + x) for x in plain.split()} for c in [*par._p, *(c for r in runs for c in r)]): return 0, True
+    ms = [m for m in re.finditer(pattern if isinstance(pattern, re.Pattern) else re.escape(pattern), ''.join(t.text or '' for t in ts)) if m.end() > m.start()]
+    for m in reversed(ms):
+        pos = 0
+        for t in ts:
+            s, e = pos, pos + len(t.text or ''); pos = e
+            if s < m.end() and e > m.start():
+                t.text = t.text[:max(m.start() - s, 0)] + (repl if s <= m.start() else '') + t.text[min(m.end(), e) - s:]
+                t.set(qn('xml:space'), 'preserve')
+    return len(ms), False
+
+
+def show(path, sheet=None, area=None, limit=60):
+    """Print what is on disk now in at most `limit` lines: path, kind and counts; docx paragraphs with 粗/编号/style, pptx slides
+    with font sizes (继承 if unset), pictures and notes, the xlsx `sheet` or `area` ('A1:D20') with formulas, pdf orientations."""
+    path = os.path.abspath(str(path)); kind = path.lower().rsplit('.', 1)[-1]; out = []
+    try:
+        if kind == 'pptx':
+            import pptx
+            slides = pptx.Presentation(path).slides; head = f'pptx {len(slides)} 页'
+            for i, s in enumerate(slides, 1):
+                texts = [f"{x.text_frame.text[:40]}（{'/'.join(sorted({f'{r.font.size.pt:g}' if r.font.size else '继承' for p in x.text_frame.paragraphs for r in p.runs})) or '继承'}）" for x in s.shapes if x.has_text_frame and x.text_frame.text.strip()]
+                out.append(f'{i} id{s.slide_id} {texts} 图{sum(x.shape_type == 13 for x in s.shapes)}' + (f' 备注 {s.notes_slide.notes_text_frame.text[:40]}' if s.has_notes_slide else ''))
+        elif kind == 'docx':
+            import docx
+            doc = docx.Document(path); ps = doc.paragraphs
+            foot = {w for pt in doc.part.package.iter_parts() if 'footer' in str(pt.partname) for x in pt.element.xpath('.//w:instrText/text() | .//w:fldSimple/@w:instr') for w in x.split()[:1]}
+            head = f'docx {len(ps)} 段 {len(doc.tables)} 表 {len(doc.inline_shapes)} 图，页脚域 {sorted(foot) or "无"}'
+            for i, p in enumerate(ps):
+                listed = p._p.find('.//' + qn('w:numId')) is not None or p.style.element.find('.//' + qn('w:numId')) is not None
+                runs = [r for r in p.runs if r.text.strip()]
+                bold = bool(runs) and all(r.bold or (r.bold is None and p.style.font.bold) for r in runs)
+                out.append(f'{i} ' + '[编号] ' * listed + '[粗] ' * bold + f'[{p.style.name}] ' * (p.style.name != 'Normal') + p.text)
+        elif kind == 'pdf':
+            from pypdf import PdfReader
+            pages = PdfReader(path).pages; head = f'pdf {len(pages)} 页'
+            out = [f"{i} {'横' if (p.cropbox.width > p.cropbox.height) != (p.rotation % 180 == 90) else '竖'}向 旋转{p.rotation}" for i, p in enumerate(pages, 1)]
+        else:
+            import openpyxl
+            f, v = (openpyxl.load_workbook(path, data_only=d) for d in (False, True))
+            ws = f[sheet] if sheet else f.active; head = f'xlsx 表 {f.sheetnames}，下面是「{ws.title}」{area or ws.dimensions}，公式后是上次保存时的值（未重算）'
+            for row, vals in zip(*((w[ws.title][area] if area else w[ws.title].iter_rows()) for w in (f, v))):
+                out.append(f'{row[0].row} ' + str([c.value if not str(c.value).startswith('=') else f'{c.value}' + (f'（值 {x.value}）' if x.value is not None else '') for c, x in zip(row, vals)]))
+    except Exception as e: return print(path, '读取失败：', repr(e))
+    print(f'{path} {head}', *[x[:160] + '…' * (len(x) > 160) for x in out[:limit]], *[f'…还有 {len(out) - limit} 行没显示，可加大 limit 或指定 area'] * (len(out) > limit), sep='\n')
