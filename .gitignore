@@ -6,3 +6,5 @@ lib/
 .env.*
 *.log
 dist/
+src/pypdf/
+src/pypdf-*.dist-info/

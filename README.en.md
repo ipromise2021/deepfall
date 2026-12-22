@@ -280,7 +280,7 @@ End the conversation, quit DSH Web and run `dsh plugin --profile web remove dsh-
 
 ## Credits and licenses
 
-Deepfall is community-maintained and independent of DeepSeek and OpenAI. It is inspired by OpenAI Skydive. Thanks to these projects. Their MIT notices are kept in `third-party/` and apply only to their respective upstream materials:
+Deepfall is community-maintained and independent of DeepSeek and OpenAI. It is inspired by OpenAI Skydive. Thanks to these projects. Their license notices are kept in `third-party/` and apply only to their respective upstream materials:
 
 | Project | What Deepfall borrows | License |
 | --- | --- | --- |
@@ -289,5 +289,6 @@ Deepfall is community-maintained and independent of DeepSeek and OpenAI. It is i
 | [Freefall](https://github.com/walidboulanouar/freefall) | Ideas for shortcuts and repeated-action feedback, and the settings window layout | [MIT](third-party/LICENSE.Freefall) |
 | [Peekaboo](https://github.com/steipete/Peekaboo) | Direct menu invoke, path-based navigation in file dialogs, and restoring the clipboard after a temporary write | [MIT](third-party/LICENSE.Peekaboo) |
 | [Cua](https://github.com/trycua/cua) | Menu-bar direct invoke that does nothing when it cannot match | [MIT](third-party/LICENSE.Cua) |
+| [pypdf](https://github.com/py-pdf/pypdf) | The library the office extension uses for existing PDFs, 7.4.2 shipped unmodified with the plugin | [BSD-3-Clause](third-party/LICENSE.pypdf) |
 
 The desktop pet Bluebell is original Deepfall artwork under the same MIT license as the code; see [skins/bluebell/LICENSE-ARTWORK](skins/bluebell/LICENSE-ARTWORK).

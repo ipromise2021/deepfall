@@ -5,7 +5,7 @@ description: Create, read, edit, and validate Word, PowerPoint, and Excel files;
 
 # Office tasks
 
-`document_render`, `document_convert`, and `document_recalculate` become available on the next step; if one is missing later, load `office` again. Bundled Python includes `pypdf` for existing PDFs.
+`document_render`, `document_convert`, and `document_recalculate` become available on the next step; if one is missing later, load `office` again. With the office extension installed (`$DSH_OFFICE_PYTHON` run with `PYTHONPATH="$DSH_OFFICE_LIB"`), `pypdf` is there for existing PDFs; without it, do not count on `pypdf`.
 
 - python-docx, python-pptx, and openpyxl cannot open legacy `.doc`, `.ppt`, or `.xls` files; convert them with `document_convert` first.
 - Word: change text inside runs; assigning `paragraph.text` drops the paragraph's run formatting. Chinese, Japanese, and Korean text needs a `w:eastAsia` font in addition to `run.font.name`.

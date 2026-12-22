@@ -30,6 +30,7 @@
     "third-party/LICENSE.DSH",
     "third-party/LICENSE.Peekaboo",
     "third-party/LICENSE.Cua",
+    "third-party/LICENSE.pypdf",
     "native",
     "packaging/runtime/package.json",
     "packaging/runtime/package-lock.json",
@@ -55,6 +56,7 @@
     "zod": "4.6.6"
   },
   "scripts": {
+    "prepack": "node packaging/pypdf.mjs",
     "build": "rm -rf lib && npm run panel --silent && esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js",
     "build:win": "esbuild src/index.ts --platform=node --target=node24 --bundle --format=esm --outfile=lib/index.js",
     "panel": "b=lib/panel-bundle/Contents && mkdir -p $b/MacOS $b/Resources && cp native/Whale.svg native/AppIcon.icns $b/Resources/ && cp native/Info.plist $b/ && sh packaging/compile-panel.sh $b/MacOS/Deepfall && codesign --force ${DEEPFALL_SIGN_IDENTITY:+--options runtime --timestamp --entitlements native/Deepfall.entitlements} --sign \"${DEEPFALL_SIGN_IDENTITY:--}\" lib/panel-bundle"

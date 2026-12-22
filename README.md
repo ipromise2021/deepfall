@@ -280,7 +280,7 @@ Deepfall 免费开源。模型调用走你自己的 DeepSeek 账号或 API Key�
 
 ## 致谢与许可
 
-Deepfall 由社区独立维护，与 DeepSeek 和 OpenAI 无官方隶属关系，灵感来自 OpenAI Skydive。感谢这些项目，保留的上游 MIT 许可见 `third-party/`，仅适用于各自的上游内容：
+Deepfall 由社区独立维护，与 DeepSeek 和 OpenAI 无官方隶属关系，灵感来自 OpenAI Skydive。感谢这些项目，保留的上游许可见 `third-party/`，仅适用于各自的上游内容：
 
 | 项目 | 借鉴了什么 | 许可 |
 | --- | --- | --- |
@@ -289,5 +289,6 @@ Deepfall 由社区独立维护，与 DeepSeek 和 OpenAI 无官方隶属关系�
 | [Freefall](https://github.com/walidboulanouar/freefall) | 快捷操作、重复动作反馈的思路，设置窗口的布局 | [MIT](third-party/LICENSE.Freefall) |
 | [Peekaboo](https://github.com/steipete/Peekaboo) | 菜单直达、文件对话框按路径跳转、剪贴板临时写入后还原的做法 | [MIT](third-party/LICENSE.Peekaboo) |
 | [Cua](https://github.com/trycua/cua) | 菜单栏直接调用、匹配不上就不动的做法 | [MIT](third-party/LICENSE.Cua) |
+| [pypdf](https://github.com/py-pdf/pypdf) | 办公扩展读写现有 PDF 的库，7.4.2 原样随插件分发 | [BSD-3-Clause](third-party/LICENSE.pypdf) |
 
 桌宠“蓝铃（Bluebell）”是 Deepfall 原创美术，和代码一样用 MIT 协议，见 [skins/bluebell/LICENSE-ARTWORK](skins/bluebell/LICENSE-ARTWORK)。
