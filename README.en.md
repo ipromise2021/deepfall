@@ -36,9 +36,9 @@
 - **Runs on your computer, and stays restrained.** The panel and the background talk over private pipes, with no listening ports. Your key lives in the Mac keychain or Windows Credential Manager. Apps on your block list are off limits. Model calls go through your own DeepSeek API key, so you pay only for what you use.
 
 <p align="center">
-  <img src="assets/hero-demo.gif" width="800" alt="Deepfall screen recording: asked in the panel at the top of the screen to set an alarm, it opens Clock by itself, sets the time to 8:30 AM, labels it 产品评审 (product review), saves, and reports the result in the panel">
+  <img src="assets/hero-demo.gif" width="512" alt="Deepfall 0.21 promo preview: after one sentence, the AI pointer filters, sorts and stars rows on a web page, switches to TextEdit and types, creates a card in Contacts, and steps through =SUM formulas cell by cell in WPS; it also shows Bluebell turning see-through so your mouse stays free, falling asleep after 3 idle minutes, the pet and capsule looks, and the Windows build">
   <br>
-  <sub>Real screen recording: one sentence asks for an alarm in Clock, and Deepfall opens the app, sets the time, fills in the label, saves and reports back. The working part plays at 11× speed; the on-screen caption is Chinese.</sub>
+  <sub>Promo preview, cut from real recordings in a Mac virtual machine, with a Windows clip on a real PC near the end. Some parts are sped up, marked top right. The recorder cannot capture the pointer, so the AI pointer is redrawn from the real action log, as noted bottom left. All demo data is made up; on-screen text is Chinese.</sub>
 </p>
 
 ## What it can actually do
