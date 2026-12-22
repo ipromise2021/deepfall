@@ -290,5 +290,7 @@ Deepfall is community-maintained and independent of DeepSeek and OpenAI. It is i
 | [Peekaboo](https://github.com/steipete/Peekaboo) | Direct menu invoke, path-based navigation in file dialogs, and restoring the clipboard after a temporary write | [MIT](third-party/LICENSE.Peekaboo) |
 | [Cua](https://github.com/trycua/cua) | Menu-bar direct invoke that does nothing when it cannot match | [MIT](third-party/LICENSE.Cua) |
 | [pypdf](https://github.com/py-pdf/pypdf) | The library the office extension uses for existing PDFs, 7.4.2 shipped unmodified with the plugin | [BSD-3-Clause](third-party/LICENSE.pypdf) |
+| [reportlab](https://www.reportlab.com/opensource/) | The library the office extension uses to make PDFs, 5.2.0 shipped with the plugin without its unused DarkGarden font | [BSD-3-Clause](third-party/LICENSE.reportlab) |
+| [charset-normalizer](https://github.com/jawah/charset_normalizer) | A library reportlab needs, 3.5.3 shipped unmodified with the plugin | [MIT](third-party/LICENSE.charset-normalizer) |
 
 The desktop pet Bluebell is original Deepfall artwork under the same MIT license as the code; see [skins/bluebell/LICENSE-ARTWORK](skins/bluebell/LICENSE-ARTWORK).

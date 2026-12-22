@@ -31,6 +31,8 @@
     "third-party/LICENSE.Peekaboo",
     "third-party/LICENSE.Cua",
     "third-party/LICENSE.pypdf",
+    "third-party/LICENSE.reportlab",
+    "third-party/LICENSE.charset-normalizer",
     "native",
     "packaging/runtime/package.json",
     "packaging/runtime/package-lock.json",

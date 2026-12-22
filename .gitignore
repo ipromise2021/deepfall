@@ -8,3 +8,7 @@ lib/
 dist/
 src/pypdf/
 src/pypdf-*.dist-info/
+src/reportlab/
+src/reportlab-*.dist-info/
+src/charset_normalizer/
+src/charset_normalizer-*.dist-info/
