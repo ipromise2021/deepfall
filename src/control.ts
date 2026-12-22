@@ -131,6 +131,8 @@ const shell = win ? 'pwsh' : 'bash'
 // default: one stuck command must not consume the whole task.
 const bashLimit = 15000
 const bashTimeout = `命令 ${bashLimit / 1000} 秒未结束，已终止。确需更久请显式传 timeoutMs。`
+// A file read has no limit of its own and one held an open for 285 s: same limit, except on a folder the user may still be asked about.
+const readTimeout = `读文件 ${bashLimit / 1000} 秒没有返回，已放弃这次读取。不要原样重试，换个办法。`
 // Screenshots a task may hold unread before the oldest all but four are dropped at once (see offload).
 export const offloadCount = (live: number, all: boolean) => all ? live : live >= 64 ? live - 4 : 0
 // Scripting another app raises the system automation prompt nobody can answer.
@@ -813,8 +815,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const s = current
     const args = exec.arguments as { timeoutMs?: unknown, run_in_background?: unknown } | undefined
     if (!s || exec.agent !== s.agent || exec.parent) return next()
-    const fused = exec.name === shell && args?.timeoutMs === undefined && args?.run_in_background !== true
     const touched = /^(?:read|read_image|bash|cua_run_code|document_\w+)$/.test(exec.name) ? foldersOf(args) : []
+    const reading = /^read(?:_image)?$/.test(exec.name)
+    const fused = reading ? touched.every(d => folders.has(d)) : exec.name === shell && args?.timeoutMs === undefined && args?.run_in_background !== true
     const watch = touched.length > 0
     if (!fused && !watch) return next()
     // Same contract as dsh-tool-call-timeout-policy: swap the signal for the
@@ -825,7 +828,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     const upstream = exec.signal
     if (fused) exec.signal = AbortSignal.any([upstream, fuse.signal])
     try {
-      const result = await next()
+      // An open the system holds ignores the signal, so a read is left behind instead of waited for.
+      const result = await (reading ? Promise.race([next(), new Promise<undefined>(ok => fuse.signal.addEventListener('abort', () => ok(undefined)))]) : next())
+      if (!result) return { content: [{ type: 'text', text: readTimeout }], isError: true, error: { message: readTimeout, info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' } } }
       const expired = fuse.signal.aborted && !upstream.aborted
       // A refusal is the system's EPERM on a failed call: not a cancel, a timeout, a sandbox write
       // limit (DSH marks it), an ordinary EACCES, or error words inside a successful output.
