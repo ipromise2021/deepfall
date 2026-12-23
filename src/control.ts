@@ -1245,7 +1245,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         : state && typeof state === 'object' && 'tree' in state && typeof state.tree === 'string' ? state.tree.match(/(?<=\[)\d+(?=\] AXMenuBarItem\b)/g) ?? [] : []
       // A menu or drop-down list takes plain keys while the focus stays on the window it opened from, the last one read here; a
       // real dialog takes the focus. The popup has no title and no window buttons, and is no sheet.
-      const { windows, tree } = state as { windows?: { windowId: string, title: string }[], tree?: string }, last = s.focus.get(op.params.appHandle)
+      const { windows, tree } = (state ?? {}) as { windows?: { windowId: string, title: string }[], tree?: string }, last = s.focus.get(op.params.appHandle)
       const popup = !win && windows?.find(w => w.windowId === op.params.windowId)?.title === '' && !/\bAX(?:Sheet|CloseButton)\b/.test(tree ?? '') &&
         (!last?.windowId || last.windowId === focusedWindowId || !!last.popup)
       s.focus.set(op.params.appHandle, { windowId: op.params.windowId, focusedWindowId, popup, menus })
