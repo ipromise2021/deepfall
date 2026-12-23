@@ -64,10 +64,11 @@ export type Thinking = typeof thinkingLevels[number]
 export const isThinking = (v: unknown): v is Thinking => thinkingLevels.includes(v as Thinking)
 
 // The settings' thinking level, kept like the block list in one DSH storage
-// domain of this profile. Low by default on the Mac: hard tasks finish more often
-// and time out less, while short everyday ones take about 4 seconds longer than
-// with off. Windows has no such setting and stays off. DSH writes the file only
-// once a level is picked, so whoever never picked one follows this default.
+// domain of this profile. Low by default on the Mac: in the 0.22.0 retest the
+// hard tasks passed 24 of 24 runs, against 12 of 24 with off, and short everyday
+// ones took about as long. Windows has no such setting and stays off. DSH writes
+// the file only once a level is picked, so whoever never picked one follows this
+// default.
 const standard: Thinking = win ? 'off' : 'low'
 export function installThinking(ctx: Context) {
   let value = standard
