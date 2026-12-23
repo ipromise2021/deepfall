@@ -4,6 +4,20 @@
 
 What changed for people using Deepfall, newest first. The date under each heading is the release date (UTC), and the link next to it is that release's page with its installers. Versions before 0.14.0 are on the [releases page](https://github.com/kingcharleslzy-ai/deepfall/releases).
 
+## What's new in 0.22.0
+
+<sub>2026-12-23 · [v0.22.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.22.0)</sub>
+
+- **Bluebell and the bar come in three sizes, on the Mac and on Windows.** Settings › Experience has two new rows: small, standard or large for the pet, and compact, standard or roomy for the bar. A click changes it at once and it is remembered after a restart. Peekaboo, head pats and the bar opening beside her work at every size. Until you choose, everything stays at standard, the same size as before.
+- **PDFs, directly.** With the “office documents in place” extension, Deepfall now reads and merges existing PDFs and creates new ones. The libraries come with Deepfall, so they work right after the upgrade with nothing more to download. A new Chinese PDF carries its font inside the file, so it looks the same on another computer.
+- **Quitting or upgrading right after opening no longer hangs (Mac).** Quitting just after a start could leave the background running with a stray panel, and installing a new version just after a start could sit for 5 seconds. Both are fixed. One change comes with it: a configuration file edited by hand now takes effect after Deepfall restarts; the switches in the settings window still apply at once.
+- **One unreadable file no longer sinks the task.** A file read with no result after 15 seconds is given up and the task goes on another way. Waiting for you to answer a system permission prompt does not count.
+- **The low thinking level works better.** The step notes in the bar stay in Chinese, and each step may think for up to 60 seconds instead of 30, so a hard one is less likely to be cut off halfway.
+- **Windows opens sooner after an upgrade.** When an upgrade brings a new engine, the old runtime is removed in the background instead of making you wait for it.
+- **Upgrading on the Mac clears out the old Node.js.** Once the new version is in place, the earlier Node.js it left behind (about 220 MB) is removed.
+- **The downloads are about 3 MB larger,** mostly the PDF libraries: about 12.4 MB for the Mac, about 23 MB for Windows and about 15 MB for the portable build.
+- **Upgrading from 0.21.0 or earlier (Mac):** it finds the new version by itself; click **安装更新** (Install update) once in the prompt, and your account and settings stay as they are.
+
 ## What's new in 0.21.0
 
 <sub>2026-12-21 · [v0.21.0](https://github.com/kingcharleslzy-ai/deepfall/releases/tag/v0.21.0)</sub>
