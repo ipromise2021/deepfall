@@ -8,9 +8,15 @@ final class Setup: ObservableObject {
     enum Install: Equatable { case idle, running, done, failed(String) }
     enum Key: Equatable { case none, checking, saved, rejected(String) }
     static let service = "app.deepfall.api-key"
+    static func hasSavedKey() -> Bool {
+        run("/usr/bin/security", ["find-generic-password", "-s", service, "-a", "Deepfall"]) == 0
+    }
     static let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Deepfall")
+    static var home: URL {
+        agent["DEEPFALL_HOME"].map { URL(fileURLWithPath: $0) } ?? support.appendingPathComponent("home")
+    }
     // The plugin in the profile the login item names, else the default one.
-    static var plugin: String { (agent["DEEPFALL_HOME"] ?? support.appendingPathComponent("home").path) + "/profiles/deepfall/node_modules/dsh-flash-control" }
+    static var plugin: String { home.path + "/profiles/deepfall/node_modules/dsh-flash-control" }
     static var tool: String { plugin + "/bin/deepfall" }
     static func build(_ info: [String: Any]?) -> Int { Int(info?["CFBundleVersion"] as? String ?? "") ?? 0 }
     static let ownBuild = build(Bundle.main.infoDictionary)
@@ -75,7 +81,7 @@ final class Setup: ObservableObject {
         self.bridged = bridged
         install = bridged ? .done : .idle
         // Only asks whether the item exists; reading its value would prompt.
-        if Setup.run("/usr/bin/security", ["find-generic-password", "-s", Setup.service]) == 0 { key = .saved }
+        if Setup.hasSavedKey() { key = .saved }
         if account == nil, key == .saved { account = "key" }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.refresh()

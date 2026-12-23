@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkRoutes, flashProvider, installThinking, isThinking, prepareFlash } from './model.ts'
+import { checkRoutes, flashConnection, flashProvider, installThinking, isThinking, prepareFlash, protectRelayKey } from './model.ts'
 import { installPanel, ownBuild } from './panel.ts'
 import { openPanelSession } from './session.ts'
 import { installControl, unsent } from './control.ts'
@@ -114,6 +114,7 @@ const wallpaperTool = (set: (path: string, signal: AbortSignal) => Promise<strin
 })
 
 export function apply(ctx: Context) {
+  protectRelayKey(ctx)
   let session: Awaited<ReturnType<typeof openPanelSession>> | undefined
   let opening: Promise<Agent> | undefined
   let epoch = 0
@@ -508,10 +509,12 @@ export function apply(ctx: Context) {
   const stale = () => !opening && !!session && (memoDirty || blocklist.list() !== listAt || !!lastDoneAt && Date.now() - lastDoneAt > 10 * 60_000)
     && controller.status(session.agent).phase === 'ready'
   const pushState = async () => {
-    const provider = await flashProvider(ctx).catch(() => undefined)
+    const agent = session?.agent
+    const current = agent && enabled(agent) ? agent.model.current() : undefined
+    const connection = await flashConnection(ctx, current).catch(() => ({ connectionStatus: 'unknown' }))
     // The version this host really loaded, so the panel can tell a stale plugin from its own build, and the
     // package's own skins folder: the built-in pet ships once, here, never inside the app.
-    panel.send({ type:'state', provider, keychain:!!process.env.DEEPSEEK_API_KEY, cua:!!ctx.get('cuaAccess'), thinking:await thinking.get(), pluginVersion, pluginBuild:ownBuild, skinsDir })
+    panel.send({ type:'state', ...connection, keychain:!!process.env.DEEPSEEK_API_KEY, cua:!!ctx.get('cuaAccess'), thinking:await thinking.get(), pluginVersion, pluginBuild:ownBuild, skinsDir })
   }
   const pushPermissions = async () => {
     const state = await ctx.get('cuaAccess')?.systemStatus().catch(() => undefined)

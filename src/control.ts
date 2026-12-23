@@ -21,6 +21,7 @@ import { appNames, discover, helpers, named, program, type Front } from './deskt
 import { instant, knownId, tentative, type Instant } from './instant.ts'
 import { refusal, type Blocklist, type Known } from './blocklist.ts'
 import { expLog, expOn } from './exp-log.ts'
+import { isFlash as flash } from './model.ts'
 import { closedTail, pick, snapshot, teachGate, unmark, type Mark, type Teach } from './teach.ts'
 import { win, winHelpers, winKilling, winLaunching, winOpen, winPick, winScripting } from './win.ts'
 
@@ -114,8 +115,6 @@ const queued = (agent: Agent) => agent.inbox.nextTurn.length > 0 ||
 const pending = '还有条旧指令在排队，先把它移出队列再继续。'
 // A one-tap action is only ever a new task, never a redirect or continuation.
 export const unsent = '手上还有事，这个快捷动作没发出去。'
-const flash = (model?: { provider: string, model: string }) =>
-  model?.model === 'deepseek-flash' && ['deepseek-account', 'deepseek-official'].includes(model.provider)
 const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 
 // Reading, office documents, web lookups and foreground commands stay with
@@ -393,7 +392,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
   function checkReady(agent: Agent) {
     if (agent.status !== 'idle') throw new Error('请先停止当前任务。')
     if (queued(agent)) throw new Error(pending)
-    if (!flash(agent.model.current())) throw new Error('我只认官方的 DeepSeek Flash，麻烦切回去。')
+    if (!flash(agent.model.current())) throw new Error('请选择 Deepfall 设置中的 Flash 模型。')
     if (!ctx.get('cuaPrograms') || !ctx.tools.get(program, agent)) {
       throw new Error('还没打开“自动电脑操作”，开一下我才能动手。')
     }

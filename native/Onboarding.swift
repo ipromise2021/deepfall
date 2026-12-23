@@ -128,14 +128,15 @@ final class Bootstrap: NSObject, NSApplicationDelegate {
 }
 
 // Opened from Finder with the host installed: the login item was started; if no panel shows up within
-// 8 s, say so and offer a retry, the onboarding again, or a copy of what is wrong.
+// the startup deadline, offer a retry, the onboarding again, or diagnostics.
 final class Revive: NSObject, NSApplicationDelegate {
     static var up: Bool {
         let me = ProcessInfo.processInfo.processIdentifier
         return NSRunningApplication.runningApplications(withBundleIdentifier: "app.deepfall.panel").contains { $0.processIdentifier != me }
     }
     var onboarding: Onboarding?
-    private var left = 8
+    private static let startupSeconds = 25
+    private var left = Revive.startupSeconds
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Checked in every run loop mode, so a panel that comes up while the message is open still ends it.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
@@ -155,7 +156,7 @@ final class Revive: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "重新运行新手引导")
         alert.addButton(withTitle: "复制诊断信息")
         switch alert.runModal() {
-        case .alertFirstButtonReturn: _ = Setup.wake(); left = 8
+        case .alertFirstButtonReturn: _ = Setup.wake(); left = Self.startupSeconds
         case .alertSecondButtonReturn:
             Setup.installMainMenu()
             let flow = Onboarding(setup: Setup(bridged: false))

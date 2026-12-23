@@ -36,8 +36,7 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     }()
     static let size = NSSize(width: 720, height: 500)
     private var centre = true
-    // Set once this window saves a key or switches the account source: only then is restarting the obvious next step.
-    @Published var switched = false
+    @Published var accountNote = ""
     // The action being written and the notebook being edited: unsaved work an update must not cut.
     @Published var draft = Act(run: true)
     @Published var actNote = ""
@@ -60,7 +59,7 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
         if let to { pane = to }
         refresh()
         app.emit("settings")
-        if !window.isVisible { switched = false }
+        if !window.isVisible { accountNote = "" }
         Setup.present(window, size: Settings.size, center: &centre)
         setup.watch(true)
     }
@@ -93,14 +92,41 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     var source: String {
-        if host["keychain"] as? Bool == true { return "专用 API Key（已存钥匙串）" }
         switch host["provider"] as? String {
-        case "deepseek-account": return "日常 DSH 登录"
-        case "deepseek-official": return "日常 DSH 登录（其中的 API Key）"
-        default:
-            if !host.isEmpty { return "未连接，请选一种账号来源" }
-            return Setup.agent["DEEPFALL_KEYCHAIN_SERVICE"] == Setup.service ? "专用 API Key（已存钥匙串）" : "日常 DSH 登录"
+        case "deepfall-relay": return "第三方 API"
+        case "deepseek-account": return "DeepSeek 官方 · 日常 DSH 登录"
+        case "deepseek-official":
+            return host["keychain"] as? Bool == true ? "DeepSeek 官方 · 专用 API Key" : "DeepSeek 官方 · 日常 DSH 的 API Key"
+        case nil:
+            return host["connectionStatus"] as? String == "unconfigured" ? "尚未配置" : "未能确认"
+        default: return "当前会话使用其他模型"
         }
+    }
+
+    var connectionStatus: String {
+        if host.isEmpty { return "等待后台状态" }
+        switch host["connectionStatus"] as? String {
+        case "configured": return "已加载凭据"
+        case "key-unavailable": return "读不到中转 API Key"
+        case "credential-unavailable": return "找不到该来源的凭据"
+        case "route-unavailable": return "当前模型配置不可用"
+        case "unconfigured":
+            return Setup.agent["DEEPFALL_KEYCHAIN_SERVICE"] == Setup.service ? "后台读不到官方 API Key，请检查钥匙串权限" : "请配置一种模型来源"
+        default: return "未能读取后台连接状态"
+        }
+    }
+    func useOfficial(_ account: String) {
+        guard busy.isEmpty else { return }
+        guard account == "key" ? Setup.hasSavedKey() : setup.dailyLogin else {
+            accountNote = account == "key" ? "请先验证并保存官方 API Key。" : "请先在日常 DSH 登录 DeepSeek。"
+            return
+        }
+        do { try RelayConfig.disable() }
+        catch { accountNote = "保存模型来源失败，请重试。"; return }
+        accountNote = ""
+        setup.account = account
+        setup.keepAccount = false
+        restart()
     }
     // The host closes its session first and answers `restart`; writing the login
     // item then restarts it with the chosen account, and the new panel reopens here.
@@ -114,7 +140,8 @@ final class Settings: NSObject, ObservableObject, NSWindowDelegate {
             self?.setup.keepAccount = false
             guard !ok else { return }
             UserDefaults.standard.removeObject(forKey: "settings.reopen")
-            self?.busy = "后台没有重启成功，请重试。"
+            self?.busy = ""
+            self?.accountNote = "后台没有重启成功，请重试。"
             self?.app.say("后台没有重启成功，请重试")
         }
     }
@@ -340,8 +367,21 @@ struct SettingsView: View {
 
     @ViewBuilder var account: some View {
         Section {
-            LabeledContent("当前来源") { Text(model.source).foregroundStyle(whaleBlue) }
+            LabeledContent("模型来源") { Text(model.source).foregroundStyle(whaleBlue) }
+            if let id = model.host["modelID"] as? String {
+                LabeledContent("模型 ID") { Text(id).textSelection(.enabled) }
+            }
+            if let gateway = model.host["gateway"] as? String {
+                LabeledContent("中转服务") { Text(gateway).textSelection(.enabled) }
+            }
+            LabeledContent("后台状态") { Text(model.connectionStatus).foregroundStyle(.secondary) }
+            LabeledContent("语音转写") { Text("DeepSeek 官方服务") }
+        } header: { Text("当前后台") } footer: {
+            if model.host["provider"] as? String == "deepfall-relay" {
+                caption("中转服务决定实际使用的账号和额度，请在中转服务中查看。")
+            }
         }
+        RelaySettings(settings: model)
         Section {
             HStack {
                 SecureField("", text: $keyText, prompt: Text("粘贴新的 sk- 开头的 Key（⌘V）")).labelsHidden()
@@ -350,30 +390,29 @@ struct SettingsView: View {
             }
             switch setup.key {
             case .checking: Label("正在向 DeepSeek 免费验证…", systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
-            case .saved: Label("Key 已存入钥匙串，重启后台后生效", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+            case .saved: Label("Key 已存入钥匙串", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
             case .rejected(let why): Label(why, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
             case .none: EmptyView()
             }
+            Button("使用已保存的官方 Key") { model.useOfficial("key") }
+                .disabled(!model.busy.isEmpty || setup.key == .checking)
             Link("去 DeepSeek 平台拿 Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!).font(.callout)
-        } header: { Text("替换 API Key") } footer: { caption("先调一次免费的模型列表接口验证，通过后才写进本机钥匙串。") }
-        .onChange(of: setup.key) { was, now in if was == .checking && now == .saved { model.switched = true } }
+        } header: { Text("官方 API Key") } footer: {
+            caption("验证通过后保存到本机钥匙串。点击「使用已保存的官方 Key」切换模型来源并重启后台。")
+        }
+        .onChange(of: setup.key) { was, now in
+            if was == .checking && now == .saved { keyText = ""; model.accountNote = "" }
+        }
         if setup.dailyLogin {
             Section {
                 LabeledContent {
-                    Button("改用日常 DSH 登录") { setup.account = "daily"; model.switched = true; model.restart() }.disabled(!model.busy.isEmpty)
-                } label: { VStack(alignment: .leading, spacing: 2) { Text("本机已登录日常 DSH"); caption("只复用登录，不读取登录文件内容；钥匙串里的 Key 保留") } }
+                    Button("复用日常 DSH 登录") { model.useOfficial("daily") }.disabled(!model.busy.isEmpty)
+                } label: { VStack(alignment: .leading, spacing: 2) { Text("日常 DSH 已登录"); caption("用于官方服务，保留钥匙串里的 Key") } }
             }
         }
         Section {
-            HStack {
-                caption(model.busy.isEmpty ? "更换账号后将重启 Deepfall 后台，当前对话会结束。" : model.busy)
-                Spacer()
-                if model.switched {
-                    Button("立即重启生效") { model.restart() }.buttonStyle(.borderedProminent).tint(whaleBlue).disabled(!model.busy.isEmpty)
-                } else {
-                    Button("立即重启生效") { model.restart() }.buttonStyle(.bordered).disabled(!model.busy.isEmpty)
-                }
-            }
+            if !model.accountNote.isEmpty { Text(model.accountNote).foregroundStyle(.orange) }
+            caption(model.busy.isEmpty ? "更换账号后将重启 Deepfall 后台，当前对话会结束。" : model.busy)
         }
     }
 

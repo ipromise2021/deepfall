@@ -17,6 +17,48 @@ final class Panel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+final class PanelWhale: NSImageView {
+    var openSettings: () -> Void = {}
+    var move: (Bool) -> Void = { _ in }
+    private var press: (pointer: NSPoint, origin: NSPoint)?
+    private var dragging = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func accessibilityPerformPress() -> Bool { openSettings(); return true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        press = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let press, let window else { return }
+        let pointer = window.convertPoint(toScreen: event.locationInWindow)
+        let dx = pointer.x - press.pointer.x, dy = pointer.y - press.pointer.y
+        if !dragging {
+            guard hypot(dx, dy) >= 4 else { return }
+            dragging = true
+            move(true)
+            NSCursor.closedHand.set()
+        }
+        window.setFrameOrigin(NSPoint(x: press.origin.x + dx, y: press.origin.y + dy))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard press != nil else { return }
+        press = nil
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        if dragging {
+            dragging = false
+            (inside ? NSCursor.openHand : .arrow).set()
+            move(false)
+        } else if inside && event.clickCount == 2 {
+            openSettings()
+        }
+    }
+}
+
 final class Entry: NSTextView {
     var submit: () -> Void = {}
     var cancel: () -> Void = {}
@@ -357,7 +399,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     let blue = brand
     let title = NSButton(), closeButton = CloseButton(), stop = NSButton()
     let send = NSButton(), mic = NSButton()
-    let whale = NSImageView()
+    let whale = PanelWhale()
     let input = Entry(), caption = NSTextView()
     // No fill of its own: the text sits straight on the bar's glass.
     let box = NSScrollView(), transcript = NSScrollView()
@@ -373,9 +415,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     var phase = "ready", detail = "", reply = ""
     var shortcut = "" { didSet { onboarding.setup.hotkey = shortcut } }
     var blocked = [[String: String]]() { didSet { settings.changed() } }
-    // Waking from collapsed picks the screen under the pointer; the panel stays on it while shown.
-    var hidden = true { didSet { if oldValue && !hidden { home = pointerDisplay() } } }
+    // Waking picks the screen under the pointer until the panel has been placed by hand.
+    var hidden = true { didSet { if oldValue && !hidden && panelAnchor == nil { home = pointerDisplay() } } }
     var home: UInt32?
+    var panelAnchor: NSPoint?
+    var draggingPanel = false
     var showReply = false, error = false, finished = false
     var animations: Bool? { didSet { settings.changed() } }
     var flash: Timer?
@@ -454,6 +498,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
+        panel.isMovable = true
         panel.contentView = surface
         surface.addSubview(glass)
         NSApp.appearance = Theme.appearance()
@@ -468,6 +513,19 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         shade.autoresizingMask = [.width, .height]
         glass.addSubview(shade)
         glass.layer?.borderWidth = 1
+        whale.toolTip = "双击打开设置，按住拖动窗口"
+        whale.setAccessibilityElement(true)
+        whale.setAccessibilityRole(.button)
+        whale.setAccessibilityLabel("Deepfall 设置")
+        whale.openSettings = { [weak self] in self?.openSettings() }
+        whale.move = { [weak self] dragging in
+            guard let self else { return }
+            self.draggingPanel = dragging
+            guard !dragging else { return }
+            self.home = self.panel.screen.flatMap(displayNumber)
+            self.panelAnchor = NSPoint(x: self.panel.frame.midX, y: self.panel.frame.maxY)
+            self.render()
+        }
 
         func button(_ b: NSButton, _ icon: String?, _ label: String, _ action: Selector, _ tint: NSColor = ink()) {
             b.isBordered = false
@@ -488,14 +546,12 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             }
             if b === closeButton { surface.addSubview(b) } else { glass.addSubview(b) }
         }
-        button(title, "waveform", "输入指令", #selector(edit), blue)
-        title.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
+        button(title, nil, "输入指令", #selector(edit), blue)
         if let url = Bundle.main.url(forResource: "Whale", withExtension: "svg") {
             whale.image = NSImage(contentsOf: url)
         }
-        whale.setAccessibilityElement(false)
+        if whale.image == nil { whale.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil) }
         glass.addSubview(whale)
-        title.imagePosition = .imageLeading
         title.alignment = .left
         button(stop, nil, "停止", #selector(stopNow), .systemRed)
         button(unmark, nil, "收起标注", #selector(unmarkNow), blue)
@@ -1648,6 +1704,7 @@ final class Deepfall: NSObject, NSApplicationDelegate {
     }
 
     func render() {
+        guard !draggingPanel else { return }
         #if DEEPFALL_SPARKLE
         updates?.settled()
         #endif
@@ -1659,8 +1716,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         wasEmpty = empty
         mascot?.hold(!hidden)
         let pet = mascot?.frame
-        guard !hidden, let screen = pet.flatMap({ p in NSScreen.screens.first { $0.frame.contains(NSPoint(x: p.midX, y: p.midY)) } })
-                ?? NSScreen.screens.first(where: { home != nil && displayNumber($0) == home }) ?? panel.screen ?? NSScreen.main
+        let homeScreen = NSScreen.screens.first { home != nil && displayNumber($0) == home }
+        let petScreen = pet.flatMap { p in NSScreen.screens.first { $0.frame.contains(NSPoint(x: p.midX, y: p.midY)) } }
+        guard !hidden, let screen = (panelAnchor == nil ? petScreen : homeScreen) ?? homeScreen ?? panel.screen ?? NSScreen.main
         else { showDrawer(nil); cards.show(nil, under: .zero, width: 0, parent: panel); panel.orderOut(nil); return }
         let editing = panel.editing
         let running = yieldId != nil || phase == "active" || phase == "stopping" || phase == "blocked"
@@ -1701,9 +1759,11 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             drawerHeight = ceil(lines * line)
         }
         // The input grows downward with its text, one to four lines; beyond that it scrolls.
+        let whaleLeft: CGFloat = 14, whaleWidth: CGFloat = 21
+        let editorLeft = whaleLeft + whaleWidth + 2
         var inputExtra: CGFloat = 0, inputLine: CGFloat = 16
         if editing, let layout = input.layoutManager, let container = input.textContainer {
-            input.setFrameSize(NSSize(width: width - (running ? 81 : 36) - 30 - (whale.image == nil ? 12 : 26), height: input.frame.height))
+            input.setFrameSize(NSSize(width: width - (running ? 81 : 36) - 30 - editorLeft, height: input.frame.height))
             layout.ensureLayout(for: container)
             let line = layout.defaultLineHeight(for: input.font!)
             inputLine = line
@@ -1714,8 +1774,13 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         var frame = NSRect(x: round(screen.frame.midX - width / 2) - 7, y: safeTop - 8 - height, width: width + 14, height: height + 7)
         let padY: CGFloat = 8
         // Beside the pet instead: the bar with its strip and card, above or below it, whole on its screen and clear of it.
-        if let pet {
-            let stack = frame.height + (tracing ? 6 + drawerHeight + 2 * padY : 0) + (card.map { 6 + cards.height($0, width: max(width, 300)) } ?? 0)
+        let stack = frame.height + (tracing ? 6 + drawerHeight + 2 * padY : 0) + (card.map { 6 + cards.height($0, width: max(width, 300)) } ?? 0)
+        if let anchor = panelAnchor {
+            let area = screen.visibleFrame
+            let x = max(area.minX, min(area.maxX - frame.width, anchor.x - frame.width / 2))
+            let top = min(area.maxY, max(area.minY + stack, anchor.y))
+            frame.origin = NSPoint(x: round(x), y: round(top - frame.height))
+        } else if let pet {
             let top = Mascot.anchor(width: frame.width, stack: stack, pet: pet, in: screen.visibleFrame)
             frame.origin = NSPoint(x: round(top.x), y: round(top.y - frame.height))
         }
@@ -1733,11 +1798,6 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         }
         let prompt = pending != nil ? "识别中" : voice.map { !$0.watch.ready ? "准备中…" : $0.gate.speaking ? "在听你说…" : "正在听" } ?? (phase == "active" ? clock : nil) ?? "点击打字"
         let label = yieldId != nil ? idleLabel : notice.isEmpty ? prompt : notice
-        if !finished && !running && !listening, let logo = whale.image {
-            title.image = logo
-        } else {
-            title.image = NSImage(systemSymbolName: finished ? "checkmark.circle.fill" : "waveform", accessibilityDescription: nil)
-        }
         title.setAccessibilityLabel(state + "，" + label)
         title.toolTip = !notice.isEmpty ? notice : detail.isEmpty ? "输入指令" : detail
         let y = height - 31
@@ -1750,22 +1810,21 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         let bold: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: ink()]
         let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: ink(0.83)]
         var shown = state
-        let room = right - 55 - ("   " + label as NSString).size(withAttributes: small).width
+        let room = right - editorLeft - 18 - ("   " + label as NSString).size(withAttributes: small).width
         while beating, shown.count > 2, ("  " + shown as NSString).size(withAttributes: bold).width > room { shown = String(shown.dropLast(2)) + "…" }
         title.lineBreakMode = .byTruncatingTail
-        let heading = NSMutableAttributedString(string: "  " + shown, attributes: bold)
+        let heading = NSMutableAttributedString(string: shown, attributes: bold)
         heading.append(NSAttributedString(string: "   " + label, attributes: small))
         title.attributedTitle = heading
         unmark.frame = NSRect(x: right + 2, y: y + 2, width: 60, height: 24)
-        title.frame = NSRect(x: 14, y: y, width: right - 15, height: 28)
+        whale.frame = NSRect(x: whaleLeft, y: y + 3, width: whaleWidth, height: 22)
+        title.frame = NSRect(x: editorLeft, y: y, width: right - editorLeft - 1, height: 28)
         title.isHidden = editing
         // The bar's title is hidden while typing, so a notice shows in the empty box instead.
         input.placeholder = editing ? notice.isEmpty && teach ? "只教我：想学哪一步？我圈出来你自己点" : notice : ""
         closeButton.frame = NSRect(x: 1, y: height - 16, width: 22, height: 22)
         stop.isHidden = !running
         stop.frame = NSRect(x: width - 49, y: y + 2, width: 42, height: 24)
-        whale.isHidden = !editing
-        whale.frame = NSRect(x: 14, y: y + 8, width: 16, height: 12)
         box.isHidden = !editing
         send.isHidden = !editing
         let micLabel = listening || awaitingPermission ? "关闭麦克风" : "开启连续语音"
@@ -1779,10 +1838,9 @@ final class Deepfall: NSObject, NSApplicationDelegate {
         peek.image = NSImage(systemSymbolName: tracing ? "chevron.up.circle" : "chevron.down.circle", accessibilityDescription: "实时查看操作与代码")
         drawer.isHidden = !tracing
         if editing {
-            let left: CGFloat = whale.image == nil ? 12 : whale.frame.maxX - 4
             // The box shows exactly one to four whole lines; its top and bottom padding is outside it.
             let visible = ceil(inputLine + inputExtra)
-            box.frame = NSRect(x: left, y: y + 23 - visible, width: right - 30 - left, height: visible)
+            box.frame = NSRect(x: editorLeft, y: y + 23 - visible, width: right - 30 - editorLeft, height: visible)
             input.minSize = box.contentSize
             input.setFrameSize(NSSize(width: box.contentSize.width, height: max(input.frame.height, box.contentSize.height)))
             input.scrollRangeToVisible(input.selectedRange())

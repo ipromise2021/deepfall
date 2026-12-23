@@ -24,6 +24,19 @@
     path: !!js process.env.DEEPFALL_CREDENTIALS_PATH || undefined
 - id: session-title-llm
   disabled: true
+- id: llm-pi-ai
+  config:
+    providers: !!js >-
+      process.env.DEEPFALL_RELAY_URL && process.env.DEEPFALL_RELAY_MODEL ? {
+        'deepfall-relay': {
+          api: 'openai-completions',
+          baseURL: process.env.DEEPFALL_RELAY_URL,
+          apiKeyEnv: 'DEEPFALL_RELAY_API_KEY',
+          compat: { thinkingFormat: 'deepseek', supportsDeveloperRole: false },
+          models: [{ id: process.env.DEEPFALL_RELAY_MODEL, input: ['text', 'image'],
+            reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' } }]
+        }
+      } : {}
 # Bound an idle model connection only; local actions and approvals are not timed.
 - id: llm-deepseek
   config:
