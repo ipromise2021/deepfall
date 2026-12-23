@@ -37,6 +37,10 @@ const parts: [string, object?][] = [['tool-bash', { enableRunInBackground: false
   ['tool-web', { fetch: true, searchTimeoutMs: 60000 }], ['tool-skill'], ['tool-document']]
 // Windows: PowerShell in the bash slot; no skill or document tools without the office engine.
 if (win) parts.splice(0, parts.length, ['tool-pwsh', { enableRunInBackground: false }], parts[1]!, parts[2]!)
+// The one line where the model reads about drag: `into` is added to that call by dropHelpers. The setup advice cut here pays for it.
+const cuaText = (text: string) => win ? text : text.replace(/^(- drag\(.*options\?: \{ )(.*)drag between two points of one window\./m,
+  "$1into?: Window, $2drag between two points of this window; with into: otherWindow, to is a pixel of that window's screenshot.")
+  .replace(' Use the Computer Use permission page to grant the helper application Accessibility and Screen Recording permissions in System Settings.', '')
 const compaction: [string, object?][] = [['compaction-basic'],
   ['compaction-tool-result-pruner', { thresholdChars: 8192, headChars: 4096, tailChars: 1024 }]]
 
@@ -69,7 +73,7 @@ export async function openPanelSession(ctx: Context, own: ToolDefinition[] = [],
       agentCtx.systemPrompt.section({ name: persona, order: agentCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), text: teach ? teachIdentity : identity })
       agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
         const assembly = await next()
-        return { ...assembly, sections: assembly.sections.map(s => kept.has(s.name) && !(teach && /^tool:(?!cua_run_code$)/.test(s.name)) || s.retire ? s : { ...s, text: '' }),
+        return { ...assembly, sections: assembly.sections.map(s => kept.has(s.name) && !(teach && /^tool:(?!cua_run_code$)/.test(s.name)) || s.retire ? s.name === 'computer-use:dsh-cua' ? { ...s, text: cuaText(s.text) } : s : { ...s, text: '' }),
           contexts: assembly.contexts.filter(c => contexts.has(c.name)) }
       })
     },
