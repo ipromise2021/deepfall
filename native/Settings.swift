@@ -489,6 +489,13 @@ struct SettingsView: View {
             Picker("主题", selection: Binding(get: { Theme.value }, set: { model.app.setTheme($0) })) {
                 ForEach(Theme.choices, id: \.0) { Text($0.1).tag($0.0) }
             }.pickerStyle(.segmented)
+            Picker("桌宠大小", selection: Binding(get: { model.app.petSize }, set: { model.app.petSize = $0 })) {
+                Text("小").tag("small"); Text("标准").tag("standard"); Text("大").tag("large")
+            }.pickerStyle(.segmented)
+            if model.app.look == "capsule" { caption("现在是极简胶囊，换回蓝铃或皮肤后按这个大小显示") }
+            Picker("悬浮条大小", selection: Binding(get: { model.app.barSize }, set: { model.app.barSize = $0 })) {
+                Text("紧凑").tag("compact"); Text("标准").tag("standard"); Text("宽大").tag("large")
+            }.pickerStyle(.segmented)
             toggle("动起来", "关掉只留静止的一帧；锁屏、低电量、减少动态效果和被挡住时也会自动停下", Binding(get: { model.app.motion }, set: { model.app.motion = $0 }))
             if let m = model.app.lookDir(model.app.look).flatMap(Skin.manifest) {
                 caption("来源：\(m["author"] as? String ?? "未提供")　许可：\(m["license"] as? String ?? "未提供")")

@@ -36,7 +36,7 @@ namespace Deepfall
         {
             Directory.CreateDirectory(root);
             // A run cut short leaves its staging folders, which go, and the download part, which resumes.
-            foreach (var d in Directory.GetDirectories(root, ".s-*").Concat(Directory.GetDirectories(root, ".x-*"))) Remove(d);
+            Discard(Directory.GetDirectories(root, ".s-*").Concat(Directory.GetDirectories(root, ".x-*")).ToArray());
             var node = Path.Combine(root, "node-" + Node);
             if (!File.Exists(Path.Combine(node, "node.exe")) || !File.Exists(Path.Combine(node, @"node_modules\npm\bin\npm-cli.js"))) await FetchNode(root, node, say, stop);
             var source = Path.Combine(app, "runtime");
@@ -45,10 +45,13 @@ namespace Deepfall
             // The same lockfile with a newer animator in the app: only the animator is copied again.
             Animate(animator, dsh);
             if (Missing(dsh, animator).Count > 0) await InstallDsh(node, source, animator, dsh, root, say, stop);
-            // Both ready: an engine update's earlier node-* and dsh-* go aside and away, best effort; one still locked stays for next time.
+            // Both ready: an engine update's earlier node-* and dsh-* go aside at once (a rename) and away in the background, best
+            // effort, so the first start after it does not wait the half minute their 600 MB take; one still locked stays for next time.
+            var old = new List<string>();
             foreach (var d in Directory.GetDirectories(root, "node-*").Concat(Directory.GetDirectories(root, "dsh-*")))
                 if (!string.Equals(d, node, StringComparison.OrdinalIgnoreCase) && !string.Equals(d, dsh, StringComparison.OrdinalIgnoreCase))
-                    try { var aside = Path.Combine(root, ".x-" + Id()); Directory.Move(d, aside); Remove(aside); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+                    try { var aside = Path.Combine(root, ".x-" + Id()); Directory.Move(d, aside); old.Add(aside); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            Discard(old.ToArray());
             return new[] { Path.Combine(node, "node.exe"), dsh };
         }
 
@@ -301,6 +304,8 @@ namespace Deepfall
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return 0; }   // a file npm moved meanwhile: the next second counts it
         }
         static void Remove(string dir) { try { Directory.Delete(dir, true); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } }
+        // Folders already set aside under a name nothing uses: deleted off the start's way; what is left is the next start's.
+        static void Discard(string[] dirs) { if (dirs.Length > 0) Task.Run(() => { foreach (var d in dirs) Remove(d); }); }
         static string Id() => Guid.NewGuid().ToString("N").Substring(0, 8);
         public static string Sha256(string file)
         {

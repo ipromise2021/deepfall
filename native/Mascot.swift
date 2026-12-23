@@ -183,6 +183,9 @@ final class Mascot {
     // the pointer on it, a drag); out of the way of a full-screen window, it is off the screen and still.
     private(set) var dock: Edge?, tucked = false, covered = false
     private var area = CGRect.zero, held = false, hovering = false, dragging = false, tuck: Timer?, watch: Timer?
+    // The size chosen in settings (#618): 0.75, 1 or 1.3125 times the skin's own, 蓝铃's 128 points being 96, 128 or 168.
+    // Its edges, the bar beside it, its head and a rub all go by the size it has; the pull to an edge grows with it.
+    var zoom: CGFloat = 1 { didSet { if zoom != oldValue, skin != nil { fit(); moved() } } }
 
     init(_ dir: URL) {
         self.dir = dir
@@ -253,13 +256,17 @@ final class Mascot {
         guard !closed else { return }
         guard let skin else { return broken() }
         self.skin = skin
-        win.setContentSize(skin.size)
-        pic.frame = view.bounds
-        place()
+        fit()
         if !covered { win.orderFrontRegardless() }
         napAt = now + 180
         start(cue ?? scene)
         moved()
+    }
+    private func fit() {
+        guard let skin else { return }
+        win.setContentSize(NSSize(width: round(skin.size.width * zoom), height: round(skin.size.height * zoom)))
+        pic.frame = view.bounds
+        place()
     }
     // Where the bar goes beside it, the whole pet even while it hides at an edge; none until the skin has loaded
     // or while a full-screen window has it off the screen.
@@ -353,7 +360,7 @@ final class Mascot {
     private func felt(_ p: NSPoint) {
         let t = now
         guard p.y >= view.bounds.midY, base == "idle", cue == nil, !held, !tucked, !lifted, !asleep, t >= petAfter, has("petted") else { rub = []; return }
-        rub = rub.filter { t - $0.0 <= 1.2 } + [(t, p.x)]
+        rub = rub.filter { t - $0.0 <= 1.2 } + [(t, p.x / zoom)]
         guard Mascot.rubbing(rub) else { return }
         (rub, petAfter, napAt) = ([], t + 2.5 + 3, t + 180)
         play("petted", for: 2.5)
@@ -537,8 +544,8 @@ final class Mascot {
         let f = win.frame
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: f.midX, y: f.midY)) }) ?? win.screen,
               let id = displayNumber(screen).map(String.init) else { return }
-        let vf = screen.visibleFrame, edge = Mascot.edge(f, vf, screen.frame, others: Mascot.others(screen), was: dock)
-        let o = edge.map { Mascot.docked(f.origin, f.size, $0, vf, tucked: false) } ?? Mascot.snap(f, vf), d = UserDefaults.standard
+        let vf = screen.visibleFrame, edge = Mascot.edge(f, vf, screen.frame, others: Mascot.others(screen), was: dock, pull: zoom)
+        let o = edge.map { Mascot.docked(f.origin, f.size, $0, vf, tucked: false) } ?? Mascot.snap(f, vf, pull: zoom), d = UserDefaults.standard
         (area, dock, dragging, hovering) = (vf, edge, false, false)
         tuck?.invalidate()
         if edge == nil { win.setFrameOrigin(o) }
@@ -556,20 +563,21 @@ final class Mascot {
         let w = vf.width - size.width - 2 * margin, h = vf.height - size.height - 2 * margin
         return [w > 0 ? Double((o.x - vf.minX - margin) / w) : 0.5, h > 0 ? Double((o.y - vf.minY - margin) / h) : 0.5]
     }
-    // Kept inside the free area, and pulled to an edge within 24 points of it.
-    static func snap(_ f: CGRect, _ vf: CGRect) -> CGPoint {
+    // Kept inside the free area, and pulled to an edge within 24 points of it (`pull` times that for a pet of another size).
+    static func snap(_ f: CGRect, _ vf: CGRect, pull: CGFloat = 1) -> CGPoint {
         func axis(_ v: CGFloat, _ len: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
             let a = lo + margin, b = hi - len - margin
             guard b > a else { return (lo + hi - len) / 2 }
             let c = min(max(v, a), b)
-            return c - a < 24 ? a : b - c < 24 ? b : c
+            return c - a < 24 * pull ? a : b - c < 24 * pull ? b : c
         }
         return CGPoint(x: axis(f.minX, f.width, vf.minX, vf.maxX), y: axis(f.minY, f.height, vf.minY, vf.maxY))
     }
     // The edge a drop lands on: within 24 points of the left, right or top of the free area (32 to stay at the one it
-    // is at), the nearest of them; never one another screen continues past, where the hidden half would show.
-    static func edge(_ f: CGRect, _ vf: CGRect, _ sf: CGRect, others: [CGRect], was: Edge?) -> Edge? {
-        let reach: CGFloat = was == nil ? 24 : 32
+    // is at; `pull` times those for a pet of another size), the nearest of them; never one another screen continues past,
+    // where the hidden half would show.
+    static func edge(_ f: CGRect, _ vf: CGRect, _ sf: CGRect, others: [CGRect], was: Edge?, pull: CGFloat = 1) -> Edge? {
+        let reach: CGFloat = (was == nil ? 24 : 32) * pull
         return [(Edge.left, f.minX - vf.minX), (.right, vf.maxX - f.maxX), (.top, vf.maxY - f.maxY)]
             .filter { $0.1 <= reach && open($0.0, sf, others) }.min { $0.1 < $1.1 }?.0
     }

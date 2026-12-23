@@ -26,6 +26,9 @@ namespace Deepfall
         readonly Skin skin;
         readonly PetPlace place;
         readonly Func<bool> motion, held;
+        // The size chosen in settings (#618): 0.75, 1 or 1.3125 times the skin's own. Its edges, the panel beside it, its head
+        // and a rub go by the size it has; the pull to an edge grows with it.
+        double zoom;
         readonly Image pic = new Image { Stretch = Stretch.Uniform, RenderTransformOrigin = new Point(0.5, 0.5) };
         // Hidden at the top edge it hangs upside down, so its face and eyes peek out; at the left edge its peek is mirrored.
         readonly RotateTransform turn = new RotateTransform();
@@ -52,10 +55,10 @@ namespace Deepfall
         (int x, int y, Native.Rect at)? press;
         IntPtr hwnd;
 
-        public Mascot(string dir, Skin skin, PetPlace place, Func<bool> motion, Func<bool> held, ContextMenu menu)
+        public Mascot(string dir, Skin skin, PetPlace place, Func<bool> motion, Func<bool> held, ContextMenu menu, double zoom = 1)
         {
-            (Dir, this.skin, this.place, this.motion, this.held) = (dir, skin, place, motion, held);
-            Title = "Deepfall 桌宠"; Width = skin.Width; Height = skin.Height; ContextMenu = menu;
+            (Dir, this.skin, this.place, this.motion, this.held, this.zoom) = (dir, skin, place, motion, held, zoom);
+            Title = "Deepfall 桌宠"; Width = Math.Round(skin.Width * zoom); Height = Math.Round(skin.Height * zoom); ContextMenu = menu;
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
             Topmost = true; ShowInTaskbar = false; ShowActivated = false;
             RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.HighQuality);
@@ -121,6 +124,16 @@ namespace Deepfall
         }
 
         public Native.Rect Bounds { get { Native.GetWindowRect(hwnd, out var r); return r; } }
+        // A new size from settings: once the window has it, placed again at its saved share, as after a change of scale.
+        public double Zoom
+        {
+            set
+            {
+                if (value == zoom || closed) return;
+                (zoom, Width, Height) = (value, Math.Round(skin.Width * value), Math.Round(skin.Height * value));
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { if (press == null && !closed) { Place(); Moved?.Invoke(); } }));
+            }
+        }
         int Px(double dip) => (int)Math.Round(dip * VisualTreeHelper.GetDpi(this).DpiScaleX);
         void Move(int x, int y) { Native.SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010); Fade(); }
 
@@ -211,7 +224,7 @@ namespace Deepfall
             var t = Now;
             if (p.Y > ActualHeight / 2 || mood != "idle" || cue != null || held() || tucked || lifted || asleep || t < petAfter || !Has("petted")) { rub.Clear(); return; }
             rub.RemoveAll(s => t - s.t > 1.2);
-            rub.Add((t, p.X));
+            rub.Add((t, p.X / zoom));
             if (!Pet.Rubbing(rub)) return;
             rub.Clear();
             (petAfter, napAt) = (t + 2.5 + 3, t + 180);
@@ -386,10 +399,10 @@ namespace Deepfall
         {
             var r = Bounds;
             var s = Native.MonitorAt((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
-            var (x, y) = Pet.Snap(r, s.work, Px(4), Px(24));
+            var (x, y) = Pet.Snap(r, s.work, Px(4), Px(24 * zoom));
             Move(x, y);
             place.At[s.device] = Pet.Share(x, y, r.Right - r.Left, r.Bottom - r.Top, s.work, Px(4));
-            (place.Screen, place.Edge) = (s.device, Pet.Edge(r, s.work, Px(24)));
+            (place.Screen, place.Edge) = (s.device, Pet.Edge(r, s.work, Px(24 * zoom)));
             Tuck(false);
             Dropped?.Invoke();
             Peek(true);

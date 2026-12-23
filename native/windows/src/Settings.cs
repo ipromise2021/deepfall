@@ -35,9 +35,9 @@ namespace Deepfall
         readonly StackPanel blocked = new StackPanel(), found = new StackPanel();
         readonly Ui.TextBox search = new Ui.TextBox { PlaceholderText = "输入应用名，如 计算器、记事本", Icon = Look.Icon(Ui.SymbolRegular.Search24), Height = 36, VerticalContentAlignment = VerticalAlignment.Center };
         readonly Ui.InfoBar note = new Ui.InfoBar { IsOpen = false, IsClosable = true, Severity = Ui.InfoBarSeverity.Informational, Margin = new Thickness(28, 0, 28, 16) };
-        // The theme as three segments in one track: follow Windows, light, dark.
-        readonly (string choice, RadioButton button)[] themes = new[] { (Theme.Follow, "跟随系统"), (Theme.Light, "浅色"), (Theme.Dark, "深色") }
-            .Select(t => (t.Item1, new RadioButton { Content = t.Item2, GroupName = "theme", Style = Pill(typeof(RadioButton), ToggleButton.IsCheckedProperty, 6), MinWidth = 76 })).ToArray();
+        // The theme as three segments in one track: follow Windows, light, dark; the pet's and the panel's sizes the same way (#618).
+        readonly (string choice, RadioButton button)[] themes = Segments("theme", (Theme.Follow, "跟随系统"), (Theme.Light, "浅色"), (Theme.Dark, "深色")),
+            petSizes = Segments("pet", ("small", "小"), ("standard", "标准"), ("large", "大")), barSizes = Segments("bar", ("compact", "紧凑"), ("standard", "标准"), ("large", "宽大"));
         string? asked;
         // The look: which one, whether it moves, where its pictures come from; an import running keeps its staging folder.
         readonly ComboBox looks = new ComboBox { MinWidth = 200 };
@@ -88,12 +88,14 @@ namespace Deepfall
             ((StackPanel)officeCard.Header!).Children.Add(officeNote);
             guideAct = Act("顺手安装", Office, true);
             guideSkip = Act("暂不安装，立即开始", () => { guide!.Visibility = Visibility.Collapsed; Say("以后随时可在「体验」页一键安装办公文档直编。"); });
+            // The buttons a little apart from the line above them, with the note shown or not.
+            var guideRow = Row(guideAct, guideSkip);
+            guideRow.Margin = new Thickness(0, 8, 0, 0);
             guide = new Ui.Card { Margin = new Thickness(0, 0, 0, 4), Visibility = Visibility.Collapsed, Content = Stack(Header("可选：办公文档直编（Word / Excel / PPT）",
-                "装上后可直接精准排版 Word、写带公式的 Excel、改 PPT，约需 30 秒，以后随时可在「体验」页装卸。等运行环境 1/3～3/3 准备好后点「顺手安装」，也可以跳过直接用"), guideNote, Row(guideAct, guideSkip)) };
+                "装上后可直接精准排版 Word、写带公式的 Excel、改 PPT，约需 30 秒，以后随时可在「体验」页装卸。等运行环境 1/3～3/3 准备好后点「顺手安装」，也可以跳过直接用"), guideNote, guideRow) };
             foreach (var (choice, button) in themes) button.Checked += (_, __) => { if (choice != panel.ThemeChoice) panel.SetTheme(choice); };
-            var track = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(3), BorderThickness = new Thickness(1), Child = Row(themes.Select(t => (UIElement)t.button).ToArray()) };
-            track.SetResourceReference(Border.BackgroundProperty, "ControlFillColorDefaultBrush");
-            track.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
+            foreach (var (choice, button) in petSizes) button.Checked += (_, __) => { if (choice != panel.PetSize) panel.PetSize = choice; };
+            foreach (var (choice, button) in barSizes) button.Checked += (_, __) => { if (choice != panel.BarSize) panel.BarSize = choice; };
 
             Page("general", "常规", Ui.SymbolRegular.Settings24,
                 Card(Ui.SymbolRegular.Keyboard24, "唤醒快捷键", "点一下右边的框，再按新组合，要带 Ctrl 或 Alt", hotkey),
@@ -119,10 +121,12 @@ namespace Deepfall
                 Subtitle("添加应用"), Note("从电脑上的应用里挑，名字与 Windows 显示的一致。"), searchRow, found);
             Page("experience", "体验", Ui.SymbolRegular.Sparkle24,
                 Card(Ui.SymbolRegular.Emoji24, "桌面形象", "蓝铃住在桌面右下角，点它打字、拖它挪地方，拖到左右或上边会躲起来探头；右键是菜单。输入条和回复贴着它弹出", looks),
+                Card(Ui.SymbolRegular.ResizeLarge24, "桌宠大小", "立刻生效；极简胶囊下换回蓝铃或皮肤后按这个大小显示", Track(petSizes)),
+                Card(Ui.SymbolRegular.TextFontSize24, "悬浮条大小", "输入条和回复整体放大或收紧，立刻生效", Track(barSizes)),
                 Card(Ui.SymbolRegular.Play24, "动起来", "关掉只留静止的一帧；锁屏、睡眠、全屏和 Windows 关掉动画效果时也会自动停下", motion),
                 new Ui.CardControl { Icon = Look.Icon(Ui.SymbolRegular.FolderAdd24, 20), Header = Stack(new TextBlock { Text = "皮肤", FontSize = 14 }, source), Content = Row(drop, Act("导入皮肤文件夹…", ImportSkin)),
                     Margin = new Thickness(0, 0, 0, 4), Padding = new Thickness(16, 14, 16, 14) },
-                Card(Ui.SymbolRegular.DarkTheme24, "外观主题", "跟随系统时随 Windows 自动切换", track),
+                Card(Ui.SymbolRegular.DarkTheme24, "外观主题", "跟随系统时随 Windows 自动切换", Track(themes)),
                 Card(Ui.SymbolRegular.CursorClick24, "操作时显示窗口边框和光标动画", "操作软件时窗口边缘亮起边框、光标飞到要点的地方；关掉后只静态标出位置", animations),
                 Card(Ui.SymbolRegular.Mic24, "语音", "点麦克风或按唤醒快捷键开始连续听，停顿约 1.5 秒自动发送；没有麦克风时直接打字", null), officeCard);
             var about = new Ui.Card { Margin = new Thickness(0, 0, 0, 4), Content = Row(Look.Whale(28), Stack(
@@ -178,6 +182,8 @@ namespace Deepfall
             autostart.IsChecked = Autostart.Installed && Autostart.On;
             animations.IsChecked = panel.Animations;
             foreach (var (choice, button) in themes) button.IsChecked = choice == panel.ThemeChoice;
+            foreach (var (choice, button) in petSizes) button.IsChecked = choice == panel.PetSize;
+            foreach (var (choice, button) in barSizes) button.IsChecked = choice == panel.BarSize;
             var stored = Native.ReadSecret(Native.KeyTarget) != null;
             var provider = (string?)panel.State["provider"];
             account.Text = stored ? "已连接：专用 API Key（存在 Windows 凭据管理器）" : provider != null ? "已连接：" + provider : "还没连接 DeepSeek。";
@@ -366,6 +372,15 @@ namespace Deepfall
                 (Control.PaddingProperty, segment ? new Thickness(14, 5, 14, 5) : new Thickness(12, 9, 12, 9)) })
                 style.Setters.Add(new Setter(p, v));
             return style;
+        }
+        static (string choice, RadioButton button)[] Segments(string group, params (string choice, string label)[] items) =>
+            items.Select(t => (t.choice, new RadioButton { Content = t.label, GroupName = group, Style = Pill(typeof(RadioButton), ToggleButton.IsCheckedProperty, 6), MinWidth = 76 })).ToArray();
+        static Border Track((string choice, RadioButton button)[] segments)
+        {
+            var track = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(3), BorderThickness = new Thickness(1), Child = Row(segments.Select(t => (UIElement)t.button).ToArray()) };
+            track.SetResourceReference(Border.BackgroundProperty, "ControlFillColorDefaultBrush");
+            track.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
+            return track;
         }
         static Ui.CardControl Card(Ui.SymbolRegular symbol, string header, string? detail, UIElement? right) =>
             new Ui.CardControl { Icon = Look.Icon(symbol, 20), Header = Header(header, detail), Content = right, Margin = new Thickness(0, 0, 0, 4), Padding = new Thickness(16, 14, 16, 14) };

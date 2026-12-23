@@ -43,6 +43,8 @@ namespace Deepfall
         readonly StackPanel more = new StackPanel { Margin = new Thickness(4, 0, 10, 14), Visibility = Visibility.Collapsed };
         readonly DockPanel statusRow = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         readonly Ui.Button mic, stop;
+        // The card with its shadow margin, scaled whole by the panel's size (#618): WPF lays text and icons out again at that size.
+        readonly Grid shell = new Grid();
         string breath = "";
         bool warned;
         Tray? tray;
@@ -83,7 +85,7 @@ namespace Deepfall
             this.showSignal = showSignal;
             host = new Host(SynchronizationContext.Current!);
             Title = "Deepfall";
-            Width = 520 + 2 * 18; SizeToContent = SizeToContent.Height;
+            SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false;
             FontFamily = Look.Font;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
@@ -117,12 +119,12 @@ namespace Deepfall
             root.Children.Add(more);
             // The shadow sits on its own layer behind the card, so the text never goes through the effect.
             var radius = new CornerRadius(23);
-            var shell = new Grid { Margin = new Thickness(18) };
             shell.Children.Add(Look.Use(Look.Use(new Border { CornerRadius = radius }, Border.BackgroundProperty, Look.Base), UIElement.EffectProperty, Look.Shadow));
             var card = new Border { Child = root, Padding = new Thickness(12, 0, 7, 0), CornerRadius = radius, BorderThickness = new Thickness(1) };
             shell.Children.Add(Look.Use(Look.Use(card, Border.BackgroundProperty, Look.Card), Border.BorderBrushProperty, Look.Edge));
             shell.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed && pet == null) DragMove(); };
             Content = shell;
+            Resize();
             input.TextChanged += (_, __) => hint.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
             input.PreviewKeyDown += OnKey;
             Closing += (_, e) => { e.Cancel = true; Collapse(); };
@@ -392,7 +394,7 @@ namespace Deepfall
             if (dir != null && skin == null) Unreadable(dir);
             else if (skin != null)
             {
-                var p = pet = new Mascot(dir!, skin, prefs.MascotPos, () => prefs.MascotAnimate, () => IsVisible, Menus.Build(this));
+                var p = pet = new Mascot(dir!, skin, prefs.MascotPos, () => prefs.MascotAnimate, () => IsVisible, Menus.Build(this), Prefs.Zoom(Prefs.PetSizes, prefs.MascotSize));
                 p.Clicked += () => Toggle(true);
                 p.Moved += Anchor;
                 p.Dropped += () => prefs.Save();
@@ -418,7 +420,7 @@ namespace Deepfall
             Native.GetWindowRect(hwnd, out var r);
             var p = pet.Target;
             var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-            var inset = (int)Math.Round(18 * scale);
+            var inset = (int)Math.Round(18 * Prefs.Zoom(Prefs.BarSizes, prefs.BarSize) * scale);
             var (x, y) = Pet.Anchor(r.Right - r.Left - 2 * inset, r.Bottom - r.Top - 2 * inset, p, Native.MonitorAt((p.Left + p.Right) / 2, (p.Top + p.Bottom) / 2).work,
                 (int)Math.Round(4 * scale), (int)Math.Round(8 * scale));
             if (x - inset != r.Left || y - inset != r.Top) Native.SetWindowPos(hwnd, IntPtr.Zero, x - inset, y - inset, 0, 0, 0x0001 | 0x0004 | 0x0010);
@@ -428,6 +430,19 @@ namespace Deepfall
         public void SetLook(string look) { prefs.Appearance = look; prefs.Save(); Dress(); settings?.Refresh(); }
         public void ToggleLook() => SetLook(PetOn ? "capsule" : "bluebell");
         public bool Motion { get => prefs.MascotAnimate; set { prefs.MascotAnimate = value; prefs.Save(); pet?.Refresh(); } }
+        // The sizes from settings (#618), at once: the pet's window, and the panel scaled whole, 520 DIP wide at standard.
+        public string PetSize { get => prefs.MascotSize is string v && Prefs.PetSizes.ContainsKey(v) ? v : "standard"; set { prefs.MascotSize = value; prefs.Save(); if (pet != null) pet.Zoom = Prefs.Zoom(Prefs.PetSizes, value); } }
+        public string BarSize { get => prefs.BarSize is string v && Prefs.BarSizes.ContainsKey(v) ? v : "standard"; set { prefs.BarSize = value; prefs.Save(); Resize(); } }
+        void Resize()
+        {
+            var z = Prefs.Zoom(Prefs.BarSizes, prefs.BarSize);
+            // The margin sits outside the transform, so it is scaled here with the window, as the anchor's inset is.
+            (shell.LayoutTransform, shell.Margin) = (z == 1 ? Transform.Identity : new ScaleTransform(z, z), new Thickness(18 * z));
+            // The capsule on screen keeps its centre, wherever it was put; beside the pet, Anchor places it again.
+            var w = (520 + 2 * 18) * z;
+            if (pet == null && IsVisible) Left -= (w - Width) / 2;
+            Width = w;
+        }
         // 看看我在忙啥 from the menu: sent as a typed line would be, leaving any draft in the box.
         public void Glance() => Submit(Pet.GlanceLine, true);
         public bool CanContinue => yieldId != null;
