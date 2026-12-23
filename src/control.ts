@@ -685,7 +685,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     // is resent here once: everything before the first tool-call or visible
     // text is held back, so dropping that attempt has no visible effect.
     step.started ??= Date.now()
-    const budget = options.reasoningEffort === 'off' ? 18000 : options.reasoningEffort === 'low' ? 30000 : 60000
+    const budget = options.reasoningEffort === 'off' ? 18000 : 60000
     const live = () => current === s && s.step === step && !step.signal.aborted
     const expire = () => {
       if (!live()) return
