@@ -9,6 +9,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import * as z from 'zod/mini'
 import type { ZodType } from 'zod'
+import { win } from './win.ts'
 
 const model = 'deepseek-flash'
 const native = new Map([
@@ -63,15 +64,19 @@ export type Thinking = typeof thinkingLevels[number]
 export const isThinking = (v: unknown): v is Thinking => thinkingLevels.includes(v as Thinking)
 
 // The settings' thinking level, kept like the block list in one DSH storage
-// domain of this profile. Off by default: measured 2.6x faster than low and as accurate.
+// domain of this profile. Low by default on the Mac: hard tasks finish more often
+// and time out less, while short everyday ones take about 4 seconds longer than
+// with off. Windows has no such setting and stays off. DSH writes the file only
+// once a level is picked, so whoever never picked one follows this default.
+const standard: Thinking = win ? 'off' : 'low'
 export function installThinking(ctx: Context) {
-  let value: Thinking = 'off'
+  let value = standard
   let domain: { global: { get(): { thinking: Thinking }, set(v: { thinking: Thinking }): Promise<void> }, close(): Promise<void> } | undefined
   const loaded = (async () => {
     const storage = ctx.get('storageDomain')
     if (!storage) return
     const opened = await storage.open(defineDomain({ name: 'deepfall_settings', version: 1, tables: {}, global: {
-      schema: z.object({ thinking: z.enum(thinkingLevels) }) as unknown as ZodType<{ thinking: Thinking }>, initial: { thinking: 'off' } } }))
+      schema: z.object({ thinking: z.enum(thinkingLevels) }) as unknown as ZodType<{ thinking: Thinking }>, initial: { thinking: standard } } }))
     domain = opened as unknown as typeof domain
     value = domain!.global.get().thinking
   })().catch(e => ctx.logger.warn('Deepfall 思考等级读取失败：%s', e))
