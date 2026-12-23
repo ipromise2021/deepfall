@@ -17,7 +17,7 @@ import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { CuaOperation } from '@deepseek-ai/dsh-cua/api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ToolExecutionToken, ToolRunContext, ToolStep } from '@deepseek-ai/dsh-tools'
-import { appNames, discover, helpers, named, program, type Front } from './desktop.ts'
+import { appNames, discover, helpers, dropHelpers, named, program, type Front } from './desktop.ts'
 import { instant, knownId, tentative, type Instant } from './instant.ts'
 import { refusal, type Blocklist, type Known } from './blocklist.ts'
 import { expLog, expOn } from './exp-log.ts'
@@ -91,7 +91,7 @@ type Control = {
   next?: boolean
   needsRead?: boolean
   // menus: ids of the top menu-bar items in the app's newest full read.
-  focus: Map<string, { windowId?: string, focusedWindowId?: string, menus?: string[] }>
+  focus: Map<string, { windowId?: string, focusedWindowId?: string, popup?: boolean, menus?: string[] }>
   selectors: Map<string, string>
   windows: Map<string, string[]>
   // Window rectangles as last listed or read, by app handle and window id; aim: the window the last operation addressed.
@@ -157,6 +157,7 @@ const guarded = ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents'
 const foldersOf = (args: unknown) => { const text = JSON.stringify(args ?? null); return guarded.filter(d => [home, '~', '$HOME'].some(h => text.includes(`${h}/${d}`))) }
 const asking = '若看到系统询问是否允许访问文件夹，请选择；不允许时我会改在界面里完成。'
 const folderDenied = '用户未允许访问该目录，不要重试或换命令绕过，请改在应用界面里完成。'
+const dropHint = '起点或终点不在来源窗口里。要拖进别的窗口或别的软件：await 来源窗口.drag(起点, 终点, { into: 目标窗口 })，起点按来源窗口截图、终点按目标窗口截图写像素，前后台和窗口位置会自动处理。'
 // dfPasteFile's nested paste: deepfall-clip:<file|image>:<absolute path>.
 const clipPrefix = /^deepfall-clip:(file|image):(\/.*)$/s
 const clipRefusal = (path: string) => {
@@ -883,6 +884,24 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     } finally { void wait(600).then(clip.restore) }
   })
 
+  // Mac takes keys per app: a key for a window passed the guard, so it goes to its app. A value written into a text field nobody
+  // is editing only shows there, and the app never takes it: DSH's own focus action puts the cursor in first, with no click and
+  // no key, and the app takes the value once the field is left or the file saved.
+  if (!win) ctx.on('tools/execute', async (exec, next) => {
+    const op = exec.arguments as { method: CuaOperation['method'], params: Record<string, JsonValue> } | undefined
+    if (exec.name !== 'cua' || !exec.parent || current?.agent !== exec.agent || !op) return next()
+    const { windowId, value: _, ...params } = op.params
+    if (keyboard.has(op.method) && windowId) (exec as { arguments: unknown }).arguments = { method: op.method, params }
+    if (op.method === 'setValue') try {
+      const at = windowId ? { ...params, windowId } : params, run = (method: string, more = {}) => exec.definition!.execute({ method, params: { ...at, ...more } }, exec as ToolRunContext)
+      const action = (await run('listActions') as string[]).find(a => /^AX(?:TextField|TextArea|ComboBox)\.AXFocused\.Set$/.test(a))
+      if (action) await run('performAction', { action, argument: true })
+    } catch { /* The value is still written as before. */ }
+    const result = await next()
+    if (op.method === 'drag' && result.isError && result.error.message.includes('outside the latest screenshot')) throw new Error(dropHint)
+    return result
+  })
+
   // After every program that dispatched input, and after a failed program
   // that already addressed a window, read that window in the same persistent
   // sandbox, so the cua object keeps the newest snapshot, and append a bounded
@@ -895,7 +914,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (!s || exec.agent !== s.agent || exec.name !== program || exec.parent || runs.has(exec.token)) return next()
     if (!s.helpers && exec.definition) {
       try {
-        await exec.definition.execute({ code: helpers + appNames(catalog()) + (win ? winHelpers : ''), description: '准备观察助手' }, exec as ToolRunContext)
+        await exec.definition.execute({ code: helpers + appNames(catalog()) + (win ? winHelpers : dropHelpers), description: '准备观察助手' }, exec as ToolRunContext)
         s.helpers = true
       } catch { /* The model's own program still runs; dfFind stays undefined. */ }
     }
@@ -974,6 +993,14 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     if (run && !exec.parent) runs.delete(exec.token)
     let decision = await next()
     if (decision.kind !== 'accept' || decision.value !== undefined) return decision
+    // Once a window was read as a diff, DSH numbers every row of its later whole reads ("\t\t12 AXButton"). Put those back
+    // into the plain "    - [12] AXButton" form here, so every helper, check and program reads one form.
+    const state = exec.name === 'cua' && !result.isError ? result.value as { tree?: unknown } | null : null
+    if (typeof state?.tree === 'string' && /^\t*\d+ AX/m.test(state.tree)) return { kind: 'accept', additionalContexts: decision.additionalContexts,
+      value: { ...state, tree: state.tree.replace(/^(\t*)(\d+) (?=AX)/gm, (_, t: string, id: string) => `${'  '.repeat(t.length)}- [${id}] `) } as JsonValue }
+    // Keys for a window are routed to its app above, so the programs may send them.
+    if (!win && exec.name === 'cua' && !result.isError && (exec.arguments as CuaOperation).method === 'getCapabilities')
+      return { kind: 'accept', additionalContexts: decision.additionalContexts, value: { ...result.value as object, keyboard: ['app', 'window'] } as JsonValue }
     // An error's host stack frames and install paths would carry the local
     // user name into every later request; the model keeps the message and code.
     if (result.isError && current?.agent === exec.agent) {
@@ -1099,7 +1126,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       s.failure = refused
       return refused
     }
-    const p = op.params as { appHandle?: string, elementId?: unknown }
+    const p = op.params as { appHandle?: string, elementId?: unknown, windowId?: string }
     if (isInput(op) && /^com\.apple\.(?:ActivityMonitor|loginwindow)$/.test(blocklist.app(p.appHandle)?.id ?? '')) return killRefusal
     if (/^(?:invoke|performAction|click)$/.test(op.method) && s.focus.get(p.appHandle ?? '')?.menus?.includes(String(p.elementId))) return menuRefusal
     // A long loop can consume the entire program before the next model
@@ -1116,7 +1143,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     // even across program calls.
     if (keyboard.has(op.method) && 'appHandle' in op.params) {
       const target = s.focus.get(op.params.appHandle)
-      if (target?.windowId && target.focusedWindowId && target.windowId !== target.focusedWindowId)
+      const plain = op.method === 'typeText' || op.method === 'pressKey' && !op.params.modifiers?.length
+      const at = win ? undefined : p.windowId, to = at ?? target?.windowId
+      if (to && (target?.focusedWindowId ?? at) && to !== target?.focusedWindowId && !(target?.popup && to === target.windowId && plain))
         return '键盘焦点在另一个窗口，请重新核对目标。'
     }
     if (isInput(op)) {
@@ -1214,7 +1243,12 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
         typeof state.focusedWindowId === 'string' ? state.focusedWindowId : undefined
       const menus = op.params.showDiff === true ? s.focus.get(op.params.appHandle)?.menus
         : state && typeof state === 'object' && 'tree' in state && typeof state.tree === 'string' ? state.tree.match(/(?<=\[)\d+(?=\] AXMenuBarItem\b)/g) ?? [] : []
-      s.focus.set(op.params.appHandle, { windowId: op.params.windowId, focusedWindowId, menus })
+      // A menu or drop-down list takes plain keys while the focus stays on the window it opened from, the last one read here; a
+      // real dialog takes the focus. The popup has no title and no window buttons, and is no sheet.
+      const { windows, tree } = state as { windows?: { windowId: string, title: string }[], tree?: string }, last = s.focus.get(op.params.appHandle)
+      const popup = !win && windows?.find(w => w.windowId === op.params.windowId)?.title === '' && !/\bAX(?:Sheet|CloseButton)\b/.test(tree ?? '') &&
+        (!last?.windowId || last.windowId === focusedWindowId || !!last.popup)
+      s.focus.set(op.params.appHandle, { windowId: op.params.windowId, focusedWindowId, popup, menus })
       // Pair each dispatched batch with just its first read of the same target.
       // Only the same input reaching the same state again counts as a repeat:
       // an unchanged tree alone proves nothing for a canvas or a picture.

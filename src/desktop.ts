@@ -50,8 +50,7 @@ var dfSecret = /AXSecureTextField|密码|口令|验证码|密钥|password|passco
 var dfBrief = (tree, keywords, maxChars) => {
   const max = Math.max(600, Number(maxChars) || 4000)
   const words = [].concat(keywords ?? []).map(k => String(k).toLowerCase()).filter(Boolean)
-  // A numbered read (tab depth, "12 AXButton") takes the plain "  - [12] AXButton" form.
-  const raw = String(tree).replace(/^(\t*)(\d+) (?=AX)/gm, (_, t, id) => "  ".repeat(t.length) + "- [" + id + "] ").split("\n").filter(l => l.trim() && !dfSecret.test(l))
+  const raw = String(tree).split("\n").filter(l => l.trim() && !dfSecret.test(l))
   const depth = raw.map(l => l.match(/^\s*/)[0].length >> 1)
   const rows = raw.map((l, i) => " ".repeat(Math.min(depth[i], 10)) + l.trim()
     .replace(/ (?:expanded=false|selection=\[\d+,\d+\]|selectionWritable=true|subrole=AX(?:Landmark\w+|EmptyGroup)|url="[^"]*")/g, "").slice(0, 160))
@@ -95,8 +94,8 @@ var dfReadPage = async (win, { from = 0 } = {}) => {
     let web = -1, skip = -1, line = ""
     const flush = () => { if (line.trim()) out.push(line.trim()); line = "" }
     for (const row of tree.split("\n")) {
-      const m = row.match(/^(\s*)(?:- )?(?:\[\d+\] |\d+ )?(AX\w+)(.*)$/); if (!m) continue
-      const d = m[1].replace(/\t/g, "  ").length, role = m[2]
+      const m = row.match(/^(\s*)- (?:\[\d+\] )?(AX\w+)(.*)$/); if (!m) continue
+      const d = m[1].length, role = m[2]
       if (web >= 0 && d <= web) { web = -1; flush() }
       if (skip >= 0 && d <= skip) skip = -1
       if (role === "AXWebArea") { if (web < 0) web = d; continue }
@@ -236,24 +235,24 @@ var dfDialog = async (app, path, menuPath) => {
   const existed = !guarded && !!(await fs.stat(path).catch(() => undefined))
   if (!guarded && !existed && !(await fs.stat(path.replace(/\/[^/]*$/, "") || "/").catch(() => undefined))?.isDirectory())
     return inspect("目录不存在：" + path.replace(/\/[^/]*$/, "") + "，未发任何按键。")
-  const read = () => app.getAccessibilityTree({ details: true, maxDepth: 6 }), panel = t => /\bid="(?:save|open)-panel"/.test(t)
-  const fields = t => t.split("\n").filter(l => /^\s*- \[\d+\] AX(?:TextField|ComboBox)\b[^\n]*valueWritable=true/.test(l))
+  const read = () => app.getAccessibilityTree({ details: true, maxDepth: 6 }), panel = t => /\bid="(?:(?:save|open)-panel|GoToWindow)"/.test(t)
+  // The Go to Folder field carries the same system identifier in every app. File rows are writable fields too, so counting fields misreads it.
+  const field = t => t.split("\n").find(l => /\bid="PathTextField"/.test(l))
   let tree = await read()
   if (!panel(tree) && menuPath) {
     if (await dfMenu(app, menuPath) !== true) return
     for (let i = 0; i < 12 && !panel(tree = await read()); i++) await pause(250)
   }
   if (!panel(tree)) return inspect("没有打开的系统存储或打开面板（应用自绘的对话框请在对话框里直接操作），未发任何按键。")
-  const before = fields(tree).length
-  if (!(await app.pressKey("g", ["command", "shift"])).dispatched) throw Error("前往文件夹快捷键没有派发成功，请读取窗口核对。")
-  let go
-  for (let i = 0; i < 6 && !go; i++) { await pause(250); const f = fields(tree = await read()); go = f.length > before && f.find(l => /\bfocused\b/.test(l)) }
+  let go = field(tree)
+  if (!go && !(await app.pressKey("g", ["command", "shift"])).dispatched) throw Error("前往文件夹快捷键没有派发成功，请读取窗口核对。")
+  for (let i = 0; i < 6 && !go; i++) { await pause(250); go = field(tree = await read()) }
   if (!go) throw Error("没有出现前往文件夹输入框，请读取窗口核对。")
   const id = go.match(/\[(\d+)\]/)[1]
   if (!(await app.setValue(id, path)).dispatched) { await app.pressKey("a", ["command"]); await app.typeText(path) }
   await app.pressKey("return")
   let closed = false
-  for (let i = 0; i < 6 && !closed; i++) { await pause(250); closed = fields(tree = await read()).length <= before }
+  for (let i = 0; i < 6 && !closed; i++) { await pause(250); closed = !field(tree = await read()) }
   if (!closed) { await app.pressKey("escape"); return inspect("无法切换到该路径，请确认目录存在：" + path + "。已关闭前往框，面板保持原样。") }
   await app.pressKey("return")
   for (let i = 0; i < 20 && panel(tree); i++) { await pause(250); tree = await read() }
@@ -362,6 +361,8 @@ var dfOpen = async (query, path, quiet) => {
     "。返回 [应用, 窗口]，窗口 " + shown.windowId + "「" + shown.title.slice(0, 100) + "」：\n" + await dfFind(w, [], 4000))
   return [app, w]
 }
+// Top-level names are not on globalThis by themselves; a program looking there took the helpers for missing.
+Object.assign(globalThis, { dfFind, dfReadPage, dfMenu, dfDialog, dfPasteFile, dfOpen })
 `
 
 // Installed apps by every name the panel read (localized as Finder shows it, bundle and file names), folded like the
@@ -407,3 +408,36 @@ export function openApp(query: string) {
   // Kept as dfApp and dfWin, so the next line can go on in the same window (#574).
   return `var [dfApp, dfWin] = await dfOpen(${JSON.stringify(query)})\n`
 }
+
+// DSH drags only between two points of one window, and the drop lands in the frontmost window at that screen point. For
+// drag(from, to, { into }) the other window comes to the front, the source slides under the drop point without changing size,
+// so nothing in it reflows, and slides back afterwards.
+export const dropHelpers = String.raw`
+if (!cua.dfGet) { cua.dfGet = cua.getApp; cua.getApp = async (...args) => {
+  const app = await cua.dfGet(...args), get = app.getWindow, pause = ms => new Promise(r => setTimeout(r, ms))
+  app.getWindow = async id => {
+    const w = await get(id), drag = w.drag
+    w.dfRect = async () => (await app.getWindows()).find(x => x.windowId === id)?.bounds
+    w.dfFront = async () => { await w.getAccessibilityTree({ maxDepth: 1 }); await w.performAction("0", "AXRaise"); await app.activate() }
+    w.drag = async (from, to, { into, ...options } = {}) => {
+      if (!into || into.windowId === id) return drag(from, to, options)
+      if (!into.dfRect) throw Error("into 要传 getWindow 得到的目标窗口对象。")
+      const size = async v => options.relative ? { width: 1000, height: 1000 } : v.getScreenshot()
+      const move = async (x, y) => { await w.getAccessibilityTree({ maxDepth: 1 }); await w.performAction("0", "AXWindow.AXPosition.Set", { x, y })
+        await dfSettle(async () => { const r = await w.dfRect(); return !!r && Math.abs(r.x - x) < 2 && Math.abs(r.y - y) < 2 }, 1500) }
+      await into.dfFront()
+      const home = await w.dfRect(), goal = await into.dfRect(), shot = await size(into)
+      if (!home || !goal || !(to[0] >= 0 && to[1] >= 0 && to[0] < shot.width && to[1] < shot.height)) throw Error("来源或目标窗口不在屏幕上，或终点不在目标窗口的截图里，没有拖动。")
+      const x = goal.x + to[0] * goal.width / shot.width, y = goal.y + to[1] * goal.height / shot.height
+      const under = (at, start, length) => Math.min(Math.max(start, at - length + 8), at - 8)
+      const left = under(x, home.x, home.width), top = under(y, home.y, home.height), moved = left !== home.x || top !== home.y
+      if (moved) await move(left, top)
+      const now = await w.dfRect(), own = await size(w)
+      try { return await drag(from, [Math.round((x - now.x) * own.width / now.width), Math.round((y - now.y) * own.height / now.height)], options) }
+      finally { if (moved) await pause(700).then(() => move(home.x, home.y)).catch(() => {}) }
+    }
+    return w
+  }
+  return app
+} }
+`
