@@ -157,6 +157,9 @@ const guarded = ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents'
 const foldersOf = (args: unknown) => { const text = JSON.stringify(args ?? null); return guarded.filter(d => [home, '~', '$HOME'].some(h => text.includes(`${h}/${d}`))) }
 const asking = '若看到系统询问是否允许访问文件夹，请选择；不允许时我会改在界面里完成。'
 const folderDenied = '用户未允许访问该目录，不要重试或换命令绕过，请改在应用界面里完成。'
+const unfocused = '键盘焦点在另一个窗口，请重新核对目标。'
+// An open menu or drop-down list may get these; a shortcut would go to the window behind it.
+const plainKey = (op: { method: string, params: object }) => op.method === 'typeText' || op.method === 'pressKey' && !(op.params as { modifiers?: unknown[] }).modifiers?.length
 const dropHint = '起点或终点不在来源窗口里。要拖进别的窗口或别的软件：await 来源窗口.drag(起点, 终点, { into: 目标窗口 })，起点按来源窗口截图、终点按目标窗口截图写像素，前后台和窗口位置会自动处理。'
 // dfPasteFile's nested paste: deepfall-clip:<file|image>:<absolute path>.
 const clipPrefix = /^deepfall-clip:(file|image):(\/.*)$/s
@@ -884,14 +887,20 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     } finally { void wait(600).then(clip.restore) }
   })
 
-  // Mac takes keys per app: a key for a window passed the guard, so it goes to its app. A value written into a text field nobody
-  // is editing only shows there, and the app never takes it: DSH's own focus action puts the cursor in first, with no click and
-  // no key, and the app takes the value once the field is left or the file saved.
+  // Mac takes keys per app: a key for a window goes to its app once the app itself, asked now, says that window has the focus,
+  // or is the window the open menu came from. An app-wide read leaves the control numbers of window reads valid.
+  // A value written into a text field nobody is editing only shows there, and the app never takes it: DSH's own focus action
+  // puts the cursor in first, with no click and no key, and the app takes the value once the field is left or the file saved.
   if (!win) ctx.on('tools/execute', async (exec, next) => {
     const op = exec.arguments as { method: CuaOperation['method'], params: Record<string, JsonValue> } | undefined
     if (exec.name !== 'cua' || !exec.parent || current?.agent !== exec.agent || !op) return next()
     const { windowId, value: _, ...params } = op.params
-    if (keyboard.has(op.method) && windowId) (exec as { arguments: unknown }).arguments = { method: op.method, params }
+    if (keyboard.has(op.method) && windowId) {
+      const last = current?.focus.get(String(params.appHandle))
+      const now = await exec.definition!.execute({ method: 'getState', params: { appHandle: params.appHandle, maxDepth: 1 } }, exec as ToolRunContext) as { focusedWindowId?: string } | null
+      if (now?.focusedWindowId !== windowId && !(last?.popup && last.windowId === windowId && last.focusedWindowId === now?.focusedWindowId && plainKey(op))) throw new Error(unfocused)
+      ;(exec as { arguments: unknown }).arguments = { method: op.method, params }
+    }
     if (op.method === 'setValue') try {
       const at = windowId ? { ...params, windowId } : params, run = (method: string, more = {}) => exec.definition!.execute({ method, params: { ...at, ...more } }, exec as ToolRunContext)
       const action = (await run('listActions') as string[]).find(a => /^AX(?:TextField|TextArea|ComboBox)\.AXFocused\.Set$/.test(a))
@@ -1141,12 +1150,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
     // Mac keys are sent to the focused window of the app. Keep DSH's
     // native control and snapshot checks, and reject a known focus conflict
     // even across program calls.
-    if (keyboard.has(op.method) && 'appHandle' in op.params) {
+    if (keyboard.has(op.method) && 'appHandle' in op.params && (win || !p.windowId)) {
       const target = s.focus.get(op.params.appHandle)
-      const plain = op.method === 'typeText' || op.method === 'pressKey' && !op.params.modifiers?.length
-      const at = win ? undefined : p.windowId, to = at ?? target?.windowId
-      if (to && (target?.focusedWindowId ?? at) && to !== target?.focusedWindowId && !(target?.popup && to === target.windowId && plain))
-        return '键盘焦点在另一个窗口，请重新核对目标。'
+      if (target?.windowId && target.focusedWindowId && target.windowId !== target.focusedWindowId && !(target.popup && plainKey(op)))
+        return unfocused
     }
     if (isInput(op)) {
       if ('appHandle' in op.params) s.target = s.selectors.get(op.params.appHandle) ?? s.target
