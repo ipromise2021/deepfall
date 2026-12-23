@@ -84,7 +84,7 @@ def show(path, sheet=None, area=None, limit=60):
             slides = pptx.Presentation(path).slides; head = f'pptx {len(slides)} 页'
             for i, s in enumerate(slides, 1):
                 texts = [f"{x.text_frame.text[:40]}（{'/'.join(sorted({f'{r.font.size.pt:g}' if r.font.size else '继承' for p in x.text_frame.paragraphs for r in p.runs})) or '继承'}）" for x in s.shapes if x.has_text_frame and x.text_frame.text.strip()]
-                out.append(f'{i} id{s.slide_id} {texts} 图{sum(x.shape_type == 13 for x in s.shapes)}' + (f' 备注 {s.notes_slide.notes_text_frame.text[:40]}' if s.has_notes_slide else ''))
+                out.append(f'{i} id{s.slide_id} {texts} 图{sum(x.shape_type == 13 for x in s.shapes)}' + (f' 备注 {s.notes_slide.notes_text_frame.text[:40]}' if s.has_notes_slide and s.notes_slide.notes_text_frame else ''))
         elif kind == 'docx':
             import docx
             doc = docx.Document(path); ps = doc.paragraphs
@@ -103,7 +103,8 @@ def show(path, sheet=None, area=None, limit=60):
             import openpyxl
             f, v = (openpyxl.load_workbook(path, data_only=d) for d in (False, True))
             ws = f[sheet] if sheet else f.active; head = f'xlsx 表 {f.sheetnames}，下面是「{ws.title}」{area or ws.dimensions}，公式后是上次保存时的值（未重算）'
-            for row, vals in zip(*((w[ws.title][area] if area else w[ws.title].iter_rows()) for w in (f, v))):
+            left, top, right, bottom = openpyxl.utils.cell.range_boundaries(area) if area else (None,) * 4
+            for row, vals in zip(*(w[ws.title].iter_rows(top, bottom, left, right) for w in (f, v))):
                 out.append(f'{row[0].row} ' + str([c.value if not str(c.value).startswith('=') else f'{c.value}' + (f'（值 {x.value}）' if x.value is not None else '') for c, x in zip(row, vals)]))
     except Exception as e: return print(path, '读取失败：', repr(e))
     print(f'{path} {head}', *[x[:160] + '…' * (len(x) > 160) for x in out[:limit]], *[f'…还有 {len(out) - limit} 行没显示，可加大 limit 或指定 area'] * (len(out) > limit), sep='\n')
