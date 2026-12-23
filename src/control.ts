@@ -797,8 +797,9 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const args = exec.arguments as { method?: string, code?: unknown, description?: unknown, command?: unknown, path?: unknown } | undefined
       const step = exec.name === 'cua' ? String(args?.method) : exec.name
       const [beat, actionKind] = exec.name === program ? programBeat(String(args?.code ?? '')) : [beats[step], acts[step]]
-      // Flash may still copy the English examples in DSH's tool descriptions, above all with thinking on: only a Chinese line is shown.
-      const said = typeof args?.description === 'string' && /\p{Script=Han}/u.test(args.description) ? args.description.replace(/\s+/g, ' ').trim() : undefined
+      // Flash may still copy the English examples in DSH's tool descriptions, above all with thinking on: only a mainly Chinese line is shown (an English one may hold a Chinese file name).
+      const note = typeof args?.description === 'string' ? args.description.replace(/\s+/g, ' ').trim() : ''
+      const said = (note.match(/\p{Script=Han}/gu)?.length ?? 0) > (note.match(/[a-z]+/gi)?.length ?? 0) ? note : undefined
       const what = exec.name === 'cua' ? '  · ' + args?.method : exec.name === program ? '▷ ' + (said ?? '执行操作代码')
         : '▷ ' + exec.name + ' ' + String(args?.command ?? args?.path ?? '').slice(0, 160)
       const op = exec.name === 'cua' ? (exec.arguments as { params?: { appHandle?: unknown, windowId?: unknown } }).params : undefined
