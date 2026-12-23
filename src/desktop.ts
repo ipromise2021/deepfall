@@ -411,7 +411,8 @@ export function openApp(query: string) {
 
 // DSH drags only between two points of one window, and the drop lands in the frontmost window at that screen point. For
 // drag(from, to, { into }) the other window comes to the front, the source slides under the drop point without changing size,
-// so nothing in it reflows, and slides back afterwards.
+// so nothing in it reflows, and slides back afterwards. The other window's newest picture is shown last, so the read after the
+// program is not of the source, which a drop leaves unchanged.
 export const dropHelpers = String.raw`
 if (!cua.dfGet) { cua.dfGet = cua.getApp; cua.getApp = async (...args) => {
   const app = await cua.dfGet(...args), get = app.getWindow, pause = ms => new Promise(r => setTimeout(r, ms))
@@ -433,8 +434,9 @@ if (!cua.dfGet) { cua.dfGet = cua.getApp; cua.getApp = async (...args) => {
       const left = under(x, home.x, home.width), top = under(y, home.y, home.height), moved = left !== home.x || top !== home.y
       if (moved) await move(left, top)
       const now = await w.dfRect(), own = await size(w)
-      try { return await drag(from, [Math.round((x - now.x) * own.width / now.width), Math.round((y - now.y) * own.height / now.height)], options) }
-      finally { if (moved) await pause(700).then(() => move(home.x, home.y)).catch(() => {}) }
+      const out = await drag(from, [Math.round((x - now.x) * own.width / now.width), Math.round((y - now.y) * own.height / now.height)], options).finally(() => pause(700).then(() => moved && move(home.x, home.y)).catch(() => {}))
+      await into.getScreenshot().then(shot => inspect("拖放后的目标窗口：", shot), () => {})
+      return out
     }
     return w
   }
