@@ -281,29 +281,43 @@ const macPick = String.raw`
 // read: the program itself read this window after its last input, the baseline an unchanged diff is against.
 export function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[], read?: boolean) {
   return helpers + String.raw`
-await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed, read, cap }) => {${win ? winPick : macPick}  const target = windowId ? await app.getWindow(windowId) : app
+await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed, read, cap }) => {${win ? winPick : macPick}  let target = windowId ? await app.getWindow(windowId) : app
   const known = (globalThis.dfKnown ??= {})[appHandle] ?? listed
   // Read until two diffs in a row agree, at most cap ms. A window of the same app that appears
   // meanwhile (a form, a panel) is read instead. One changed diff is the whole change since the action.
-  let added, diff, moves = 0
+  let added, diff, bare, closed, moves = 0
+  const look = () => target.getAccessibilityTree({ showDiff: true, maxElements: 400 }), say = v => { if (closed) inspect(closed); return inspect(v) }
+  // The window just used is gone, as a menu or dialog is once used: the app is read instead, which is its focused window. Gone
+  // means missing from the whole list, which still holds hidden windows and those on another Space.
+  const swap = all => {
+    if (!windowId || all.some(w => w.windowId === windowId)) return
+    windowId = undefined; target = app; moves = bare ? moves : 0
+    return closed = "刚才的窗口已关闭，以下是这个软件现在的窗口："
+  }
+  // A long menu's own window, or one about to close, has an empty tree: the app's is read, then that window once more, since
+  // the next key asks which window was read last.
+  const back = () => bare && !closed && app.getWindow(windowId).then(w => w.getAccessibilityTree()).catch(() => {})
   const settled = await dfSettle(async i => {
-    const wins = (await app.getWindows()).filter(w => w.isOnScreen && w.onCurrentSpace !== false)
+    const all = await app.getWindows(), wins = all.filter(w => w.isOnScreen && w.onCurrentSpace !== false)
     globalThis.dfKnown[appHandle] = wins.map(w => w.windowId)
     added = known && wins.find(w => !known.includes(w.windowId) && w.windowId !== windowId && w.bounds.width >= 160 && w.bounds.height >= 120)
+    swap(all)
     if (added || failed) return true
-    const d = await target.getAccessibilityTree({ showDiff: true, maxElements: 400 }), quiet = /^There has been no change/.test(d)
+    let d = await look().catch(async e => { if (swap(await app.getWindows())) return look(); throw e })
+    if (windowId && !bare && !closed && (!d.trim() || all.some(w => w.windowId === windowId && !w.title) && !(await target.getAccessibilityTree().catch(() => "")).trim())) { bare = true; target = app; d = await look() }
+    const quiet = /^There has been no change/.test(d)
     if (!quiet) { moves++; diff = d }
-    return i > 0 && quiet
-  }, cap)
+    return i > 0 && quiet && !(bare && !moves && !closed)
+  }, cap).finally(back)
   if (added) try { return inspect("新窗口 " + added.windowId + "「" + added.title.slice(0, 60) + "」：\n" + await dfFind(await app.getWindow(added.windowId), [], limit)) } catch {}
   if (!failed) {
-    if (pixel && windowId && (pixel > 1 || !moves)) try { const shot = await target.getScreenshot(); inspect(note); return inspect(shot) } catch {}
-    if (!moves) return inspect(read ? "程序读取之后画面没有再变化。" : "画面未变化：动作后控件树与动作前相同。")
-    if (moves === 1 && settled && diff.length <= limit && !/^Accessibility tree truncated/m.test(diff)) return inspect(diff)
+    if (pixel && windowId && (pixel > 1 || !moves)) try { const shot = await (bare && !closed ? await app.getWindow(windowId) : target).getScreenshot(); inspect(note); return say(shot) } catch {}
+    if (!moves && !closed) return inspect(read ? "程序读取之后画面没有再变化。" : "画面未变化：动作后控件树与动作前相同。")
+    if (moves === 1 && settled && diff.length <= limit && !/^Accessibility tree truncated/m.test(diff)) return say(diff)
     // No baseline to compare (first read, new frame, cut or unreadable): the host sent the whole current tree; summarize it, no second read.
-    if (moves === 1 && settled && !/^The following is a diff/.test(diff)) return inspect(dfBrief(diff, [], limit))
+    if (moves === 1 && settled && !/^The following is a diff/.test(diff)) return say(dfBrief(diff, [], limit))
   }
-  inspect((settled || failed ? "" : "画面在 " + cap + " 毫秒内一直在变，以下是最新状态：\n") + await dfFind(target, [], limit))
+  say((settled || failed ? "" : "画面在 " + cap + " 毫秒内一直在变，以下是最新状态：\n") + await dfFind(target, [], limit).finally(back))
 })(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed, pixel, note: shotNote, listed, read, cap: settleLimit })})
 `
 }
@@ -906,7 +920,8 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const action = (await run('listActions') as string[]).find(a => /^AX(?:TextField|TextArea|ComboBox)\.AXFocused\.Set$/.test(a))
       if (action) await run('performAction', { action, argument: true })
     } catch { /* The value is still written as before. */ }
-    const result = await next()
+    // The request gets its window back: what follows records, and reads back, the window the key went to.
+    const result = await next().finally(() => { (exec as { arguments: unknown }).arguments = op })
     if (op.method === 'drag' && result.isError && result.error.message.includes('outside the latest screenshot')) throw new Error(dropHint)
     return result
   })
