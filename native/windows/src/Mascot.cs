@@ -387,7 +387,7 @@ namespace Deepfall
             {
                 var (x, y) = Pet.Origin(at, w, h, last.work, Px(4));
                 Move(x, y);
-                Peek(true);
+                if (!held() && !IsMouseOver) Peek(true);
                 return;
             }
             var main = screens.FirstOrDefault(s => s.primary);
