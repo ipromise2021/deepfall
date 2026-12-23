@@ -275,6 +275,7 @@ const macPick = String.raw`
   if (alive.length !== 1) return
   const app = await cua.getApp(String(alive[0].pid))
   if (app.appHandle !== appHandle) return
+  const whole = true, rest = () => app // Read once a window is gone or empty: the app itself, which is its focused window.
 `
 // pixel 1: the last input went to a coordinate and nothing was shot since, so an
 // unchanged tree gets the window's screenshot; 2: this task already screenshot the window, so it does anyway.
@@ -287,11 +288,10 @@ await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, liste
   // meanwhile (a form, a panel) is read instead. One changed diff is the whole change since the action.
   let added, diff, bare, closed, moves = 0
   const look = () => target.getAccessibilityTree({ showDiff: true, maxElements: 400 }), say = v => { if (closed) inspect(closed); return inspect(v) }
-  // The window just used is gone, as a menu or dialog is once used: the app is read instead, which is its focused window. Gone
-  // means missing from the whole list, which still holds hidden windows and those on another Space.
-  const swap = all => {
+  // The window just used, a menu or a dialog, is gone once the whole list, hidden windows and other Spaces included, lacks it.
+  const swap = async all => {
     if (!windowId || all.some(w => w.windowId === windowId)) return
-    windowId = undefined; target = app; moves = bare ? moves : 0
+    target = await rest(all); windowId = undefined; moves = bare ? moves : 0
     return closed = "刚才的窗口已关闭，以下是这个软件现在的窗口："
   }
   // A long menu's own window, or one about to close, has an empty tree: the app's is read, then that window once more, since
@@ -301,10 +301,10 @@ await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, liste
     const all = await app.getWindows(), wins = all.filter(w => w.isOnScreen && w.onCurrentSpace !== false)
     globalThis.dfKnown[appHandle] = wins.map(w => w.windowId)
     added = known && wins.find(w => !known.includes(w.windowId) && w.windowId !== windowId && w.bounds.width >= 160 && w.bounds.height >= 120)
-    swap(all)
+    await swap(all)
     if (added || failed) return true
-    let d = await look().catch(async e => { if (swap(await app.getWindows())) return look(); throw e })
-    if (windowId && !bare && !closed && (!d.trim() || all.some(w => w.windowId === windowId && !w.title) && !(await target.getAccessibilityTree().catch(() => "")).trim())) { bare = true; target = app; d = await look() }
+    let d = await look().catch(async e => { if (await swap(await app.getWindows())) return look(); throw e })
+    if (whole && windowId && !bare && !d.trim()) { bare = true; target = app; d = await look() }
     const quiet = /^There has been no change/.test(d)
     if (!quiet) { moves++; diff = d }
     return i > 0 && quiet && !(bare && !moves && !closed)

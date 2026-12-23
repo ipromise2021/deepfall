@@ -48,4 +48,6 @@ export const winPick = String.raw`
   const app = globalThis.dfApps?.[appHandle]
   if (!app) return
   if (!(await app.getWindows().then(() => true, () => false))) return inspect("目标应用的窗口读不到了，可能已经退出；这一步的结果未核实，不要重放。")
+  // DSH reads no whole app here: once a window is gone, the app's first window on screen is read. An empty one is left to its screenshot.
+  const whole = false, rest = all => { const w = all.find(w => w.isOnScreen); return w ? app.getWindow(w.windowId) : app }
 `
