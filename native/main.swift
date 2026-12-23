@@ -1835,7 +1835,8 @@ final class Deepfall: NSObject, NSApplicationDelegate {
             log.minSize = drawer.contentSize
             if toggled || running { log.scrollToEndOfDocument(nil) }
         }
-        cards.show(card, under: NSPoint(x: frame.minX + face.minX, y: (drawerWin.isVisible ? drawerWin.frame : panel.frame).minY), width: cardWidth, parent: panel)
+        // A card wider than the bar moves left rather than off the screen.
+        cards.show(card, under: NSPoint(x: min(frame.minX + face.minX, screen.visibleFrame.maxX - Mascot.margin - cardWidth), y: (drawerWin.isVisible ? drawerWin.frame : panel.frame).minY), width: cardWidth, parent: panel)
     }
     func showDrawer(_ frame: NSRect?) {
         guard let frame else {
