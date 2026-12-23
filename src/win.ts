@@ -43,11 +43,16 @@ export const winKilling = /(?:^|[;&|(\n`\s])(?:Stop-Process|spps|taskkill(?:\.ex
 export const winHelpers = String.raw`
 if (!cua.dfGet) { cua.dfGet = cua.getApp; cua.getApp = async (...args) => { const app = await cua.dfGet(...args); (globalThis.dfApps ??= {})[app.appHandle] = app; return app } }
 `
-export const winPick = String.raw`
+export const winPick = (used: string[] = []) => String.raw`
   // Windows: read back through the very object the program selected; never select again.
   const app = globalThis.dfApps?.[appHandle]
   if (!app) return
   if (!(await app.getWindows().then(() => true, () => false))) return inspect("目标应用的窗口读不到了，可能已经退出；这一步的结果未核实，不要重放。")
-  // DSH reads no whole app here: once a window is gone, the app's first window on screen is read. An empty one is left to its screenshot.
-  const whole = false, rest = all => { const w = all.find(w => w.isOnScreen); return w ? app.getWindow(w.windowId) : app }
+  // DSH reads no whole app here, and lists windows by id, not front to back: once a window is gone, the one this task used
+  // last is read, else the only one left on screen, else none is guessed. An empty one is left to its screenshot.
+  const whole = false, rest = all => {
+    const on = all.filter(w => w.isOnScreen).map(w => w.windowId), id = ${JSON.stringify(used)}.find(w => on.includes(w)) ?? (on.length === 1 ? on[0] : undefined)
+    if (!id) throw Error("no window to read")
+    return app.getWindow(id)
+  }
 `

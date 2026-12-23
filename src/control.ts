@@ -97,6 +97,8 @@ type Control = {
   // Window rectangles as last listed or read, by app handle and window id; aim: the window the last operation addressed.
   bounds?: Map<string, Bounds>
   aim?: string
+  // Windows only: the windows this task's operations addressed, newest first.
+  used?: string[]
   // This task's steps so far (a top-level tool call each) and the model's own line for the current one, shown as the bar's progress.
   steps?: number
   said?: string
@@ -280,9 +282,9 @@ const macPick = String.raw`
 // pixel 1: the last input went to a coordinate and nothing was shot since, so an
 // unchanged tree gets the window's screenshot; 2: this task already screenshot the window, so it does anyway.
 // read: the program itself read this window after its last input, the baseline an unchanged diff is against.
-export function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[], read?: boolean) {
+export function refresh(selector: string, appHandle: string, windowId: string | undefined, failed: boolean, pixel: number, listed?: string[], read?: boolean, used?: string[]) {
   return helpers + String.raw`
-await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed, read, cap }) => {${win ? winPick : macPick}  let target = windowId ? await app.getWindow(windowId) : app
+await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, listed, read, cap }) => {${win ? winPick(used) : macPick}  let target = windowId ? await app.getWindow(windowId) : app
   const known = (globalThis.dfKnown ??= {})[appHandle] ?? listed
   // Read until two diffs in a row agree, at most cap ms. A window of the same app that appears
   // meanwhile (a form, a panel) is read instead. One changed diff is the whole change since the action.
@@ -317,7 +319,7 @@ await (async ({ selector, appHandle, windowId, limit, failed, pixel, note, liste
     // No baseline to compare (first read, new frame, cut or unreadable): the host sent the whole current tree; summarize it, no second read.
     if (moves === 1 && settled && !/^The following is a diff/.test(diff)) return say(dfBrief(diff, [], limit))
   }
-  say((settled || failed ? "" : "画面在 " + cap + " 毫秒内一直在变，以下是最新状态：\n") + await dfFind(target, [], limit).finally(back))
+  say((settled || failed${win ? ' || /^No UIA notifications received/.test(diff)' : ''} ? "" : "画面在 " + cap + " 毫秒内一直在变，以下是最新状态：\n") + await dfFind(target, [], limit).finally(back))
 })(${JSON.stringify({ selector, appHandle, windowId, limit: refreshLimit, failed, pixel, note: shotNote, listed, read, cap: settleLimit })})
 `
 }
@@ -548,6 +550,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       delete s.reply
       delete s.teach?.snap
       delete s.aim
+      delete s.used
       // DSH preserves message identity through the inbox. Never quote the
       // redirect wrapper, injected instructions, tools or earlier messages.
       s.needsRead = fresh.id === s.continuation
@@ -821,7 +824,10 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       const what = exec.name === 'cua' ? '  · ' + args?.method : exec.name === program ? '▷ ' + (said ?? '执行操作代码')
         : '▷ ' + exec.name + ' ' + String(args?.command ?? args?.path ?? '').slice(0, 160)
       const op = exec.name === 'cua' ? (exec.arguments as { params?: { appHandle?: unknown, windowId?: unknown } }).params : undefined
-      if (typeof op?.appHandle === 'string' && typeof op.windowId === 'string') s.aim = op.appHandle + '\n' + op.windowId
+      if (typeof op?.appHandle === 'string' && typeof op.windowId === 'string') {
+        s.aim = op.appHandle + '\n' + op.windowId
+        if (win) s.used = [op.windowId, ...(s.used ?? []).filter(w => w !== op.windowId)]
+      }
       // A top-level call is the next step; its description (DSH's line "shown in the UI") is the progress until the next one.
       if (!exec.parent) {
         s.steps = (s.steps ?? 0) + 1
@@ -967,10 +973,11 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
       if (!failed && run.shot > run.input && content.some(c => c.type === 'image')) return void expLog('refresh', { skipped: 'shown' })
       const pixel = !failed && run.pixel && run.shot <= run.input && target.windowId
       const read = run.read?.appHandle === target.appHandle && run.read.windowId === target.windowId
+      const used = s.used
       const t0 = Date.now()
       try {
         const value = await exec.definition.execute({ code: refresh(selector, target.appHandle, target.windowId, failed,
-          pixel ? s.progress?.drawn?.has(digest(target.appHandle, target.windowId)) ? 2 : 1 : 0, s.windows.get(target.appHandle), read),
+          pixel ? s.progress?.drawn?.has(digest(target.appHandle, target.windowId)) ? 2 : 1 : 0, s.windows.get(target.appHandle), read, used),
           description: failed ? '读取报错后的窗口摘要' : '读取操作后的窗口变化' }, exec as ToolRunContext) as { logs?: unknown }
         const text = Array.isArray(value?.logs) ? value.logs.join('').trim() : ''
         if (text.startsWith(shotNote)) {
@@ -982,6 +989,7 @@ export function installControl(ctx: Context, names: () => ReadonlyMap<string, st
           (/\bAXSheet\b|(?:save|open)-panel/.test(text) && /\bAXTextField\b/.test(text) ? '\n这是存储或打开面板时，用 await dfDialog(dfApp, "/绝对路径/文件名") 一步到位，不逐层点目录。' : '')
         expLog('refresh', { ms: Date.now() - t0, chars: text.length, failed, refreshFailed: false })
       } catch { expLog('refresh', { ms: Date.now() - t0, failed, refreshFailed: true }) /* The program's own result stands. */ }
+      finally { s.used = used } // This read is not the program using a window.
     }
     return result
   })
