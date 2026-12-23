@@ -22,7 +22,7 @@ What changed for people using Deepfall, newest first. The date under each headin
 - **The thinking level is now 低 (low) by default (Mac).** Complex tasks are more likely to be finished, with less trial and error; simple ones, such as opening an app or changing a setting, may take a few seconds longer. If you never picked a level under Settings › Experience, the upgrade moves you to low; a level you picked yourself stays, 关闭 (off) included. For more speed you can go back to off at any time. On low, the step notes in the bar stay in Chinese, and each step may think for up to 60 seconds instead of 30.
 - **Windows opens sooner after an upgrade.** When an upgrade brings a new engine, the old runtime is removed in the background instead of making you wait for it.
 - **Upgrading on the Mac clears out the old Node.js.** Once the new version is in place, the earlier Node.js it left behind (about 220 MB) is removed.
-- **The downloads are about 2 MB larger,** mostly the PDF libraries: about 11.4 MB for the Mac, about 22 MB for Windows and about 14 MB for the portable build.
+- **The downloads are 2 to 3 MB larger,** mostly the PDF libraries: about 12.4 MB for the Mac, about 22 MB for Windows and about 14 MB for the portable build.
 - **Upgrading from 0.21.0 or earlier (Mac):** it finds the new version by itself; click **安装更新** (Install update) once in the prompt, and your account and settings stay as they are.
 
 ## What's new in 0.21.0
