@@ -55,9 +55,13 @@ env_row() { [ -n "$2" ] && printf '  <key>%s</key><string>%s</string>\n' "$1" "$
 # failure; a new item starts on.
 boot() {
   off=no; [ "$1" = keep ] && launchctl print-disabled "$domain" | grep -q "\"$label\" => disabled" && off=yes
-  # bootout returns before launchd lets go of the job (the host allows itself 5 s to quit), and a bootstrap
-  # meanwhile fails with 37 or 5: wait for the old job to be gone, as Homebrew's `brew services stop` does.
-  i=0; while loaded && [ $i -lt 40 ]; do sleep 0.2; i=$((i + 1)); done
+  # launchd can remove the registration before the old DSH process exits.
+  # Replacing a job must wait for both, or the new run sees a duplicate and exits.
+  i=0
+  while loaded || { [ "$2" = replace ] && up; }; do
+    [ "$i" -lt 50 ] || return 1
+    sleep 0.2; i=$((i + 1))
+  done
   launchctl enable "$domain/$label" && launchctl bootstrap "$domain" "$plist"; ok=$?
   [ $off = no ] || launchctl disable "$domain/$label"
   return $ok
@@ -81,7 +85,23 @@ run)
     DEEPFALL_SKILLS="${self%/bin/*}/skills" \
     /bin/sh -c 'pgrep -qf "$2 --profile deepfall" && { echo "Deepfall 已在运行。"; exit 0; }
       mkdir -p "$DSH_AGENTS_HOME" || exit 1
-      [ -n "$1" ] && { DEEPSEEK_API_KEY="$(security find-generic-password -s "$1" -w)" && export DEEPSEEK_API_KEY || exit 1; }
+      relay_field() { printf %s "$relay" | plutil -extract "$1" raw -o - -; }
+      if [ -f "$DSH_HOME/relay.json" ]; then relay=$(cat "$DSH_HOME/relay.json") || exit 1; fi
+      if [ -n "$relay" ] && [ "$(relay_field enabled)" = true ]; then
+        DEEPFALL_RELAY_URL="$(relay_field baseURL)" || exit 1
+        DEEPFALL_RELAY_MODEL="$(relay_field model)" || exit 1
+        relay_credential="$(relay_field credential)" || exit 1
+        DEEPFALL_RELAY_API_KEY="$(security find-generic-password -s app.deepfall.relay -a "$relay_credential" -w 2>/dev/null)" || DEEPFALL_RELAY_API_KEY=""
+        export DEEPFALL_RELAY_URL DEEPFALL_RELAY_MODEL DEEPFALL_RELAY_API_KEY
+      fi
+      if [ -n "$1" ]; then
+        if DEEPSEEK_API_KEY="$(security find-generic-password -s "$1" -w 2>/dev/null)"; then
+          export DEEPSEEK_API_KEY
+        else
+          unset DEEPSEEK_API_KEY
+          echo "Deepfall 后台读不到官方 API Key，请检查钥匙串权限。" >&2
+        fi
+      fi
       exec node "$2" --profile deepfall' sh "$DEEPFALL_KEYCHAIN_SERVICE" "$bin"
   ;;
 install)
@@ -117,7 +137,7 @@ EOF
   # Unloading stops the running host and every process of its group: in a group of its own, immune to the hangup, the
   # reload goes through even when this script runs under that host. Rewriting an existing item keeps Settings' "start
   # at login" switch.
-  set -m; ( trap '' HUP TERM; launchctl bootout "$domain/$label" 2>/dev/null; boot $keep ) & wait $! ||
+  set -m; ( trap '' HUP TERM; launchctl bootout "$domain/$label" 2>/dev/null; boot "$keep" replace ) & wait $! ||
     { echo "开机自启项没有加载成功：$plist" >&2; exit 1; }
   echo "已安装开机自启，Deepfall 由系统在后台托管，关掉终端也不会退出。"
   ;;
@@ -159,7 +179,11 @@ uninstall)
     for d in "$home" "$host" "$HOME/Library/Application Support/Deepfall"; do
       case "$d" in ""|/|"$HOME"|"$daily"|"$daily"/*) continue ;; esac
       case "$daily" in "$d"/*) continue ;; esac
-      rm -rf "$d" || { echo "没能删除 ${d}，开机自启项和钥匙串条目都还在，请稍后重试。" >&2; exit 1; }
+      if [ "$d" = "$home" ] && [ -f "$d/relay.json" ]; then
+        relay_credential=$(plutil -extract credential raw -o - "$d/relay.json" 2>/dev/null) &&
+          security delete-generic-password -s app.deepfall.relay -a "$relay_credential" >/dev/null 2>&1
+      fi
+      rm -rf "$d" || { echo "没能删除 ${d}，开机自启项没有移除，请稍后重试。" >&2; exit 1; }
     done
     rm -f "$plist" || exit 1
     defaults delete app.deepfall.panel 2>/dev/null

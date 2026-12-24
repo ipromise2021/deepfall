@@ -27,6 +27,19 @@
 # Deepfall's own settings never need DSH's live reload of hand-edited profile files, which can hold a stop during startup for 5 s.
 - id: hmr
   disabled: true
+- id: llm-pi-ai
+  config:
+    providers: !!js >-
+      process.env.DEEPFALL_RELAY_URL && process.env.DEEPFALL_RELAY_MODEL ? {
+        'deepfall-relay': {
+          api: 'openai-completions',
+          baseURL: process.env.DEEPFALL_RELAY_URL,
+          apiKeyEnv: 'DEEPFALL_RELAY_API_KEY',
+          compat: { thinkingFormat: 'deepseek', supportsDeveloperRole: false },
+          models: [{ id: process.env.DEEPFALL_RELAY_MODEL, input: ['text', 'image'],
+            reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' } }]
+        }
+      } : {}
 # Bound an idle model connection only; local actions and approvals are not timed.
 - id: llm-deepseek
   config:
